@@ -22,7 +22,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
             switch (unary.op) {
                 .logical_not => {
                     try self.require(bc.Op.logical_not.fixedInput(0), kind, span);
-                    return context.fixed(.{ .op = .logical_not }, operand.window(), span);
+                    var result = try context.fixed(.{ .op = .logical_not }, operand.window(), span);
+                    if (operand.facts) |facts| result.facts = try facts.invert(context.localAllocator());
+                    return result;
                 },
                 .positive, .negate => {
                     if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear) and !kind.is(.expr)) try self.require(.scalar, kind, span);
@@ -38,7 +40,9 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
             };
             const left = try expressions.compileExpression(self, context, binary_.left);
             const right = try expressions.compileExpression(self, context, binary_.right);
-            return binary(self, context, op, left, right, span);
+            var result = try binary(self, context, op, left, right, span);
+            result.facts = try TypeEnv.comparison(self, context, op, binary_.left, binary_.right);
+            return result;
         },
         else => unreachable,
     }
@@ -72,14 +76,13 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
     };
     const skip = try context.effect(.{ .op = .jump_if_false }, condition.window(), span);
     _ = try context.effect(.{ .op = .pop }, retained.window(), span);
-    const alloc = self.build.syntax_allocator;
+    const alloc = context.localAllocator();
     const before_right = try context.type_env.snapshot(alloc);
-    if (!coalesce) {
-        const facts = try TypeEnv.extractFacts(self, context, pair.left);
-        try context.type_env.apply(alloc, if (pair.op == .logical_and) facts.when_true else facts.when_false);
-    }
+    const when = pair.op == .logical_and;
+    if (!coalesce) try context.type_env.apply(alloc, left.facts, when);
     const right_expected: ?Type = if (coalesce) expected orelse if (left.kind.isOptional()) left.kind.unwrap() else null else null;
     const right = try expressions.compileExpressionWithExpected(self, context, pair.right, right_expected);
+    const facts = if (coalesce) null else try context.type_env.afterRight(alloc, left.facts, right.facts, when);
     context.type_env.restore(try TypeEnv.intersect(alloc, &.{ before_right, context.type_env.narrowed }));
     if (!coalesce) try self.require(condition_type, right.kind, pair.right.span);
     try context.patch(skip, context.code.len);
@@ -88,7 +91,9 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
             return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(left.kind), self.fmtType(right.kind) })
     else
         condition_type;
-    return retained.join(right, result);
+    var joined = retained.join(right, result);
+    joined.facts = facts;
+    return joined;
 }
 
 pub fn binary(self: *Compiler, context: *Context, op: bc.Op, left: Context.Ref, right: Context.Ref, span: Span) !Context.Ref {

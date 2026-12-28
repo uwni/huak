@@ -42,6 +42,10 @@ pub const Dependency = struct {
 
     pub fn ready(self: Dependency, compiler: *Compiler) bool {
         if (self.index < compiler.global_base or compiler.globals_ready) return true;
+        if (compiler.projection) |probe| {
+            if (compiler.forward.active.initializer(self.index) == probe.statement)
+                return probe.definitions.contains(self.index);
+        }
         if (compiler.declaration_point) |point| {
             if (compiler.global_annotations.contains(self.index)) return true;
             if (compiler.forward == .active and compiler.forward.active.availableAfter(self.index) <= point) return true;
@@ -145,9 +149,9 @@ pub const Binding = struct {
         const kind = self.symbol.kind;
         if (kind.isOptional()) return true;
         if (compiler.forward != .scanning or !kind.is(.any)) return false;
-        if (self.symbol.inferable) return true;
+        if (self.symbol.inferable or self.local) return true;
         const flow = compiler.forward.scanning;
-        return !self.local and flow.inferred.contains(self.symbol.index);
+        return flow.inferred.contains(self.symbol.index);
     }
 };
 
@@ -308,7 +312,7 @@ pub const Declarations = struct {
 pub fn declareLocal(self: *Compiler, context: *Context, name: []const u8, kind: Type, inferable: bool, span: Span) !void {
     if (context.locals.contains(span.start)) return self.fail(span, "duplicate declaration '{s}'", .{name});
     const index = try context.temporary(kind, span);
-    try context.locals.put(self.build.syntax_allocator, span.start, .{ .index = index, .kind = kind, .inferable = inferable, .available_after = span.end });
+    try context.locals.put(context.localAllocator(), span.start, .{ .index = index, .kind = kind, .inferable = inferable, .available_after = span.end });
 }
 
 pub fn hasTypeOfAnnotation(annotation: ast.Annotation) bool {

@@ -32,6 +32,7 @@ global_types: std.ArrayList(Type) = .empty,
 readonly_globals: std.ArrayList(bool) = .empty,
 global_annotations: std.AutoHashMapUnmanaged(u32, symbols.GlobalAnnotation) = .{},
 forward: @import("Forward.zig").State = .idle,
+projection: ?*@import("Forward.zig").Projection = null,
 unfinished: std.AutoHashMapUnmanaged(u32, @import("Forward.zig").Pending) = .{},
 first_flow: usize = std.math.maxInt(usize),
 functions: std.ArrayList(declarations.Function) = .empty,
@@ -76,12 +77,14 @@ pub fn enter(self: *Compiler, scope: *Environment) *Environment {
 /// satisfied at this point and do not leak into the requester's scope.
 const Caller = struct {
     environment: *Environment,
+    projection: ?*@import("Forward.zig").Projection,
     point: ?usize,
     visibility: symbols.Visibility,
     dependency: ?*symbols.Inference,
 
     pub fn restore(saved: Caller, compiler: *Compiler) void {
         compiler.environment = saved.environment;
+        compiler.projection = saved.projection;
         compiler.declaration_point = saved.point;
         compiler.visibility = saved.visibility;
         compiler.dependency = saved.dependency;
@@ -91,11 +94,13 @@ const Caller = struct {
 pub fn enterDeclaration(self: *Compiler, point: usize) Caller {
     const saved: Caller = .{
         .environment = self.enter(self.owner),
+        .projection = self.projection,
         .point = self.declaration_point,
         .visibility = self.visibility,
         .dependency = self.dependency,
     };
     self.declaration_point = point;
+    self.projection = null;
     self.visibility = .script;
     self.dependency = null;
     return saved;
@@ -119,6 +124,7 @@ pub fn typeOf(self: *Compiler, annotation: ast.Annotation) anyerror!Type {
 
 pub fn typeOfInContext(self: *Compiler, context: ?*Context, annotation: ast.Annotation) anyerror!Type {
     if (self.forward == .scanning and annotation.value == .type_of) {
+        self.forward.scanning.uses.deferred += 1;
         // A scan records lexical inputs and control flow only. Optionality
         // and type validity belong to the query at the declaration point.
         if (context) |ctx| if (ctx.uses != null) {
@@ -163,7 +169,10 @@ fn baseTypeOf(self: *Compiler, context: ?*Context, annotation: ast.Annotation) a
                 next += 1;
             }
             const result = if (sig_ann.result) |res| try typeOfInContext(self, context, res.*) else Type.unit;
-            if (self.forward == .scanning) return .function;
+            if (self.forward == .scanning) {
+                self.forward.scanning.uses.deferred += 1;
+                return .function;
+            }
             const id = try self.internFunctionType(.{
                 .params = params,
                 .positional_count = pos_count,

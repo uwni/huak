@@ -1,87 +1,110 @@
-//! Within a script statement, the type of a write depends on the values
-//! used to construct it. A predicate or discarded value affects control
-//! flow but contributes no type to the expression that follows it.
+//! A statement assigns a stable ordinal to each write, including writes
+//! in expansions. A read needs the write establishing the binding's type
+//! and any reaching non-none proof. Only the latter changes on reassignment.
 const std = @import("std");
 const ValueUses = @This();
-const Key = @import("TypeEnv.zig").Key;
+const TypeEnv = @import("TypeEnv.zig");
+const Key = TypeEnv.Key;
+const Proof = @import("Forward.zig").Proof;
 
-pub const Demand = union(enum) { value, effects, binding: Key };
+pub const Demand = union(enum) { value, effects, write: u32 };
+pub const Output = struct { index: u32, question: enum { type, presence, write_type } };
 
-const Node = struct {
-    inputs: ?u32 = null,
-    used: bool = false,
-};
+const Input = union(enum) { write: u32, proof: *const Proof };
+const Edge = struct { input: Input, next: ?u32 };
 
 allocator: std.mem.Allocator,
-nodes: std.AutoHashMapUnmanaged(Key, Node) = .{},
-edges: std.ArrayList(struct { key: Key, next: ?u32 }) = .empty,
-roots: std.ArrayList(Key) = .empty,
-writes: std.ArrayList(Key) = .empty,
+/// An initializer can reuse its scanned type only if its evaluation
+/// observed neither external bindings nor an omitted type dependency.
+deferred: usize = 0,
+types: std.AutoHashMapUnmanaged(Key, u32) = .{},
+exits: std.AutoHashMapUnmanaged(u32, *const Proof) = .{},
+inputs: std.ArrayList(?u32) = .empty,
+edges: std.ArrayList(Edge) = .empty,
 
 pub fn reset(self: *ValueUses) void {
-    self.nodes.clearRetainingCapacity();
+    self.types.clearRetainingCapacity();
+    self.exits.clearRetainingCapacity();
+    self.inputs.clearRetainingCapacity();
     self.edges.clearRetainingCapacity();
-    self.roots.clearRetainingCapacity();
-    self.writes.clearRetainingCapacity();
 }
 
-pub fn define(self: *ValueUses, key: Key) !Demand {
-    try self.writes.append(self.allocator, key);
-    return .{ .binding = key };
+pub fn begin(self: *ValueUses) !Demand {
+    const ordinal: u32 = @intCast(self.inputs.items.len);
+    try self.inputs.append(self.allocator, null);
+    return .{ .write = ordinal };
 }
 
-fn node(self: *ValueUses, key: Key) !*Node {
-    const item = try self.nodes.getOrPut(self.allocator, key);
-    if (!item.found_existing) item.value_ptr.* = .{};
-    return item.value_ptr;
+/// Register the type after its initializer. A nested store to the same
+/// global can complete before the enclosing assignment.
+pub fn establish(self: *ValueUses, key: Key, ordinal: u32) !void {
+    try self.types.put(self.allocator, key, ordinal);
 }
 
-fn mark(self: *ValueUses, key: Key) !void {
-    const value = try self.node(key);
-    if (value.used) return;
-    value.used = true;
-    try self.roots.append(self.allocator, key);
+fn link(self: *ValueUses, ordinal: u32, input: Input) !void {
+    const head = &self.inputs.items[ordinal];
+    const next: u32 = @intCast(self.edges.items.len);
+    try self.edges.append(self.allocator, .{ .input = input, .next = head.* });
+    head.* = next;
 }
 
-pub fn read(self: *ValueUses, consumer: Demand, key: Key) !void {
-    switch (consumer) {
-        .effects, .value => {},
-        .binding => |destination| {
-            const value = try self.node(destination);
-            const edge: u32 = @intCast(self.edges.items.len);
-            try self.edges.append(self.allocator, .{ .key = key, .next = value.inputs });
-            value.inputs = edge;
-        },
+pub fn read(self: *ValueUses, consumer: Demand, key: Key, scope: *const TypeEnv) !void {
+    self.deferred += 1;
+    if (consumer != .write) return;
+    if (self.types.get(key)) |source| try self.link(consumer.write, .{ .write = source });
+    const proof = scope.narrowed.get(key) orelse return;
+    if (proof) |p| try self.link(consumer.write, .{ .proof = p });
+}
+
+/// Single-write statements need no graph. Keep only the exit proofs of
+/// globals written here, sharing the joins already built by TypeEnv.
+pub fn finish(self: *ValueUses, scope: *const TypeEnv, touched: *const std.AutoHashMapUnmanaged(Key, void)) !?*ValueUses {
+    if (self.inputs.items.len < 2) return null;
+    var keys = touched.keyIterator();
+    while (keys.next()) |key| {
+        const proof = scope.narrowed.get(key.*) orelse continue;
+        if (proof) |p| try self.exits.put(self.allocator, key.index, p);
     }
-}
-
-/// A single write has no other definitions to demand. In a larger
-/// statement keep the binding graph until all queried outputs are known.
-pub fn finish(self: *ValueUses) !?*ValueUses {
-    if (self.writes.items.len < 2) return null;
     const frozen = try self.allocator.create(ValueUses);
     frozen.* = self.*;
     self.* = .{ .allocator = self.allocator };
     return frozen;
 }
 
-pub fn request(self: *ValueUses, index: u32) !bool {
-    try self.mark(.{ .local = false, .index = index });
-    if (self.roots.items.len == 0) return false;
-    while (self.roots.pop()) |key| {
-        var cursor = self.nodes.get(key).?.inputs;
-        while (cursor) |i| {
-            const edge = self.edges.items[i];
-            try self.mark(edge.key);
-            cursor = edge.next;
-        }
+/// Find the definitions feeding one output. Use a private mask because a
+/// nested inferred body can ask for another output of this very statement.
+pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), output: Output, scratch: std.mem.Allocator) ![]const bool {
+    const needed = try scratch.alloc(bool, self.inputs.items.len);
+    @memset(needed, false);
+    var work: std.ArrayList(Input) = .empty;
+    var joins: std.AutoHashMapUnmanaged(*const Proof, void) = .{};
+    const key: Key = .{ .index = output.index, .local = false };
+    if (output.question == .write_type) {
+        try work.append(scratch, .{ .write = output.index });
+    } else if (self.types.get(key)) |ordinal| try work.append(scratch, .{ .write = ordinal });
+    if (output.question == .presence) {
+        if (self.exits.get(output.index)) |proof| try work.append(scratch, .{ .proof = proof });
     }
-    return true;
-}
-
-/// A probe can allocate different temporaries. The execution order of
-/// the definitions themselves is lexical, including every expansion.
-pub fn demand(self: *const ValueUses, ordinal: usize) Demand {
-    const item = self.nodes.get(self.writes.items[ordinal]) orelse return .effects;
-    return if (item.used) .value else .effects;
+    while (work.pop()) |input| switch (input) {
+        .write => |ordinal| {
+            if (needed[ordinal]) continue;
+            needed[ordinal] = true;
+            var cursor = self.inputs.items[ordinal];
+            while (cursor) |index| {
+                const edge = self.edges.items[index];
+                try work.append(scratch, edge.input);
+                cursor = edge.next;
+            }
+        },
+        .proof => |proof| switch (proof.origin) {
+            .write => |write| if (write.statement.uses == self and try write.canNarrow(compiler)) {
+                try work.append(scratch, .{ .write = write.ordinal });
+            },
+            .both => |pair| {
+                if ((try joins.getOrPut(scratch, proof)).found_existing) continue;
+                try work.appendSlice(scratch, &.{ .{ .proof = pair.left }, .{ .proof = pair.right } });
+            },
+        },
+    };
+    return needed;
 }

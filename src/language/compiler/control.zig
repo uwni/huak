@@ -63,26 +63,25 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try context.discardAfter(loop.first_discarded, span);
             const instruction = try context.effect(.{ .op = .jump }, context.window(), span);
             const pending = if (statement_.value == .break_loop) &loop.breaks else &loop.continues;
-            try pending.append(self.build.syntax_allocator, instruction);
+            try pending.append(context.localAllocator(), instruction);
         },
         .while_loop => |while_loop| {
-            const alloc = self.build.syntax_allocator;
+            const alloc = context.localAllocator();
             try context.type_env.invalidateLoop(context, while_loop.body);
-            const loop = try newLoop(self, context);
+            const loop = try newLoop(context);
             const head = context.code.len;
             const condition = try expressions.compileForEffects(self, context, while_loop.condition);
             try self.require(condition_type, condition.kind, while_loop.condition.span);
-            const cond_facts = try TypeEnv.extractFacts(self, context, while_loop.condition);
             const exit = try context.effect(.{ .op = .jump_if_false }, condition.window(), span);
             const after_cond = try context.type_env.snapshot(alloc);
-            try context.type_env.apply(alloc, cond_facts.when_true);
+            try context.type_env.apply(alloc, condition.facts, true);
             try statements.compileStatements(self, context, while_loop.body);
             _ = try context.effect(.{ .op = .jump, .a = try self.narrow(head, span) }, context.window(), span);
             try context.patch(exit, context.code.len);
             try finishLoop(self, context, loop, head);
             context.type_env.restore(after_cond);
             if (loop.breaks.items.len == 0) {
-                try context.type_env.apply(alloc, cond_facts.when_false);
+                try context.type_env.apply(alloc, condition.facts, false);
             } else {
                 try context.type_env.invalidateLoop(context, while_loop.body);
             }
@@ -102,7 +101,7 @@ pub fn compileConditional(
 ) anyerror!(if (mode == .value) Context.Ref else void) {
     if (mode == .value and conditional.otherwise == null)
         return self.fail(span, "if expression requires an else branch", .{});
-    const alloc = self.build.syntax_allocator;
+    const alloc = context.localAllocator();
     const entry = context.next_slot;
     var exits: std.ArrayList(u32) = .empty;
     var surviving: std.ArrayList(TypeEnv.Map) = .empty;
@@ -113,11 +112,10 @@ pub fn compileConditional(
         context.type_env.restore(try fallthrough.clone(alloc));
         const test_value = try expressions.compileForEffects(self, context, branch.condition);
         try self.require(condition_type, test_value.kind, branch.condition.span);
-        const cond_facts = try TypeEnv.extractFacts(self, context, branch.condition);
         const skip = try context.effect(.{ .op = .jump_if_false }, test_value.window(), branch.condition.span);
         // Preserve any global narrowings cleared during condition evaluation.
         const after_cond = try context.type_env.snapshot(alloc);
-        try context.type_env.apply(alloc, cond_facts.when_true);
+        try context.type_env.apply(alloc, test_value.facts, true);
         if (mode == .statement or statements.definitelyExits(branch.body)) {
             try statements.compileStatements(self, context, branch.body);
             if (!statements.definitelyExits(branch.body)) {
@@ -132,7 +130,7 @@ pub fn compileConditional(
         }
         try context.patch(skip, context.code.len);
         context.type_env.restore(after_cond);
-        try context.type_env.apply(alloc, cond_facts.when_false);
+        try context.type_env.apply(alloc, test_value.facts, false);
         fallthrough = try context.type_env.snapshot(alloc);
     }
     context.next_slot = entry;
@@ -166,10 +164,10 @@ fn joinBranches(self: *Compiler, previous: ?Context.Ref, value: Context.Ref, exp
     return prior.join(value, function_types.joinType(self.build.function_types.items, prior.kind, value.kind, expected));
 }
 
-fn newLoop(self: *Compiler, context: *Context) !*Loop {
-    const loop = try self.build.syntax_allocator.create(Loop);
+fn newLoop(context: *Context) !*Loop {
+    const loop = try context.localAllocator().create(Loop);
     loop.* = .{ .first_discarded = context.next_slot };
-    try context.loops.append(self.build.syntax_allocator, loop);
+    try context.loops.append(context.localAllocator(), loop);
     return loop;
 }
 
@@ -187,7 +185,7 @@ const IterationState = struct {
     fn begin(self: *Compiler, context: *Context, name_span: Span, iterable: ast.Iterable, span: Span) anyerror!IterationState {
         const binding: Binding = .{ .symbol = context.locals.get(name_span.start).?, .local = true, .declaration = name_span.start };
         const demand = context.demand;
-        context.demand = try context.writeDemand(binding);
+        context.demand = try context.writeDemand();
         defer context.demand = demand;
         const mode: bc.Instruction.IterationSource = switch (iterable) {
             .range => .range,
@@ -234,6 +232,7 @@ const IterationState = struct {
         const first = try context.emit(.{ .op = .iterate_test, .b = current_slot }, state.values, span);
         const head = context.code.len;
         try context.store(binding, first.at(0, kind), span);
+        try context.establish(context.demand, binding, kind);
         return .{ .current_slot = current_slot, .head = head, .empty = first.at(0, .unit) };
     }
 
@@ -253,8 +252,8 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     // Drop body-mutated narrowings after evaluating the iterable so calls in
     // the iterable already invalidated globals before snapshotting `before_body`.
     try context.type_env.invalidateLoop(context, loop_.body);
-    const before_body = try context.type_env.snapshot(self.build.syntax_allocator);
-    const loop = try newLoop(self, context);
+    const before_body = try context.type_env.snapshot(context.localAllocator());
+    const loop = try newLoop(context);
     try statements.compileStatements(self, context, loop_.body);
     const advance = try state.emitAdvanceAndExit(self, context, span);
     try finishLoop(self, context, loop, advance);
@@ -295,7 +294,7 @@ fn compileComprehensionClauses(
         _ = try context.effect(.{ .op = .list_collect, .a = hint }, .of(&.{ list, value }), element.span);
         return;
     }
-    const alloc = self.build.syntax_allocator;
+    const alloc = context.localAllocator();
     switch (clauses[0]) {
         .for_clause => |clause| {
             const state = try IterationState.begin(self, context, clause.name_span, clause.iterable, span);
@@ -308,10 +307,9 @@ fn compileComprehensionClauses(
         .if_clause => |condition| {
             const test_value = try expressions.compileForEffects(self, context, condition);
             try self.require(condition_type, test_value.kind, condition.span);
-            const cond_facts = try TypeEnv.extractFacts(self, context, condition);
             const skip = try context.effect(.{ .op = .jump_if_false }, test_value.window(), condition.span);
             const after_cond = try context.type_env.snapshot(alloc);
-            try context.type_env.apply(alloc, cond_facts.when_true);
+            try context.type_env.apply(alloc, test_value.facts, true);
             try compileComprehensionClauses(self, context, result_slot, comp, index + 1, cursor, span);
             try context.patch(skip, context.code.len);
             context.type_env.restore(after_cond);

@@ -67,8 +67,9 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
         .imported => |imp| {
             if (modules.importInitializer(self, span)) |module| _ = try context.effect(.{ .op = .import_module, .a = module }, context.window(), span);
-            if (imp.exported and !context.type_only) {
+            if (imp.exported) {
                 if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
+                if (context.type_only) return;
                 switch (imp.form) {
                     .namespace => |alias| try modules.exportNameAt(self, alias, span, span, span.end, null),
                     .selected => |bindings| for (bindings) |binding| try modules.exportNameAt(self, binding.alias, span, binding.span, binding.span.end, null),
@@ -97,6 +98,11 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
 
 /// Assignments through a member or an index, and list appends.
 fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+    // Container updates preserve the type of the binding. A nested
+    // assignment still establishes its own demand while lowering.
+    const demand = context.demand;
+    context.demand = .effects;
+    defer context.demand = demand;
     const span = statement_.span;
     switch (statement_.value) {
         .set => |assignment| {
@@ -188,8 +194,8 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {
-            if (context.type_only) return;
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
+            if (context.type_only) return;
             const binding = &self.parameters.items[self.next_parameter];
             self.next_parameter += 1;
             if (!binding.kind.isCliParameter()) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});

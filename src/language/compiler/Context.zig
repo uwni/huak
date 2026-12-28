@@ -34,7 +34,6 @@ result: Type,
 infer_result: bool = false,
 inferred_result: ?Type = null,
 type_only: bool = false,
-probe: ?*@import("Forward.zig").Statement = null,
 statement_end: usize = 0,
 /// Only a type demand can be blocked by the result of another expression.
 /// A discarded expression still contributes stores and call effects.
@@ -43,7 +42,6 @@ uses: ?*ValueUses = null,
 /// belong to that query alone, including those of nested expansions.
 shared_locals: usize = std.math.maxInt(usize),
 demand: ValueUses.Demand = .value,
-write_ordinal: usize = 0,
 
 pending: ?*Pool = null,
 require_known_globals: bool = false,
@@ -62,19 +60,40 @@ pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) 
 }
 
 pub fn effectsOnly(self: *const Context) bool {
-    return self.compiler.forward == .scanning or (self.probe != null and self.demand == .effects);
+    return self.compiler.forward == .scanning or (self.type_only and self.compiler.projection != null and self.demand == .effects);
+}
+
+pub fn deferResult(self: *const Context) bool {
+    if (!self.effectsOnly()) return false;
+    if (self.uses) |uses| uses.deferred += 1;
+    return true;
+}
+
+/// Per-query locals, labels and flow snapshots can be recycled as soon
+/// as the query ends. An inferred function body still owns its tables.
+pub fn localAllocator(self: *const Context) std.mem.Allocator {
+    if (self.type_only) if (self.compiler.projection) |p| return p.scratch;
+    return self.compiler.build.syntax_allocator;
 }
 
 /// Associate each definition, including an iteration variable, with
 /// the expression supplying its type. Scratch queries only borrow reads.
-pub fn writeDemand(self: *Context, binding: Binding) !ValueUses.Demand {
+pub fn writeDemand(self: *Context) !ValueUses.Demand {
     if (!self.entry) return self.demand;
-    if (self.uses) |uses| return uses.define(TypeEnv.keyOf(binding));
-    if (self.probe) |stmt| if (stmt.uses) |inputs| {
-        defer self.write_ordinal += 1;
-        return inputs.demand(self.write_ordinal);
+    if (self.uses) |uses| return uses.begin();
+    if (self.compiler.projection) |probe| if (probe.needed) |needed| {
+        defer probe.next_write += 1;
+        return if (needed[probe.next_write]) .{ .write = probe.next_write } else .effects;
     };
     return .value;
+}
+
+pub fn establish(self: *Context, write: ValueUses.Demand, binding: Binding, kind: Type) !void {
+    if (!self.entry or write != .write) return;
+    if (self.uses) |uses| return uses.establish(TypeEnv.keyOf(binding), write.write);
+    if (self.compiler.projection) |probe| if (probe.requested_write == write.write) {
+        probe.write_type = kind;
+    };
 }
 
 /// The slot holds the value observed at this definition, even if a later
@@ -84,6 +103,7 @@ pub const Ref = struct {
     kind: Type,
     slot: u32,
     origin: ?Origin = null,
+    facts: ?*const TypeEnv.Facts = null,
 
     const Origin = union(Instruction.Source) {
         register: u32,
@@ -301,7 +321,7 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span) anyerror!Bind
     if (binding.local) return binding;
     if (compiler.forward == .scanning) {
         const flow = compiler.forward.scanning;
-        if (self.entry) try flow.use(binding);
+        if (self.uses != null) try flow.use(binding);
         // Index first writes in script order, even if real lowering has
         // already reached a later statement.
         if (!binding.symbol.header_visible and binding.symbol.index >= compiler.global_base) {
@@ -310,18 +330,27 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span) anyerror!Bind
         }
         return binding;
     }
-    if (self.effectsOnly()) return binding;
     const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
-    if (self.probe) |stmt| {
-        if (compiler.forward.active.inferred.get(use.index) == stmt) {
-            const kind = stmt.definitions.get(use.index);
-            binding.symbol.kind = kind orelse .any;
-            binding.symbol.inferable = kind == null;
+    const required = (self.type_only and !self.entry) or self.require_known_globals;
+    if (self.type_only and !self.entry and !binding.symbol.header_visible) try compiler.visibility.check(compiler, use);
+    if (compiler.projection) |probe| {
+        const statement = probe.statement;
+        if (compiler.forward.active.initializer(use.index) == statement) {
+            if (probe.definitions.get(use.index)) |seen| {
+                binding.symbol.kind = seen orelse if (self.effectsOnly()) .any else (try statement.definition(compiler, use.index, required)).kind;
+                binding.symbol.inferable = false;
+                if (!self.entry) if (compiler.dependency) |scope|
+                    try scope.availability.record(compiler.build.syntax_allocator, use, statement.source.span.end, required);
+            } else {
+                if (required) return use.unknown(compiler);
+                if (!self.entry) use.observe(compiler);
+                binding.symbol.kind = .any;
+                binding.symbol.inferable = true;
+            }
             return binding;
         }
     }
-    const required = (self.type_only and !self.entry) or self.require_known_globals;
-    if (self.type_only and !self.entry and !binding.symbol.header_visible) try compiler.visibility.check(compiler, use);
+    if (self.effectsOnly()) return binding;
     if (compiler.unfinished.get(use.index)) |pending| {
         if (pending.dependency.ready(compiler)) {
             binding.symbol.kind = try @import("Forward.zig").revisit(compiler, pending, use.index, required);
@@ -399,16 +428,16 @@ pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
 }
 pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
     const index = try self.compiler.narrow(self.local_types.items.len, span);
-    try self.local_types.append(self.compiler.build.syntax_allocator, kind);
+    try self.local_types.append(self.localAllocator(), kind);
     return index;
 }
 pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
     if (self.uses) |uses| if (!binding.local or binding.symbol.index < self.shared_locals)
-        try uses.read(self.demand, TypeEnv.keyOf(binding));
+        try uses.read(self.demand, TypeEnv.keyOf(binding), &self.type_env);
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);
-    return self.read(if (binding.local) .local else .global, binding.symbol.index, try self.type_env.typeOf(self.compiler, binding), span);
+    return self.read(if (binding.local) .local else .global, binding.symbol.index, try self.type_env.typeOf(self, binding), span);
 }
 pub fn checkImport(self: *Context, module: u32, initializer: ?u32, span: Span) !void {
     if (initializer) |owner| if (owner != module) {

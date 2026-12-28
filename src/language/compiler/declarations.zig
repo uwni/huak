@@ -117,6 +117,7 @@ pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
     const decl = &self.records.items[index - base];
     const structure = decl.statement.value.structure;
     if (self.forward == .scanning) {
+        self.forward.scanning.uses.deferred += 1;
         // The indexer only needs the field layout and which omissions
         // cause calls. No executable default slot exists at this point.
         if (decl.state == .complete) return records[index];

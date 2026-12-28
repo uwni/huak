@@ -123,8 +123,9 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     for (0..params.len) |slot| {
         const param = layout.at(slot);
         try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
-        const index = context.locals.get(param.span.start).?.index;
-        const store = try context.effect(.{ .op = .store_local, .a = index }, bound.suffix(bound.len - 1), span);
+        const local = context.locals.get(param.span.start).?;
+        const store = try context.effect(.{ .op = .store_local, .a = local.index }, bound.suffix(bound.len - 1), span);
+        try context.establish(try context.writeDemand(), .{ .local = true, .symbol = local }, local.kind);
         if (!context.type_only) context.code.items(.location)[store].module = caller.module_index;
     }
     const declared_result: ?Type = if (definition.result) |annotation| try self.typeOfInContext(context, annotation) else null;

@@ -26,9 +26,29 @@ const Proof = @import("Forward.zig").Proof;
 /// proof (null), or a deferred proof from a forward type query.
 pub const Map = std.AutoHashMapUnmanaged(Key, ?*Proof);
 
+/// A comparison proves presence on one boolean edge. Proofs on that
+/// edge can subsequently be replaced or invalidated like any other fact.
 pub const Facts = struct {
-    when_true: []const Key = &.{},
-    when_false: []const Key = &.{},
+    const Item = struct { key: Key, proof: ?*Proof = null };
+
+    when: bool,
+    items: []const Item,
+
+    fn create(allocator: std.mem.Allocator, when: bool, items: []const Item) !?*const Facts {
+        if (items.len == 0) return null;
+        const facts = try allocator.create(Facts);
+        facts.* = .{ .when = when, .items = items };
+        return facts;
+    }
+
+    fn on(facts: ?*const Facts, when: bool) []const Item {
+        const f = facts orelse return &.{};
+        return if (f.when == when) f.items else &.{};
+    }
+
+    pub fn invert(self: *const Facts, allocator: std.mem.Allocator) !?*const Facts {
+        return create(allocator, !self.when, self.items);
+    }
 };
 
 narrowed: Map = .{},
@@ -38,15 +58,15 @@ pub fn keyOf(binding: Binding) Key {
 }
 
 /// Effective type of a readable binding at the current control-flow point.
-pub fn typeOf(self: *const TypeEnv, compiler: *Compiler, binding: Binding) !Type {
+pub fn typeOf(self: *const TypeEnv, context: *const Context, binding: Binding) !Type {
     // Narrowing is a non-none proof. Take the actual type (including an
     // interned function signature) from the binding in this compilation.
     const kind = binding.symbol.kind;
     if (!kind.isOptional()) return kind;
     const proof = self.narrowed.get(keyOf(binding)) orelse return kind;
     if (proof) |pending| {
-        if (compiler.forward == .scanning) return Type.any;
-        if (!try pending.resolve(compiler, kind)) return kind;
+        if (context.effectsOnly()) return Type.any;
+        if (!try pending.resolve(context.compiler, kind)) return kind;
     }
     return kind.unwrap();
 }
@@ -69,8 +89,8 @@ pub fn restore(self: *TypeEnv, saved: Map) void {
     self.narrowed = saved;
 }
 
-pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: []const Key) !void {
-    for (facts) |key| try self.narrowed.put(allocator, key, null);
+pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: ?*const Facts, when: bool) !void {
+    for (Facts.on(facts, when)) |fact| try self.narrowed.put(allocator, fact.key, fact.proof);
 }
 
 pub fn present(actual: Type) bool {
@@ -80,11 +100,10 @@ pub fn present(actual: Type) bool {
 /// Declarations (`x: T? := v`) preserve the explicit optional annotation;
 /// reassignments (`x = v`) narrow when given a non-optional non-none value
 /// and widen back to `T?` otherwise.
-pub fn onAssign(self: *TypeEnv, compiler: *Compiler, binding: Binding, actual: Type, is_declaration: bool, proof: ?*Proof) !void {
-    if (is_declaration) return;
-    const allocator = compiler.build.syntax_allocator;
+pub fn onAssign(self: *TypeEnv, context: *Context, binding: Binding, actual: Type, is_declaration: bool, proof: ?*Proof) !void {
+    const allocator = context.localAllocator();
     const key = keyOf(binding);
-    if (!binding.mayNarrow(compiler)) {
+    if (is_declaration or !binding.mayNarrow(context.compiler)) {
         _ = self.narrowed.remove(key);
         return;
     }
@@ -156,7 +175,7 @@ pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
             if (next == null or next == proof) continue;
             if (proof) |left| {
                 proof = try allocator.create(Proof);
-                proof.?.* = .{ .both = .{ .left = left, .right = next.? } };
+                proof.?.* = .{ .origin = .{ .both = .{ .left = left, .right = next.? } } };
             } else proof = next;
         }
         try result.put(allocator, item.key_ptr.*, proof);
@@ -164,70 +183,32 @@ pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
     return result;
 }
 
-pub fn extractFacts(compiler: *Compiler, context: *Context, expression_: *ast.Expr) !Facts {
-    const expr = ungroup(expression_);
-    const alloc = compiler.build.syntax_allocator;
-    switch (expr.value) {
-        .unary => |unary| if (unary.op == .logical_not) {
-            const inner = try extractFacts(compiler, context, unary.operand);
-            return .{ .when_true = inner.when_false, .when_false = inner.when_true };
-        },
-        .binary => |binary_| switch (binary_.op) {
-            .equal, .not_equal => {
-                const left = ungroup(binary_.left);
-                const right = ungroup(binary_.right);
-                const candidate = if (left.value == .name and right.value == .none) left else if (right.value == .name and left.value == .none) right else return .{};
-                const binding = try context.resolve(candidate.value.name, candidate.span) orelse return .{};
-                if (binding.local and candidate.span.start < binding.symbol.available_after) return .{};
-                if (!binding.mayNarrow(compiler)) return .{};
-                const items = try alloc.dupe(Key, &.{keyOf(binding)});
-                return if (binary_.op == .not_equal) .{ .when_true = items } else .{ .when_false = items };
-            },
-            .logical_and => {
-                const left_facts = try extractFacts(compiler, context, binary_.left);
-                const right_facts = try extractFacts(compiler, context, binary_.right);
-                return .{ .when_true = try combineFacts(alloc, left_facts.when_true, right_facts.when_true, !exprMayMutateGlobals(binary_.right)) };
-            },
-            .logical_or => {
-                const left_facts = try extractFacts(compiler, context, binary_.left);
-                const right_facts = try extractFacts(compiler, context, binary_.right);
-                return .{ .when_false = try combineFacts(alloc, left_facts.when_false, right_facts.when_false, !exprMayMutateGlobals(binary_.right)) };
-            },
-            else => {},
-        },
-        else => {},
+pub fn comparison(compiler: *Compiler, context: *Context, op: bc.Op, left_: *ast.Expr, right_: *ast.Expr) !?*const Facts {
+    if (op != .equal and op != .not_equal) return null;
+    const left = ungroup(left_);
+    const right = ungroup(right_);
+    const name = if (left.value == .name and right.value == .none) left else if (right.value == .name and left.value == .none) right else return null;
+    const binding = try context.resolve(name.value.name, name.span) orelse return null;
+    if (!binding.mayNarrow(compiler)) return null;
+    const alloc = context.localAllocator();
+    const items = try alloc.dupe(Facts.Item, &.{.{ .key = keyOf(binding) }});
+    return Facts.create(alloc, op == .not_equal, items);
+}
+
+/// In 'a and b' the true edge passed through b. In 'a or b' the false
+/// edge did. Preserve only the evidence still present after evaluating b,
+/// followed by any new evidence from its result.
+pub fn afterRight(self: *const TypeEnv, allocator: std.mem.Allocator, left: ?*const Facts, right: ?*const Facts, when: bool) !?*const Facts {
+    const before = Facts.on(left, when);
+    const after = Facts.on(right, when);
+    if (before.len == 0) return if (after.len == 0) null else right;
+    const items = try allocator.alloc(Facts.Item, before.len + after.len);
+    var next: usize = 0;
+    for (before) |fact| {
+        const proof = self.narrowed.get(fact.key) orelse continue;
+        items[next] = .{ .key = fact.key, .proof = proof };
+        next += 1;
     }
-    return .{};
-}
-
-fn combineFacts(allocator: std.mem.Allocator, a: []const Key, b: []const Key, keep_globals_from_a: bool) ![]const Key {
-    var list: std.ArrayList(Key) = .empty;
-    for (a) |key| if (key.local or keep_globals_from_a) try list.append(allocator, key);
-    try list.appendSlice(allocator, b);
-    return list.items;
-}
-
-fn exprMayMutateGlobals(expression_: *const ast.Expr) bool {
-    var visitor = struct {
-        mutates: bool = false,
-        pub fn enter(self: *@This(), node: ast_walk.Node) !bool {
-            if (self.mutates) return false;
-            switch (node) {
-                .expression => |expr| switch (expr.value) {
-                    .call, .mixfix_call, .expansion, .block, .conditional => {
-                        self.mutates = true;
-                        return false;
-                    },
-                    else => {},
-                },
-                .statement => {
-                    self.mutates = true;
-                    return false;
-                },
-            }
-            return true;
-        }
-    }{};
-    ast_walk.walk(&visitor, .{ .expression = @constCast(expression_) }) catch return true;
-    return visitor.mutates;
+    @memcpy(items[next..][0..after.len], after);
+    return Facts.create(allocator, when, items[0 .. next + after.len]);
 }

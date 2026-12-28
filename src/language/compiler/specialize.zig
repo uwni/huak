@@ -86,9 +86,10 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
         scratch.uses = ctx.uses;
         scratch.shared_locals = @min(ctx.shared_locals, ctx.local_types.items.len);
         scratch.demand = ctx.demand;
-        scratch.locals = try ctx.locals.clone(self.build.syntax_allocator);
-        try scratch.local_types.appendSlice(self.build.syntax_allocator, ctx.local_types.items);
-        scratch.type_env.restore(try ctx.type_env.snapshot(self.build.syntax_allocator));
+        const memory = scratch.localAllocator();
+        scratch.locals = try ctx.locals.clone(memory);
+        try scratch.local_types.appendSlice(memory, ctx.local_types.items);
+        scratch.type_env.restore(try ctx.type_env.snapshot(memory));
     }
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
