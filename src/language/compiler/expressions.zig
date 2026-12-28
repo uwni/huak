@@ -102,9 +102,9 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
         .integer => |value| return context.constant(try evaluation.integer(self, value, span), span),
         .float => |value| return context.constant(.{ .number = value }, span),
         .quantity => |quantity| {
-            const operand = try compileExpression(self, context, quantity.operand);
-            try self.require(.scalar, operand.kind, quantity.operand.span);
-            const unit = try context.constant(.{ .quantity = try units.applyUnit(1, quantity.unit) }, span);
+            const value = try compileExpression(self, context, quantity.operand);
+            const operand = if (value.kind.is(.any)) try finishResult(context, value, .scalar, quantity.operand.span) else value;
+            const unit = try context.constant(try evaluation.unitFactor(self, quantity, operand.kind), span);
             return operators.binary(self, context, .multiply, operand, unit, span);
         },
         .boolean => |value| return context.constant(.{ .boolean = value }, span),

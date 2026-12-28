@@ -231,6 +231,8 @@ test "function defaults validate unused declarations and retain strict arity and
         "fn f(a:int,b:int=1) end; f(1,2,3)",
         "fn f(a:int,b:int=1) end; f(1,\"bad\")",
         "fn f(a:list=[missing]) end",
+        "fn f(x:vec2=(1,2)mm) end",
+        "fn f(points:list=[(1,2,3)rad]) end",
     };
     for ([_]bool{ false, true }) |optimize| for (invalid) |input| {
         var diagnostic: ?Diagnostic = null;
@@ -287,6 +289,8 @@ test "function defaults keep literal constants and explicit units without changi
             \\    return [angle,point,items]
             \\end
             \\result:=constants()
+            \\fn scale(v:vec2=(1,2)*1mm)->vec2; v; end
+            \\d:=scale().y
             \\fn choose(b:bool=1<2 and (true or 1/0>0))->bool; b; end
             \\fn project(a,x:float=(1,2).x,s:string="a"+"b")->bool; a==x and s=="ab"; end
             \\passed:=choose() and not choose(false) and project(1)
@@ -298,6 +302,7 @@ test "function defaults keep literal constants and explicit units without changi
         var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         _ = try machine.execute(&.{});
+        try std.testing.expectEqual(@as(f64, 2), machine.getGlobal("d").?.quantity.value);
         try std.testing.expect(machine.getGlobal("passed").?.boolean);
         const result = @import("../../types.zig").sequence(machine.getGlobal("result").?).?;
         try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(0).quantity.value);

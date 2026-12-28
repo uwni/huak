@@ -27,6 +27,11 @@ pub fn signedMinimum(unary: @FieldType(@FieldType(ast.Expr, "value"), "unary")) 
     return .{ .int = std.math.minInt(i64) };
 }
 
+pub fn unitFactor(self: *Compiler, suffix: @FieldType(@FieldType(ast.Expr, "value"), "quantity"), kind: bc.Type) !Value {
+    try self.require(.scalar, kind, suffix.operand.span);
+    return .{ .quantity = try units.applyUnit(1, suffix.unit) };
+}
+
 fn constantOperator(binary: @FieldType(@FieldType(ast.Expr, "value"), "binary")) ?bc.Op {
     // Concatenation requires execution storage. A nested concatenation
     // marks its entire default dynamic during the reference walk.
@@ -44,7 +49,12 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
         .grouped => |inner| constantValue(self, storage, inner, function_parameters),
         .integer => |value| integer(self, value, expression_.span),
         .float => |value| .{ .number = value },
-        .quantity => |quantity| numeric.arithmetic(.multiply, try constantValue(self, storage, quantity.operand, function_parameters), .{ .quantity = try units.applyUnit(1, quantity.unit) }, .finite) catch |err| self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)}),
+        .quantity => |quantity| blk: {
+            const operand = try constantValue(self, storage, quantity.operand, function_parameters);
+            const unit = try unitFactor(self, quantity, operand.valueType());
+            break :blk numeric.arithmetic(.multiply, operand, unit, .finite) catch |err|
+                self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)});
+        },
         .binary => |binary| blk: {
             const op = constantOperator(binary) orelse return self.fail(expression_.span, "parameter default must be a constant literal", .{});
             const left = try constantValue(self, storage, binary.left, function_parameters);

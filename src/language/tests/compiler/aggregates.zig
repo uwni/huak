@@ -314,3 +314,22 @@ test "an explicit dynamic void slice stop never becomes an open endpoint" {
         try std.testing.expect(machine.getGlobal("selected") == null);
     }
 }
+
+test "unit suffixes check dynamic operands before multiplying" {
+    const Machine = @import("../../Machine.zig");
+    const input =
+        \\fn f(x:any)->scalar; (x)mm; end
+        \\valid:=f(2)
+        \\bad:=f((1,2))
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "suffix.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try std.testing.expectEqual(@as(f64, 2), vm.getGlobal("valid").?.quantity.value);
+        try std.testing.expectEqualStrings("expected scalar, received vec2", vm.failure.?.text());
+    }
+}
