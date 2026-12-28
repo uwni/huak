@@ -90,7 +90,7 @@ pub fn borrow(self: TypeEnv) TypeEnv {
     return if (self.source == .owned) .{ .narrowed = self.narrowed, .source = .shared } else self;
 }
 
-fn get(self: *const TypeEnv, key: Key) ??*Proof {
+pub fn get(self: *const TypeEnv, key: Key) ??*Proof {
     return switch (self.source) {
         .history => |at| at.flow.lookup(key, at.point),
         else => self.narrowed.get(key),

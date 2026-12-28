@@ -20,7 +20,7 @@ allocator: std.mem.Allocator,
 /// An initializer can reuse its scanned type only if its evaluation
 /// observed neither external bindings nor an omitted type dependency.
 deferred: usize = 0,
-reads: usize = 0,
+contextual: usize = 0,
 types: std.AutoHashMapUnmanaged(Key, u32) = .{},
 inputs: std.ArrayList(Slot) = .empty,
 edges: std.ArrayList(Edge) = .empty,
@@ -43,9 +43,9 @@ pub fn establish(self: *ValueUses, key: Key, ordinal: u32) !void {
     try self.types.put(self.allocator, key, ordinal);
 }
 
-pub fn read(self: *ValueUses, consumer: Demand, key: Key) !void {
+pub fn read(self: *ValueUses, consumer: Demand, key: Key, env: *const TypeEnv) !void {
     self.deferred += 1;
-    self.reads += 1;
+    if (key.local or env.get(key) != null) self.contextual += 1;
     if (consumer != .write) return;
     const source = self.types.get(key) orelse return;
     const head = &self.inputs.items[consumer.write].head;
@@ -54,31 +54,38 @@ pub fn read(self: *ValueUses, consumer: Demand, key: Key) !void {
     head.* = next;
 }
 
-/// A single write needs no dependency graph.
-pub fn finish(self: *ValueUses) !?*ValueUses {
+/// Keep the scanner's definition index for the next statement. Only the
+/// write slots and their dependencies survive to answer later queries.
+pub fn finish(self: *ValueUses) !?*const Graph {
     if (self.inputs.items.len < 2) return null;
-    const frozen = try self.allocator.create(ValueUses);
-    frozen.* = self.*;
-    self.* = .{ .allocator = self.allocator };
-    return frozen;
+    const graph = try self.allocator.create(Graph);
+    graph.* = .{ .inputs = self.inputs.items, .edges = self.edges.items };
+    self.inputs = .empty;
+    self.edges = .empty;
+    return graph;
 }
 
-/// Find the definitions feeding one output. Use a private mask because a
-/// nested inferred body can ask for another output of this very statement.
-pub fn request(self: *const ValueUses, output: u32, scratch: std.mem.Allocator) ![]const bool {
-    const needed = try scratch.alloc(bool, self.inputs.items.len);
-    @memset(needed, false);
-    var work: std.ArrayList(u32) = .empty;
-    try work.append(scratch, output);
-    while (work.pop()) |ordinal| {
-        if (needed[ordinal]) continue;
-        needed[ordinal] = true;
-        var cursor = self.inputs.items[ordinal].head;
-        while (cursor) |index| {
-            const edge = self.edges.items[index];
-            try work.append(scratch, edge.source);
-            cursor = edge.next;
+pub const Graph = struct {
+    inputs: []const Slot,
+    edges: []const Edge,
+
+    /// Find the definitions feeding one output. Use a private mask because a
+    /// nested inferred body can ask for another output of this very statement.
+    pub fn request(self: *const Graph, output: u32, scratch: std.mem.Allocator) ![]const bool {
+        const needed = try scratch.alloc(bool, self.inputs.len);
+        @memset(needed, false);
+        var work: std.ArrayList(u32) = .empty;
+        try work.append(scratch, output);
+        while (work.pop()) |ordinal| {
+            if (needed[ordinal]) continue;
+            needed[ordinal] = true;
+            var cursor = self.inputs[ordinal].head;
+            while (cursor) |index| {
+                const edge = self.edges[index];
+                try work.append(scratch, edge.source);
+                cursor = edge.next;
+            }
         }
+        return needed;
     }
-    return needed;
-}
+};

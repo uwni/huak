@@ -26,7 +26,7 @@ pub const Projection = struct {
     // proof can be demanded later at a read, independently of its siblings.
     pub fn proof(self: *const Projection, ordinal: u32) ?*Forward.Proof {
         const uses = self.statement.uses orelse return null;
-        return uses.inputs.items[ordinal].proof;
+        return uses.inputs[ordinal].proof;
     }
 
     pub fn seen(self: *const Projection, flow: *const Forward, index: u32) ??Type {

@@ -448,7 +448,7 @@ pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
 }
 pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
     if (self.uses) |uses| if (!binding.local or binding.symbol.index < self.shared_locals)
-        try uses.read(self.demand, TypeEnv.keyOf(binding));
+        try uses.read(self.demand, TypeEnv.keyOf(binding), &self.type_env);
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);

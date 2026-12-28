@@ -264,8 +264,8 @@ test "forward chain reads independent writes through a single wide result" {
     const n = 96;
     try out.writeAll("param p:type(y)=1; fn combine(a:int...)->int; 2; end; fn named(;v:int)->int;v;end; struct R(v:int) end;\n");
     for (0..n) |i| try out.print("t{d}:int? :=none; a{d}:type(1):=1;\n", .{ i, i });
-    try out.writeAll("if false then\n");
-    for (0..n) |i| try out.print("x{d}=named(v:1);\n", .{i});
+    try out.writeAll("seed:=1; if false then\n");
+    for (0..n) |i| try out.print("x{d}=named(v:seed);\n", .{i});
     try out.writeAll("end; block\n");
     for (0..n) |i| try out.print("t{d}=R(2).v;\n", .{i});
     try out.writeAll("end;\n");

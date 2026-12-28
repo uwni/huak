@@ -53,7 +53,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     if (declaration and annotation != null) context.demand = .effects;
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
     const deferred = if (context.uses) |uses| uses.deferred else 0;
-    const reads = if (context.uses) |uses| uses.reads else 0;
+    const contextual = if (context.uses) |uses| uses.contextual else 0;
     // A module assigned to a name is named after it, like a file.
     const actual = if (value.value == .typst_module)
         try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
@@ -80,10 +80,10 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         context.capture(write, actual.kind);
     var proof: ?*Proof = null;
     if (track and (initial_write or may_narrow)) {
-        // A signature can still be pending without borrowing any surrounding
-        // bindings. Such a store can be queried in its own right.
+        // Global reads without a narrowing can be resolved at the original
+        // store position. Shared locals and guards require the enclosing flow.
         const uses = context.uses.?;
-        const independent = !binding.local and reads == uses.reads and write.write + 1 == uses.inputs.items.len and
+        const independent = !binding.local and contextual == uses.contextual and write.write + 1 == uses.inputs.items.len and
             context.loops.items.len == 0 and context.expansion == null and context.insertion == null;
         const flow = self.forward.scanning;
         if (independent) {

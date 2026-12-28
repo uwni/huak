@@ -129,3 +129,12 @@ test "a declaration starts its own expression tree" {
     try verify("fn g(x)->_; " ++ deep ++ "; end; value:=g(1)" ++ suffix, false);
     try verify("struct R(v:type(" ++ deep ++ ")) end; value:=R(1).v" ++ suffix, false);
 }
+
+test "forward writes retain the first store and surrounding evidence" {
+    const prefix = "param p:type(y)=1; fn both(a:int,b:int)->int; a+b; end; ";
+    const suffix = "x:=1; z:=1; y:type(both(x,z)):=2; answer:=y";
+    try verify(prefix ++ "s:=1; if false then x=s; z=x end; " ++ suffix, false);
+    try verify(prefix ++ "s:int? :=none; if s!=none then x=s; z=x end; " ++ suffix, false);
+    try verify(prefix ++ "s:int? :=none; if false then s:=1; x=s; z=x end; " ++ suffix, false);
+    try verify(prefix ++ "if false then x=n; z=x end; " ++ suffix ++ "; n:=1", true);
+}

@@ -68,7 +68,7 @@ pub const Statement = struct {
     first_position: u32,
     incoming: TypeEnv.Map,
     answers: std.AutoHashMapUnmanaged(u32, ?Result) = .{},
-    uses: ?*ValueUses = null,
+    uses: ?*const ValueUses.Graph = null,
 
     fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Type {
         const entry = try self.answers.getOrPut(owner.build.syntax_allocator, ordinal);
@@ -90,7 +90,7 @@ pub const Statement = struct {
         var inference: symbols.Inference = .{};
         inference.begin(owner);
         defer inference.end(owner, .independent);
-        const slot = if (self.uses) |uses| uses.inputs.items[ordinal] else null;
+        const slot = if (self.uses) |uses| uses.inputs[ordinal] else null;
         const detached = if (slot) |item| item.detached else null;
         var projection: TypeQuery.Projection = .{
             .before = if (detached != null) slot.?.position else null,
