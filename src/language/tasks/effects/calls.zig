@@ -67,11 +67,7 @@ fn userCall(self: *Analysis, index: u32, arguments: []const Value) Allocator.Err
             break;
         }
     };
-    _ = self.mergeSummary(summary);
-    for (function.default_functions[@min(arguments.len, function.default_functions.len)..]) |default|
-        if (default) |callee| {
-            _ = self.mergeCall(callee);
-        };
+    self.mergeCall(index, arguments.len, summary);
     var result = Value.ordinary(function.result);
     result.fresh_owner = summary.fresh_owner;
     self.saw_user_call = true;

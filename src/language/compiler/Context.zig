@@ -349,24 +349,31 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum 
     return binding;
 }
 
+const Inserted = struct { scope: *Expansion, start: usize };
+
+/// Insertion declarations shadow outer names in the definition even
+/// during a loop scan, when nested expansions have no local slots yet.
+pub fn inserted(self: *Context, name: []const u8, span: Span, outer: ?@import("../scope.zig").Readable) ?Inserted {
+    if (outer) |item| if (item == .ordinary and item.ordinary.scope != 0) return null;
+    var active = self.expansion;
+    while (active) |scope| : (active = scope.parent) {
+        if (scope.definition != self.compiler.environment.unit or span.start < scope.definition_body.start or span.start >= scope.definition_body.end) continue;
+        for (scope.environment.unit.headers.scopes[scope.scope].ordinary_names) |declared|
+            if (std.mem.eql(u8, name, declared.name)) return .{ .scope = scope, .start = declared.span.start };
+    }
+    return null;
+}
+
 pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
     const compiler = self.compiler;
     const unit = compiler.environment.unit;
     const readable_ = unit.resolverAt(span.start).readable(unit.scopeAt(span.start), name);
-    // The inserted statements share the template's block. Their direct
-    // declarations are also visible to its postlude, by declaration identity.
-    var active = self.expansion;
-    while (active) |scope| : (active = scope.parent) {
-        if (scope.definition != unit or span.start < scope.definition_body.start or span.start >= scope.definition_body.end) continue;
-        if (readable_) |readable| if (readable == .ordinary and readable.ordinary.scope != 0) break;
-        for (scope.environment.unit.headers.scopes[scope.scope].ordinary_names) |declared| {
-            if (!std.mem.eql(u8, name, declared.name)) continue;
-            var symbol = scope.locals.get(declared.span.start) orelse continue;
-            symbol.kind = self.local_types.items[symbol.index];
-            symbol.inferable = false;
-            symbol.available_after = if (scope.inserted) 0 else std.math.maxInt(usize);
-            return .{ .symbol = symbol, .local = true };
-        }
+    if (self.inserted(name, span, readable_)) |origin| {
+        var symbol = origin.scope.locals.get(origin.start) orelse return null;
+        symbol.kind = self.local_types.items[symbol.index];
+        symbol.inferable = false;
+        symbol.available_after = if (origin.scope.inserted) 0 else std.math.maxInt(usize);
+        return .{ .symbol = symbol, .local = true };
     }
     if (readable_) |readable| switch (readable) {
         .ordinary => |ordinary| {

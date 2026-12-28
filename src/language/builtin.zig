@@ -169,6 +169,37 @@ pub const signatures = build: {
     break :build result;
 };
 
+/// Only native entries that can re-enter the VM contribute comparisons.
+/// Derive their callback slots from the same names the runtime receives.
+pub const Callbacks = struct {
+    mask: u16 = 0,
+
+    pub fn of(id: Id) Callbacks {
+        @setEvalBranchQuota(10000);
+        inline for (signatures) |s| {
+            const entry = comptime @field(table(s.namespace), @tagName(s.id));
+            if (comptime @hasField(@TypeOf(entry), "callbacks")) {
+                if (id == s.id) return comptime slots(s.id, entry.callbacks);
+            }
+        }
+        return .{};
+    }
+
+    fn slots(comptime id: Id, comptime names: anytype) Callbacks {
+        var result: Callbacks = .{};
+        for (names) |name| {
+            const slot = std.meta.fieldIndex(Arguments(id), name) orelse @compileError("unknown callback: " ++ name);
+            result.mask |= 1 << slot;
+        }
+        return result;
+    }
+
+    pub fn mayInvoke(self: Callbacks, slot: usize, kind: Type) bool {
+        if (slot >= @bitSizeOf(u16) or self.mask & (@as(u16, 1) << @intCast(slot)) == 0) return false;
+        return kind.unwrap().isCallable() or kind.accepts(.function);
+    }
+};
+
 pub fn lookup(name: []const u8) ?Signature {
     for (signatures) |item| if (std.mem.eql(u8, name, item.name)) return item;
     return null;

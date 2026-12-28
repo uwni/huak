@@ -133,6 +133,9 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
                     return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ missing, call.name });
                 break :positional values;
             };
+            // Callback effects follow evaluation of every argument. The
+            // operand window no longer carries their types after binding.
+            if (kind == .builtin and result.invokes_script) try context.type_env.invalidateGlobals(context);
             const ins: bc.Instruction = .{
                 .op = if (kind == .function) .call else .call_builtin,
                 .a = if (kind == .function) index else @backingInt(index),
@@ -252,7 +255,7 @@ fn resolve(self: *Compiler, context: *Context, call: Call, span: Span) !Resoluti
     };
     const scoped_call = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), call.name);
     if (context.lookup(call.name, span)) |binding| return .{ .value = binding };
-    if (scoped_call.shadowed) return .{ .unresolved = .shadowed };
+    if (scoped_call.shadowed or context.inserted(call.name, span, null) != null) return .{ .unresolved = .shadowed };
     const target = (if (scoped_call.namespace) |owner| modules.namespaceCallTarget(self, owner, call.name) else modules.callTarget(self, call.name, scoped_call.member)) orelse
         return .{ .unresolved = if (scoped_call.namespace != null) .namespace else if (scoped_call.member != null) .member else .unknown };
     var callee: CallableTarget = .{ .target = target, .module = scoped_call.namespace, .initializer = scoped_call.namespace_initializer };
@@ -263,13 +266,46 @@ fn resolve(self: *Compiler, context: *Context, call: Call, span: Span) !Resoluti
     return .{ .named = .{ .callee = callee } };
 }
 
+/// A loop head can use existing contracts, never the inferred type of a
+/// not-yet-visited expression. Unknown values may always be callable.
+fn mayInvoke(context: *Context, callbacks: builtin.Callbacks, slot: usize, expr: *ast.Expr) !bool {
+    if (!callbacks.mayInvoke(slot, .any)) return false;
+    switch (expr.value) {
+        .integer, .float, .quantity, .boolean, .none, .string, .vector, .dict, .list => return false,
+        .name => |name| if (context.lookup(name, expr.span)) |binding| {
+            const current = if (context.compiler.forward == .scanning)
+                try context.resolveBinding(binding, expr.span, .read)
+            else
+                binding;
+            return callbacks.mayInvoke(slot, current.symbol.kind);
+        },
+        .call => |call| {
+            const callee = try resolve(context.compiler, context, call, expr.span);
+            if (callee == .named and callee.named.callee.target == .builtin)
+                return callbacks.mayInvoke(slot, builtin.signatures[@backingInt(callee.named.callee.target.builtin)].result);
+        },
+        else => {},
+    }
+    return true;
+}
+
 pub fn invalidatesGlobals(context: *Context, call: Call, span: Span) !bool {
     const self = context.compiler;
     return switch (try resolve(self, context, call, span)) {
         .partial => false,
         .value, .unresolved => true,
         .named => |named| switch (named.callee.target) {
-            .builtin => false,
+            .builtin => |id| blk: {
+                const callbacks = builtin.Callbacks.of(id);
+                if (callbacks.mask == 0) break :blk false;
+                const args = call.args[named.skip..];
+                const slots = if (call.argument_names.len == 0) null else (try ArgumentOrder.init(self, .native(builtin.signature(id)), .declaration, args, call.argument_names[named.skip..])).slots.items;
+                for (args, 0..) |arg, i| {
+                    const slot = if (slots) |order| if (i < order.len) order[i] else break :blk true else i;
+                    if (try mayInvoke(context, callbacks, slot, ungroup(arg))) break :blk true;
+                }
+                break :blk false;
+            },
             // Constructing a record is pure. Each omitted field, on the
             // other hand, will be supplied by a call to its default.
             .record => |index| call.args.len - named.skip < (try declarations.record(self, index, span, true)).fields.len,

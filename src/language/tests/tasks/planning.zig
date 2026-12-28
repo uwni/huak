@@ -324,3 +324,40 @@ test "task planning skips ordinary scripts without allocating and bounds helper 
     defer bounded.deinit();
     try std.testing.expectEqual(@as(usize, 0), bounded.task_regions.len);
 }
+
+test "task planning includes all native callback reads and writes" {
+    const project = "projection.project_scene([projection.model_shape(\"sphere\",[8pt])],12deg,16deg,0pt,1pt,true,false,0deg,[]";
+    const map = "transform.mapped(path((0,0)),";
+    const cases = [_]struct { body: []const u8, expected: enum { serial, captured, independent } }{
+        .{ .body = project ++ ",false,field,0.05,4pt)", .expected = .serial },
+        .{ .body = project ++ ",false,lit,0.05,4pt)", .expected = .captured },
+        .{ .body = project ++ ")", .expected = .independent },
+        .{ .body = project ++ ",false,false,0.05,4pt)", .expected = .independent },
+        .{ .body = map ++ "curve,parameter:parameter)", .expected = .serial },
+        .{ .body = map ++ "deferred)", .expected = .serial },
+        .{ .body = map ++ "id,tolerance:1pt)", .expected = .independent },
+        .{ .body = map ++ "transform.scale(2))", .expected = .independent },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |optimize| {
+        const input = try std.testing.allocator.print(
+            \\t:=0.5
+            \\fn change()->float; t=1.0; t; end
+            \\fn field(p:vec3,n:vec3)->float; change(); end
+            \\fn lit(p:vec3,n:vec3)->float; t; end
+            \\fn parameter(p:vec2)->float; change(); end
+            \\fn curve(t:float)->vec2; (t,t); end
+            \\fn deferred(p:vec2,c:float=change())->vec2; p; end
+            \\fn id(p:vec2)->vec2; p; end
+            \\fn build()->picture; {s}; picture(640,480); end
+            \\a:=build(); b:=build()
+        , .{case.body});
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        errdefer std.debug.print("{s} optimize={} {s}\n", .{ case.body, optimize, if (diagnostic) |d| d.text() else "" });
+        var program = try compile(std.testing.allocator, input, "callbacks.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        try std.testing.expectEqual(@as(usize, if (case.expected == .serial) 0 else 1), program.task_regions.len);
+        for (program.task_regions) |region| for (region.tasks) |task|
+            try std.testing.expectEqualSlices(u32, if (case.expected == .captured) &.{0} else &.{}, task.reads);
+    };
+}

@@ -10,6 +10,7 @@ const Type = bc.Type;
 const symbols = @import("symbols.zig");
 const Binding = symbols.Binding;
 const calls = @import("calls.zig");
+const blocks = @import("blocks.zig");
 const modules = @import("modules.zig");
 const Context = @import("Context.zig");
 const ungroup = ast.ungroup;
@@ -141,24 +142,31 @@ pub fn invalidateGlobals(self: *TypeEnv, context: *Context) !void {
     }
 }
 
-/// Drop narrowings for bindings assigned inside a loop body (and globals if the
-/// body performs calls) so loop back-edges cannot observe stale narrowings.
-pub fn invalidateLoop(self: *TypeEnv, context: *Context, condition: ?*ast.Expr, body: []const *ast.Stmt) !void {
-    try self.writable(context.localAllocator());
-    if (self.narrowed.count() == 0) return;
-    var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
-    if (condition) |test_| try ast_walk.walk(&visitor, .{ .expression = test_ });
-    try ast_walk.walkStatements(&visitor, body);
-}
+const Repeated = union(enum) {
+    loop: struct { condition: ?*ast.Expr = null, body: []const *ast.Stmt },
+    comprehension: struct { clauses: []const ast.ComprehensionClause, element: *ast.Expr },
+};
 
-/// Drop narrowings for bindings mutated by the remaining clauses or element
-/// expression of a list comprehension loop.
-pub fn invalidateComprehensionBody(self: *TypeEnv, context: *Context, clauses: []const ast.ComprehensionClause, element: *ast.Expr) !void {
+/// Compute kills on the back edge, leaving diagnostics to source-order
+/// lowering. No operation here is allowed to resolve a pending type.
+pub fn invalidateRepeated(self: *TypeEnv, context: *Context, repeated: Repeated) !void {
     try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
+    var ignored: ?@import("../source.zig").Diagnostic = null;
+    const previous = context.compiler.diagnostic;
+    context.compiler.diagnostic = &ignored;
+    defer context.compiler.diagnostic = previous;
     var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
-    try ast_walk.walkComprehensionClauses(&visitor, clauses);
-    try ast_walk.walk(&visitor, .{ .expression = element });
+    switch (repeated) {
+        .loop => |loop| {
+            if (loop.condition) |test_| try ast_walk.walk(&visitor, .{ .expression = test_ });
+            try ast_walk.walkStatements(&visitor, loop.body);
+        },
+        .comprehension => |comp| {
+            try ast_walk.walkComprehensionClauses(&visitor, comp.clauses);
+            try ast_walk.walk(&visitor, .{ .expression = comp.element });
+        },
+    }
 }
 
 const InvalidationVisitor = struct {
@@ -167,6 +175,16 @@ const InvalidationVisitor = struct {
 
     pub fn enter(v: *@This(), node: ast_walk.Node) !bool {
         if (v.env.narrowed.count() == 0) return false;
+        return v.visit(node) catch |err| {
+            if (err != error.LanguageError) return err;
+            // An unresolved callee can still mutate globals. Visit its
+            // arguments for assignments to enclosing locals as usual.
+            try v.env.invalidateGlobals(v.ctx);
+            return true;
+        };
+    }
+
+    fn visit(v: *@This(), node: ast_walk.Node) anyerror!bool {
         switch (node) {
             .statement => |stmt| switch (stmt.value) {
                 .imported => if (modules.importInitializer(v.ctx.compiler, stmt.span) != null) try v.env.invalidateGlobals(v.ctx),
@@ -190,17 +208,18 @@ const InvalidationVisitor = struct {
                     return false;
                 },
                 .expansion => |invocation| {
-                    // walkChildren visits the invocation body in the
-                    // caller. The callee has no active insertion yet.
-                    const state = @import("blocks.zig").Scope.save(v.ctx);
+                    for (invocation.args) |arg| try ast_walk.walk(v, .{ .expression = arg });
+                    const state = blocks.Scope.save(v.ctx);
                     defer state.restore(v.ctx);
                     v.ctx.locals = .{};
-                    v.ctx.insertion = null;
                     v.ctx.compiler.environment = v.ctx.compiler.build.environments[invocation.module];
                     if (v.ctx.compiler.expression_depth >= ast.max_depth) return false;
                     v.ctx.compiler.expression_depth += 1;
                     defer v.ctx.compiler.expression_depth -= 1;
+                    var expansion: blocks.Expansion = undefined;
+                    expansion.open(v.ctx, state, invocation, expr.span);
                     try ast_walk.walkStatements(v, invocation.definition.value.expand_block.body);
+                    return false;
                 },
                 else => {},
             },

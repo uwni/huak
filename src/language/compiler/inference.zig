@@ -7,14 +7,17 @@ pub const Result = struct {
     id: builtin.Id,
     kind: Type,
     first: Type = .any,
+    callbacks: builtin.Callbacks,
+    invokes_script: bool = false,
 
     pub fn init(signature: builtin.Signature) Result {
-        return .{ .id = signature.id, .kind = signature.result };
+        return .{ .id = signature.id, .kind = signature.result, .callbacks = .of(signature.id) };
     }
 
     /// Slots are formal indices. Only explicit actuals contribute facts.
     /// Positional slots arrive in order even when named arguments follow.
     pub fn observe(self: *Result, slot: usize, actual: Type) void {
+        if (self.callbacks.mayInvoke(slot, actual)) self.invokes_script = true;
         switch (self.id) {
             .copy, .reverse, .closed => self.kind = actual,
             .unit, .lerp, .apply => if (self.kind.is(.any) and actual.isVector()) {

@@ -35,6 +35,8 @@ pub const Scope = struct {
     }
 };
 
+const Invocation = @FieldType(@FieldType(ast.Expr, "value"), "expansion");
+
 pub const Expansion = struct {
     parent: ?*Expansion,
     definition: *ModuleGraph.Unit,
@@ -48,6 +50,33 @@ pub const Expansion = struct {
     body: []const *ast.Stmt,
     insertion_parent: ?*Expansion,
     inserted: bool = false,
+
+    /// Both lowering and effect discovery enter the same definition and
+    /// reconnect the insertion with the invocation's lexical bindings.
+    pub fn open(expansion: *Expansion, context: *Context, saved: Scope, invocation: Invocation, span: Span) void {
+        const owner = context.compiler.environment;
+        const caller = saved.environment;
+        var scope_id: Parser.ScopeId = 0;
+        for (owner.unit.headers.expansions) |header| if (header.statement == invocation.definition) {
+            scope_id = header.scope;
+            break;
+        };
+        expansion.* = .{
+            .parent = saved.expansion,
+            .definition = owner.unit,
+            .definition_body = owner.unit.headers.scopes[scope_id].body,
+            .definition_locals = context.locals,
+            .insertion_position = owner.unit.headers.scopes[scope_id].insertion.?,
+            .environment = caller,
+            .invocation_span = span,
+            .scope = invocation.scope,
+            .locals = saved.locals,
+            .body = invocation.body,
+            .insertion_parent = saved.insertion,
+        };
+        context.expansion = expansion;
+        context.insertion = expansion;
+    }
 
     /// An insertion sees its caller's names, also when a surrounding
     /// template loop inspects writes before lowering its first iteration.
@@ -72,7 +101,7 @@ pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, com
     return result;
 }
 
-pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldType(@FieldType(ast.Expr, "value"), "expansion"), expected: ?Type, span: Span) anyerror!Context.Ref {
+pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocation, expected: ?Type, span: Span) anyerror!Context.Ref {
     const definition = invocation.definition.value.expand_block;
     const saved = Scope.save(context);
     defer saved.restore(context);
@@ -157,26 +186,8 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     }
     const declared_result: ?Type = if (definition.result) |annotation| try self.typeOfInContext(context, annotation) else null;
     try symbols.collectLocals(self, context, definition.body);
-    var scope_id: Parser.ScopeId = 0;
-    for (owner.unit.headers.expansions) |header| if (header.statement == invocation.definition) {
-        scope_id = header.scope;
-        break;
-    };
-    var expansion: Expansion = .{
-        .parent = saved.expansion,
-        .definition = owner.unit,
-        .definition_body = owner.unit.headers.scopes[scope_id].body,
-        .definition_locals = context.locals,
-        .insertion_position = owner.unit.headers.scopes[scope_id].insertion.?,
-        .environment = caller,
-        .invocation_span = span,
-        .scope = invocation.scope,
-        .locals = saved.locals,
-        .body = invocation.body,
-        .insertion_parent = saved.insertion,
-    };
-    context.expansion = &expansion;
-    context.insertion = &expansion;
+    var expansion: Expansion = undefined;
+    expansion.open(context, saved, invocation, span);
     const result = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);
     if (declared_result) |res| try self.require(res, result.kind, definition.result.?.span);
     return if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) result.as(.any) else result;

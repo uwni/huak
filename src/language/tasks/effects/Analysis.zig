@@ -121,30 +121,29 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
     }
 }
 
-pub fn mergeCall(self: *Analysis, index: u32) Summary {
-    if (index >= self.summaries.len) {
-        self.invalid();
-        return .{};
-    }
-    return self.mergeSummary(self.summaries[index]);
+pub fn mergeCall(self: *Analysis, index: u32, supplied: usize, specialized: ?Summary) void {
+    if (index >= self.summaries.len or index >= self.program.functions.len) return self.invalid();
+    self.mergeSummary(specialized orelse self.summaries[index]);
+    const defaults = self.program.functions[index].default_functions;
+    for (defaults[@min(supplied, defaults.len)..]) |default| if (default) |callee| {
+        if (callee >= self.summaries.len) return self.invalid();
+        self.mergeSummary(self.summaries[callee]);
+    };
 }
 
-pub fn mergeSummary(self: *Analysis, summary: Summary) Summary {
+fn mergeSummary(self: *Analysis, summary: Summary) void {
     if (!self.budget.consume(summary.reads.len)) {
-        self.invalid();
-        return .{};
+        return self.invalid();
     }
     self.safe = self.safe and summary.safe;
     self.uses_typst = self.uses_typst or summary.uses_typst;
     self.observes_identity = self.observes_identity or summary.observes_identity;
     for (summary.reads) |global| {
         if (global >= self.reads.len) {
-            self.invalid();
-            return .{};
+            return self.invalid();
         }
         self.reads[global] = true;
     }
-    return summary;
 }
 
 pub fn invalid(self: *Analysis) void {

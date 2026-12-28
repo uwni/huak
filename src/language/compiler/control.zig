@@ -73,7 +73,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .while_loop => |while_loop| {
             const alloc = context.localAllocator();
-            try context.type_env.invalidateLoop(context, while_loop.condition, while_loop.body);
+            try context.type_env.invalidateRepeated(context, .{ .loop = .{ .condition = while_loop.condition, .body = while_loop.body } });
             const loop = try newLoop(context);
             const head = context.code.len;
             const condition = try expressions.compileForEffects(self, context, while_loop.condition);
@@ -255,7 +255,7 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     const state = try IterationState.begin(self, context, loop_.name_span, loop_.iterable, span);
     // Drop body-mutated narrowings after evaluating the iterable so calls in
     // the iterable already invalidated globals before snapshotting `before_body`.
-    try context.type_env.invalidateLoop(context, null, loop_.body);
+    try context.type_env.invalidateRepeated(context, .{ .loop = .{ .body = loop_.body } });
     const before_body = try context.type_env.snapshot(context.localAllocator());
     const loop = try newLoop(context);
     try statements.compileStatements(self, context, loop_.body);
@@ -302,7 +302,7 @@ fn compileComprehensionClauses(
     switch (clauses[0]) {
         .for_clause => |clause| {
             const state = try IterationState.begin(self, context, clause.name_span, clause.iterable, span);
-            try context.type_env.invalidateComprehensionBody(context, clauses[1..], element);
+            try context.type_env.invalidateRepeated(context, .{ .comprehension = .{ .clauses = clauses[1..], .element = element } });
             const before_body = try context.type_env.snapshot(alloc);
             try compileComprehensionClauses(self, context, result_slot, comp, index + 1, state.current_slot, span);
             _ = try state.emitAdvanceAndExit(self, context, span);
