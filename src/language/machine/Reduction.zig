@@ -154,6 +154,7 @@ fn evaluate(self: *Reduction, ins: I) ?Expr {
         if (ins.mode != .tagged or ins.address.direct() or x != .list or y != .integer) return null;
         const lo, const hi = y.integer;
         if (@min(lo, hi) < 0 or @max(lo, hi) >= x.list.len) return null;
+        if (lo == hi) return .{ .real = self.literal(x.list[@intCast(lo)]) orelse return null };
         const stride: u64 = @bitCast(self.step(y.integer));
         return .{ .real = self.intern(.{ .load = .{ .data = x.list, .first = @intCast(lo), .step = @truncate(stride) } }) orelse return null };
     }

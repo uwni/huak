@@ -136,6 +136,11 @@ pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
             break :blk @intCast(vm.getGlobal("result").?.int);
         },
     };
+    switch (self.target) {
+        .pi, .poly, .mat => if (self.normal.max.absorbed == 0 or self.normal.max.instructions == 0)
+            return error.MissingReductionOrTail,
+        else => {},
+    }
     if (normal == 0 or normal != self.normal.count or escaped != self.escaped.count or capped != self.capped.count)
         return error.WrongTripCount;
 }
