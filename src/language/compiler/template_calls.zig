@@ -106,8 +106,8 @@ fn bindTemplateArgs(
     labels: []const ?[]const u8,
     callee_name: []const u8,
 ) anyerror!BoundTemplateArgs {
-    const syntax = self.build.syntax_allocator;
-    var binding = try arguments.Binding(Type).init(syntax, info.bind_params, &.{}, args.len, labels);
+    const scratch = context.localAllocator();
+    var binding = try arguments.Binding(Type).init(scratch, info.bind_params, &.{}, args.len, labels);
     var slots: std.ArrayList(u32) = .empty;
     var bound_named: std.ArrayList([]const u8) = .empty;
     var pos_seen: usize = 0;
@@ -117,13 +117,13 @@ fn bindTemplateArgs(
         const label = if (labels.len == 0) null else labels[i];
         const destination = binding.supply(label, .any) catch |err|
             return calls.supplyError(self, err, label, callee_name, argument.span);
-        if (label) |l| try bound_named.append(syntax, l) else pos_seen += 1;
+        if (label) |l| try bound_named.append(scratch, l) else pos_seen += 1;
         const expected: ?Type = if (destination < info.layout.fixed()) info.declared_kinds[destination] else info.declared_variadic;
         const actual = try expressions.compileExpressionWithExpected(self, context, argument, expected);
         if (expected) |exp| try self.require(exp, actual.kind, argument.span);
         inputs.append(actual);
         binding.slots[destination] = .{ .supplied = actual.kind };
-        try slots.append(syntax, try self.narrow(destination, argument.span));
+        try slots.append(scratch, try self.narrow(destination, argument.span));
     }
     return .{ .binding = binding, .slots = slots, .inputs = inputs, .pos_seen = pos_seen, .bound_named = bound_named };
 }

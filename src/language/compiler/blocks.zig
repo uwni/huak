@@ -122,19 +122,20 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     const params = definition.params;
     const layout = ast.ParameterLayout.init(params);
     const fixed = layout.fixed();
-    const kinds = try context.localAllocator().alloc(Type, params.len);
+    const scratch = context.localAllocator();
+    const kinds = try scratch.alloc(Type, params.len);
     // Reserve parameter definitions before checking annotations. The
     // inserted body or a later store can need a parameter independently
     // of the expansion's own result.
     const writes = if (context.entry and (context.uses != null or self.projection != null))
-        try context.localAllocator().alloc(@import("ValueUses.zig").Demand, params.len)
+        try scratch.alloc(@import("ValueUses.zig").Demand, params.len)
     else
         null;
-    const names = try self.build.syntax_allocator.alloc([]const u8, fixed);
-    const defaults = try self.build.syntax_allocator.alloc(?Value, fixed);
+    const names = try scratch.alloc([]const u8, fixed);
+    const defaults = try scratch.alloc(?Value, fixed);
     @memset(defaults, null);
     for (names, 0..) |*name, i| name.* = layout.at(i).name;
-    var order = try calls.ArgumentOrder.init(self, .{
+    var order = try calls.ArgumentOrder.init(context, .{
         .names = names,
         .kinds = kinds[0..fixed],
         .positional_count = layout.positional,
@@ -153,7 +154,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
             order.binding.params.variadic = kinds[slot];
         } else if (param.default) |expression| {
             const emit = !context.type_only and order.binding.slots[slot] == .empty;
-            const allocator = if (emit) context.payloadAllocator() else self.build.syntax_allocator;
+            const allocator = if (emit) context.payloadAllocator() else scratch;
             defaults[slot] = try evaluation.constantValue(self, allocator, expression, params);
             try self.require(kinds[slot], defaults[slot].?.valueType(), expression.span);
         }
@@ -161,7 +162,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     self.environment = caller;
     const demand = context.demand;
     context.demand = .effects;
-    var bound = try order.compile(self, context, definition.name, invocation.args, null, span);
+    var bound = try order.compile(context, definition.name, invocation.args, null, span);
     context.demand = demand;
     if (layout.rest != null) {
         const rest = bound.suffix(try self.narrow(fixed, span));
@@ -169,7 +170,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     }
     // Reverse the window so slot zero is checked and assigned first.
     if (params.len > 1) {
-        const slots = try self.build.syntax_allocator.alloc(u32, params.len);
+        const slots = try scratch.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
         const index = try context.argumentBinding(slots, span);
         bound = (try context.emit(.{ .op = .bind_arguments, .a = index, .b = bound.len }, bound, span)).values;

@@ -99,7 +99,7 @@ pub fn emitMissingAndPermute(
                 return self.fail(span, "missing argument '{s}' for '{s}'", .{ parameters.names[index], callee_name }),
         };
         inputs.append(value);
-        try slots.append(self.build.syntax_allocator, @intCast(index));
+        try slots.append(context.localAllocator(), @intCast(index));
     }
     std.debug.assert(inputs.len == slots.items.len);
     for (slots.items, 0..) |slot, index| if (slot != index) {
@@ -125,7 +125,7 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
             const refinement = if (kind == .builtin) &result else null;
             const needs_binding = call.argument_names.len != 0 or (kind == .function and callee.hasNamedParameters() and callee.variadic != null);
             const inputs = if (needs_binding)
-                try compileBoundArguments(self, context, call, skip, params, refinement, span)
+                try compileBoundArguments(context, call, skip, params, refinement, span)
             else positional: {
                 const minimum = if (kind == .function) callee.requiredPositionalCount() else callee.minimum;
                 const values = try compileArguments(self, context, call.name, args, params.kinds[0..params.positional_count], minimum, params.variadic, refinement, span);
@@ -151,16 +151,16 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
 
 fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
     const record = try declarations.record(self, index, span, context.deferResult());
-    const syntax = self.build.syntax_allocator;
-    const names = try syntax.alloc([]const u8, record.fields.len);
-    const kinds = try syntax.alloc(Type, record.fields.len);
-    const defaults = try syntax.alloc(?u32, record.fields.len);
+    const scratch = context.localAllocator();
+    const names = try scratch.alloc([]const u8, record.fields.len);
+    const kinds = try scratch.alloc(Type, record.fields.len);
+    const defaults = try scratch.alloc(?u32, record.fields.len);
     for (record.fields, names, kinds, defaults) |field, *name, *kind, *default| {
         name.* = field.name;
         kind.* = field.kind;
         default.* = field.default_function;
     }
-    const inputs = try compileBoundArguments(self, context, call, skip, .{
+    const inputs = try compileBoundArguments(context, call, skip, .{
         .names = names,
         .kinds = kinds,
         .positional_count = record.positional_count,
@@ -169,11 +169,11 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
     return context.define(.{ .op = .make_record, .a = index, .b = inputs.len }, inputs, .record(index), span);
 }
 
-fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, refinement: ?*inference.Result, span: Span) anyerror!Context.Window {
+fn compileBoundArguments(context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, refinement: ?*inference.Result, span: Span) anyerror!Context.Window {
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
-    var order = try ArgumentOrder.init(self, parameters, .declaration, args, labels);
-    return order.compile(self, context, call.name, args, refinement, span);
+    var order = try ArgumentOrder.init(context, parameters, .declaration, args, labels);
+    return order.compile(context, call.name, args, refinement, span);
 }
 
 /// Resolve supplied slots once, before an expansion decides which defaults
@@ -184,29 +184,29 @@ pub const ArgumentOrder = struct {
     slots: std.ArrayList(u32) = .empty,
     failure: ?struct { err: SupplyError, label: ?[]const u8 } = null,
 
-    pub fn init(compiler: *Compiler, parameters: arguments.Parameters, defaults: Defaults, args: []const *ast.Expr, labels: []const ?[]const u8) !ArgumentOrder {
-        const syntax = compiler.build.syntax_allocator;
-        var order: ArgumentOrder = .{ .binding = try .init(syntax, parameters, &.{}, args.len, labels), .defaults = defaults };
+    pub fn init(context: *Context, parameters: arguments.Parameters, defaults: Defaults, args: []const *ast.Expr, labels: []const ?[]const u8) !ArgumentOrder {
+        const scratch = context.localAllocator();
+        var order: ArgumentOrder = .{ .binding = try .init(scratch, parameters, &.{}, args.len, labels), .defaults = defaults };
         for (args, 0..) |argument, i| {
             const label = if (labels.len == 0) null else labels[i];
             const slot = order.binding.supply(label, {}) catch |err| {
                 order.failure = .{ .err = err, .label = label };
                 break;
             };
-            try order.slots.append(syntax, try compiler.narrow(slot, argument.span));
+            try order.slots.append(scratch, try context.compiler.narrow(slot, argument.span));
         }
         return order;
     }
 
-    pub fn compile(order: *ArgumentOrder, compiler: *Compiler, context: *Context, name: []const u8, args: []const *ast.Expr, refinement: ?*inference.Result, span: Span) anyerror!Context.Window {
+    pub fn compile(order: *ArgumentOrder, context: *Context, name: []const u8, args: []const *ast.Expr, refinement: ?*inference.Result, span: Span) anyerror!Context.Window {
         const binding = order.binding;
         var inputs = context.window();
         for (args[0..order.slots.items.len], order.slots.items) |argument, slot| {
             const expected = binding.params.kind(slot);
             inputs.append(try inference.argument(context, argument, expected, slot, refinement));
         }
-        if (order.failure) |bad| return supplyError(compiler, bad.err, bad.label, name, args[order.slots.items.len].span);
-        return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, order.defaults, name, span);
+        if (order.failure) |bad| return supplyError(context.compiler, bad.err, bad.label, name, args[order.slots.items.len].span);
+        return emitMissingAndPermute(context.compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, order.defaults, name, span);
     }
 };
 
@@ -289,7 +289,7 @@ pub fn invalidatesGlobals(context: *Context, call: Call, span: Span) !bool {
                 const callbacks = builtin.Callbacks.of(id);
                 if (callbacks.mask == 0) break :blk false;
                 const args = call.args[named.skip..];
-                const slots = if (call.argument_names.len == 0) null else (try ArgumentOrder.init(self, .native(builtin.signature(id)), .declaration, args, call.argument_names[named.skip..])).slots.items;
+                const slots = if (call.argument_names.len == 0) null else (try ArgumentOrder.init(context, .native(builtin.signature(id)), .declaration, args, call.argument_names[named.skip..])).slots.items;
                 for (args, 0..) |arg, i| {
                     const slot = if (slots) |order| if (i < order.len) order[i] else break :blk true else i;
                     if (try mayInvoke(context, callbacks, slot, ungroup(arg))) break :blk true;

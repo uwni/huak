@@ -59,9 +59,9 @@ fn matchFunctionTypeArgs(
     labels: []const ?[]const u8,
     callee_name: []const u8,
 ) anyerror!MatchedArgs {
-    const syntax = self.build.syntax_allocator;
+    const scratch = context.localAllocator();
     const named = sig.namedParams();
-    const named_supplied = try syntax.alloc(bool, named.len);
+    const named_supplied = try scratch.alloc(bool, named.len);
     @memset(named_supplied, false);
     var bound_named: std.ArrayList([]const u8) = .empty;
     var pos_seen: usize = 0;
@@ -80,7 +80,7 @@ fn matchFunctionTypeArgs(
             const ni = matched orelse return self.fail(arg.span, "unknown named argument '{s}' for '{s}'", .{ l, callee_name });
             if (named_supplied[ni]) return self.fail(arg.span, "argument '{s}' supplied more than once", .{l});
             named_supplied[ni] = true;
-            try bound_named.append(syntax, l);
+            try bound_named.append(scratch, l);
             break :named_arg named[ni].kind;
         } else positional: {
             if (pos_seen >= sig.positional_count and sig.variadic == null)
