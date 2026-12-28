@@ -114,7 +114,7 @@ pub fn compileDefaultBody(
     kind: ?Type,
     span: Span,
     pool: ?*Pool,
-) anyerror!struct { body: Context.Body, kind: Type } {
+) anyerror!struct { body: Context.Body, kind: Type, refinement: Context.Ref.Constraint } {
     var inference: symbols.Inference = .{};
     inference.begin(self);
     defer inference.end(self, if (kind == null) .signature else .independent);
@@ -133,7 +133,7 @@ pub fn compileDefaultBody(
         return error.DeferredDefault;
     }
     _ = try context.effect(.{ .op = .return_value }, actual.window(), span);
-    return .{ .body = context.finish(), .kind = actual.kind };
+    return .{ .body = context.finish(), .kind = actual.kind, .refinement = actual.refinement };
 }
 
 /// Compile a function body into `context` (whose parameter locals are already

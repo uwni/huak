@@ -142,7 +142,9 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
                 .a = if (kind == .function) index else @backingInt(index),
                 .b = inputs.len,
             };
-            return context.define(ins, inputs, if (kind == .builtin) result.kind else callee.result, span);
+            var value = try context.define(ins, inputs, if (kind == .builtin) result.kind else callee.result, span);
+            if (kind == .builtin) value.refinement = result.refinement;
+            return value;
         },
         .record => |index| return compileRecordCall(self, context, index, call, skip, span),
         else => unreachable,

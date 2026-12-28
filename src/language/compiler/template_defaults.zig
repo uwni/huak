@@ -46,6 +46,7 @@ pub const Expression = struct {
 
 const Candidate = struct {
     kind: Type,
+    refinement: Context.Ref.Constraint = .unknown,
     value: union(enum) {
         literal: struct { value: bc.Value, retained: bool = false },
         expression: Expression,
@@ -107,7 +108,7 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
         } else {
             var pool: Pool = .{};
             if (specialize.compileDefaultBody(compiler, expression, expected, param.span, &pool)) |compiled| {
-                candidate.* = .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
+                candidate.* = .{ .kind = compiled.kind, .refinement = compiled.refinement, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
             } else |err| switch (err) {
                 error.DeferredDefault => candidate.* = .{ .kind = expected.?, .value = .{ .deferred = null } },
                 else => return err,
@@ -142,7 +143,8 @@ pub fn describe(compiler: *Compiler, template: *specialize.Template, descriptor:
             if (i < layout.positional) break;
             continue;
         };
-        if (info.declared_kinds[i] == null and !function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) {
+        const actual = candidate.refinement.forTarget(candidate.kind, parameters[i]);
+        if (info.declared_kinds[i] == null and !function_types.acceptsType(compiler.build.function_types.items, parameters[i], actual, true)) {
             if (i < layout.positional) break;
             continue;
         }

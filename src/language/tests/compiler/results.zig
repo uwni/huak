@@ -173,3 +173,23 @@ test "an early query preserves argument errors and their source order" {
         try t.expectEqualStrings(case.at, input[d.span.start..d.span.end]);
     };
 }
+
+test "scalar constraints survive optional joins and default specialization" {
+    const cases = [_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "fn f(q:quantity)->angle; none ?? (q+1mm); end", .message = "expected angle, found length" },
+        .{ .input = "fn f(q:quantity)->angle?; if true then q+1mm else none end; end", .message = "expected angle?, found length?" },
+        .{ .input = "fn f(q:quantity)->angle; v:length? :=none; v ?? (q+1mm); end", .message = "expected angle, found length" },
+        .{ .input = "fn f(q:scalar)->int; q+1.0; end", .message = "expected int, found number" },
+        .{ .input = "fn f(q:scalar); (q+1.0)+1mm; end", .message = "incompatible dimensions: number and length" },
+        .{ .input = "fn f(q:quantity)->angle; math.min(q,1mm); end", .message = "expected angle, found length" },
+        .{ .input = "q:quantity:=1mm; fn f(x=q+1mm)->_; x; end; g:fn(angle=_)->angle:=f", .message = "expected fn(angle = _) -> angle, found fn(angle) -> angle" },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        try t.expectError(error.LanguageError, compiler.check(t.allocator, case.input, "scalar.huak", .{ .optimize = optimize }, &diagnostic));
+        try t.expectEqualStrings(case.message, diagnostic.?.text());
+    };
+    try verify("fn f(q:scalar)->int; (q+1)+1; end; answer:=f(0)", false);
+    try verify("fn f(q:scalar)->int; (if true then 1 else 1.0 end)+q; end; answer:=f(1)", false);
+    try verify("q:quantity:=1mm; fn f(x=q+1mm)->_; x; end; g:fn(angle)->angle:=f; c:=g(1rad); answer:=2", false);
+}

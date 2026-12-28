@@ -13,6 +13,7 @@ pub const Result = struct {
     id: builtin.Id,
     kind: Type,
     first: Type = .any,
+    refinement: Context.Ref.Constraint = .unknown,
     callbacks: builtin.Callbacks,
     invokes_script: bool = false,
     guard: ?*Forward.Proof = null,
@@ -29,13 +30,21 @@ pub const Result = struct {
             .vec2, .vec3 => try coordinate(compiler, &self.first, actual, expr, expr.span),
             .min, .max, .atan2 => {
                 if (incompatible(self.first, actual)) return compiler.incompatibleDimensions(expr.span, self.first, actual);
+                if (self.id != .atan2) self.refinement = .dimension(@import("../numeric.zig").sharedDimension(self.first, actual));
                 self.first = actual;
             },
+            .abs => self.refinement = .dimension(actual),
+            .pow => if (slot == 0 and (actual.is(.int) or actual.is(.number))) {
+                self.refinement = .{ .exact = .number };
+            },
             .sqrt => if (actual.scalarDimension()) |d| {
-                _ = @import("drawing").units.Unary.sqrt.resultDimension(d) catch |err| switch (err) {
+                const dim = @import("drawing").units.Unary.sqrt.resultDimension(d) catch |err| switch (err) {
                     error.InvalidPower => return compiler.fail(expr.span, "square root requires even dimension exponents", .{}),
                     else => return err,
                 };
+                self.refinement = .{ .exact = Type.fromDimension(dim).builtinKind().? };
+            } else if (actual.is(.quantity)) {
+                self.refinement = .physical;
             },
             .dot, .lerp => if (actual.isVector()) {
                 if (self.first.isVector()) try compiler.require(self.first, actual, expr.span);
@@ -63,6 +72,7 @@ pub const Result = struct {
 /// A number at a join may still carry an integer. Only a materialized
 /// float or an operation that guarantees one forces a floating range.
 pub fn isReal(context: *Context, value: Context.Ref) bool {
+    if (value.refinement == .exact) return value.refinement.exact == .number;
     if (!value.kind.is(.number)) return false;
     if (value.real) return true;
     const origin = value.origin orelse return false;

@@ -276,10 +276,8 @@ pub fn incompatibleDimensions(self: *Compiler, span: Span, left: Type, right: Ty
     return self.fail(span, "incompatible dimensions: {f} and {f}", .{ self.fmtType(left), self.fmtType(right) });
 }
 
-pub fn requireValue(self: *Compiler, expected: Type, value: Context.Ref, span: Span) !void {
-    // An unknown physical dimension still admits either length or angle.
-    if (value.refinement == .quantity and expected.unwrap().common(.quantity) != null) return;
-    return self.require(expected, value.observed(), span);
+pub noinline fn requireValue(self: *Compiler, expected: Type, value: Context.Ref, span: Span) !void {
+    return self.require(expected, value.refinement.forTarget(value.kind, expected), span);
 }
 
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {

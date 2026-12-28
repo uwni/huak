@@ -134,6 +134,15 @@ pub fn arithmeticOp(op: Op) ?units.Arithmetic {
     };
 }
 
+/// The common dimension of two compatible inputs on success. A bare
+/// number establishes the dimension, but not an integer or float tag.
+pub fn sharedDimension(a: types.Type, b: types.Type) types.Type {
+    if (a.scalarDimension()) |d| return .fromDimension(d);
+    if (b.scalarDimension()) |d| return .fromDimension(d);
+    if (a.is(.quantity) or b.is(.quantity)) return .quantity;
+    return .scalar;
+}
+
 /// Static scalar operations and symbolic powers with a scalar exponent. A quantity with
 /// unknown dimension can yield another quantity or a dimensionless number.
 pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ DimensionMismatch, DimensionOverflow }!types.Type {
@@ -147,10 +156,8 @@ pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ Dime
         // A quantity can share a unit with a length or angle, never a bare number.
         if (left.common(right) == null) return error.DimensionMismatch;
         if (comparison) return .boolean;
-        // A successful operation preserves the dimension of either operand.
-        if (left.is(.length) or left.is(.angle)) return left;
-        if (right.is(.length) or right.is(.angle)) return right;
-        if (left.is(.quantity) or right.is(.quantity)) return .quantity;
+        if (left.is(.int) and right.is(.int)) return .int;
+        return sharedDimension(left, right);
     }
     const a = left.scalarDimension() orelse return .scalar;
     const b = right.scalarDimension() orelse return .scalar;

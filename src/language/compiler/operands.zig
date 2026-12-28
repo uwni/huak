@@ -13,8 +13,48 @@ pub const Ref = struct {
     slot: u32,
     origin: ?Origin = null,
     real: bool = false,
-    refinement: ?bc.types.Builtin = null,
+    refinement: Constraint = .unknown,
     facts: ?*const TypeEnv.Facts = null,
+
+    /// A dimension constraint is weaker than an exact result. An integer
+    /// and a float are both dimensionless, and a generic physical quantity
+    /// can still turn out to be a length or an angle.
+    pub const Constraint = union(enum) {
+        unknown,
+        dimensionless,
+        physical,
+        exact: bc.types.Builtin,
+
+        pub fn observed(self: Constraint, declared: Type) Type {
+            const value: Type = switch (self) {
+                .unknown => return declared,
+                .dimensionless => .number,
+                .physical => .quantity,
+                .exact => |b| .fromBuiltin(b),
+            };
+            return if (declared.isOptional()) value.optionalOf().? else value;
+        }
+
+        /// A partial constraint may still admit the target. In that case
+        /// the declared contract retains the runtime check and optionality.
+        pub fn forTarget(self: Constraint, declared: Type, expected: Type) Type {
+            switch (self) {
+                .physical => if (expected.unwrap().common(.quantity) != null) return declared,
+                .dimensionless => if (expected.unwrap().is(.int)) return declared,
+                .unknown, .exact => {},
+            }
+            return self.observed(declared);
+        }
+
+        pub fn dimension(kind: Type) Constraint {
+            return switch (kind.builtinKind() orelse return .unknown) {
+                .number, .int => .dimensionless,
+                .quantity => .physical,
+                .angle, .length => |b| .{ .exact = b },
+                else => .unknown,
+            };
+        }
+    };
 
     pub const Origin = union(Instruction.Source) {
         register: u32,
@@ -26,24 +66,31 @@ pub const Ref = struct {
     /// Facts about a successful expression constrain its consumers. The
     /// source contract still determines the domain of a mutable binding.
     pub fn observed(self: Ref) Type {
-        return if (self.refinement) |b| .fromBuiltin(b) else self.kind;
+        return self.refinement.observed(self.kind);
     }
 
     pub fn as(self: Ref, kind: Type) Ref {
         var result = self;
-        if (!self.kind.eql(kind)) result.refinement = null;
+        if (!self.kind.eql(kind)) result.refinement = .unknown;
         result.kind = kind;
         return result;
     }
 
     pub fn join(left: Ref, right: Ref, kind: Type) Ref {
         std.debug.assert(left.slot == right.slot);
-        const common = if (kind.is(.scalar)) left.observed().common(right.observed()) else null;
+        const refinement: Constraint = if (!kind.unwrap().is(.scalar))
+            .unknown
+        else if (left.kind.is(.none))
+            right.refinement
+        else if (right.kind.is(.none))
+            left.refinement
+        else
+            .dimension(left.observed().unwrap().common(right.observed().unwrap()) orelse .scalar);
         return .{
             .slot = left.slot,
             .kind = kind,
             .real = left.real and right.real,
-            .refinement = if (common) |t| if (!t.eql(kind)) t.builtinKind() else null else null,
+            .refinement = refinement,
         };
     }
 

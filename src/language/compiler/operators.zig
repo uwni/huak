@@ -108,23 +108,42 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
     try context.type_env.restore(alloc, before_right);
     if (!coalesce) try self.require(condition_type, right.kind, pair.right.span);
     try context.patch(skip, context.code.len);
-    const result = if (coalesce)
-        function_types.coalesceType(self.build.function_types.items, left.kind, right.kind, expected) orelse
-            return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(left.kind), self.fmtType(right.kind) })
-    else
-        condition_type;
-    var joined = retained.join(right, result);
+    var joined = if (coalesce) blk: {
+        if (left.kind.is(.none)) return right;
+        const a = left.observed();
+        const b = right.observed();
+        const observed = function_types.coalesceType(self.build.function_types.items, a, b, expected) orelse
+            return self.fail(span, "operator '??' cannot combine {f} and {f}", .{ self.fmtType(a), self.fmtType(b) });
+        const result = if (left.refinement == .unknown and right.refinement == .unknown)
+            observed
+        else
+            Type.coalesce(left.kind, right.kind).?;
+        var present = retained.as(left.kind.unwrap());
+        present.refinement = left.refinement;
+        break :blk present.join(right, result);
+    } else retained.join(right, condition_type);
     joined.facts = facts;
     return joined;
 }
 
 pub fn binary(self: *Compiler, context: *Context, op: bc.Op, left: Context.Ref, right: Context.Ref, span: Span) !Context.Ref {
-    const observed = try binaryType(self, op, left.observed(), right.observed(), span);
+    const a = left.observed();
+    const b = right.observed();
+    const observed = try binaryType(self, op, a, b, span);
     // Unknown input dimensions give the binding a general scalar type
     // even if the operation itself can only succeed in a particular unit.
     const kind: Type = if (observed.isScalar() and (left.kind.scalarDimension() == null or right.kind.scalarDimension() == null)) .scalar else observed;
     var result = try context.define(.{ .op = op }, .of(&.{ left, right }), kind, span);
-    if (!observed.eql(kind)) result.refinement = observed.builtinKind();
+    if (!observed.eql(kind)) {
+        const exact = if (observed.is(.number))
+            op == .divide or op == .power or isReal(context, left) or isReal(context, right)
+        else
+            a.scalarDimension() != null and b.scalarDimension() != null;
+        result.refinement = if (exact)
+            .{ .exact = observed.builtinKind().? }
+        else
+            .dimension(observed);
+    }
     result.real = kind.is(.number) and (isReal(context, left) or isReal(context, right));
     return result;
 }
