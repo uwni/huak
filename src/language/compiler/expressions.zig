@@ -44,13 +44,12 @@ pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) an
 }
 
 pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
-    const entry = context.next_slot;
-    const loops = context.loops.items.len;
+    const start = Compiler.Checkpoint.save(context);
     const value = lower(self, context, expression_, expected) catch |err| {
-        if (!self.deferScanError(err)) try context.deferDefault(err);
-        context.next_slot = entry;
-        context.loops.shrinkRetainingCapacity(loops);
-        try context.type_env.invalidateGlobals(context);
+        if (err == error.DeferredDefault) {
+            try context.deferDefault(err);
+            try start.restore(context);
+        } else try start.recover(context, err);
         return (try context.constant(.unit, expression_.span)).as(.any);
     };
     // An effect projection retains callability, but defers the exact

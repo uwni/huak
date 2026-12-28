@@ -213,14 +213,39 @@ pub fn enterExpression(self: *Compiler, span: Span) !void {
     self.expression_depth += 1;
 }
 
-/// Indexing can encounter a later error while an earlier call still
-/// lacks its signature. The script pass checks both in source order.
-pub fn deferScanError(self: *Compiler, err: anyerror) bool {
-    if (self.forward != .scanning or err != error.LanguageError) return false;
-    self.forward.scanning.uses.deferError();
-    self.diagnostic.* = null;
-    return true;
-}
+/// Discovery visits calls before their signatures are available. Discard
+/// provisional errors and their unfinished control edges only in regions
+/// whose value is not requested. Lowering checks them in source order.
+pub const Checkpoint = struct {
+    slot: u32,
+    loops: usize,
+    write: u32,
+
+    pub fn save(ctx: *const Context) Checkpoint {
+        return .{
+            .slot = ctx.next_slot,
+            .loops = ctx.loops.items.len,
+            .write = if (ctx.compiler.projection) |p| p.next_write else 0,
+        };
+    }
+
+    pub fn recover(at: Checkpoint, ctx: *Context, err: anyerror) !void {
+        if (err != error.LanguageError or !ctx.effectsOnly()) return err;
+        const owner = ctx.compiler;
+        if (owner.projection) |p| {
+            if (at.write <= p.requested_write and p.requested_write < p.next_write) return err;
+        }
+        if (owner.forward == .scanning) owner.forward.scanning.uses.deferError();
+        owner.diagnostic.* = null;
+        try at.restore(ctx);
+    }
+
+    pub fn restore(at: Checkpoint, ctx: *Context) !void {
+        ctx.next_slot = at.slot;
+        ctx.loops.shrinkRetainingCapacity(at.loops);
+        try ctx.type_env.invalidateGlobals(ctx);
+    }
+};
 
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {
     if (!function_types.acceptsType(self.build.function_types.items, expected, actual, true))

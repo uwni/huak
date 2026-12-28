@@ -327,13 +327,7 @@ fn advance(self: *Forward, point: usize) anyerror!void {
         self.updates.clearRetainingCapacity();
         self.reads.clearRetainingCapacity();
         if (self.entry.type_env.narrowed.get(TypeEnv.effects) orelse null) |guards| try self.reads.put(owner.build.syntax_allocator, TypeEnv.effects, guards);
-        statements.compileStatements(owner, &self.entry, &.{self.source}) catch |err| {
-            if (!owner.deferScanError(err)) return err;
-            // Retain declaration identities, never a partial control edge.
-            self.entry.next_slot = 0;
-            self.entry.loops.clearRetainingCapacity();
-            self.entry.type_env = .{};
-        };
+        try statements.compileStatements(owner, &self.entry, &.{self.source});
         if (self.current) |stmt| {
             stmt.uses = try self.uses.finish();
             stmt.incoming = self.reads;

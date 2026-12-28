@@ -150,11 +150,11 @@ test "effects preserve callable bindings until the signature is needed" {
 
 test "an early query preserves argument errors and their source order" {
     const h = "fn f(a:int,b:int)->int; a+b; end; if false then y end; ";
-    const y = "; y:type(1):=2";
-    for ([_]struct { text: []const u8, at: []const u8, message: []const u8 }{
+    for ([_][]const u8{ "; y:type(1):=2", "; y:type(x):=2" }) |y| for ([_]struct { text: []const u8, at: []const u8, message: []const u8 }{
         .{ .text = "x:=f(\"x\",missing)", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=f(\"x\",1); b:bool:=2", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=f(\"x\",1); a:=1; a[0]=2", .at = "\"x\"", .message = "expected int, found string" },
+        .{ .text = "x:=block f(\"x\",missing); 1 end", .at = "\"x\"", .message = "expected int, found string" },
         .{ .text = "x:=f(1,missing)", .at = "missing", .message = "unknown name 'missing'" },
     }) |case| {
         const input = try std.mem.concat(t.allocator, u8, &.{ h, case.text, y });
@@ -164,5 +164,5 @@ test "an early query preserves argument errors and their source order" {
         const d = diagnostic.?;
         try t.expectEqualStrings(case.message, d.text());
         try t.expectEqualStrings(case.at, input[d.span.start..d.span.end]);
-    }
+    };
 }

@@ -53,6 +53,11 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
     // Only the script indexes writes. A type query borrows its caller's
     // demand for local definitions inside the queried expression.
     if (context.entry) context.demand = .effects;
+    const start = Compiler.Checkpoint.save(context);
+    lowerStatement(self, context, statement_) catch |err| try start.recover(context, err);
+}
+
+fn lowerStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
         .expression => |expression| {
