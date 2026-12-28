@@ -103,7 +103,7 @@ pub fn sliceList(self: *Machine, object: Value, start: Value, stop: ?Value, step
         // an arbitrarily large list. Charge each selected element.
         try self.charge(1);
         const item = items.get(try listIndex(self, range[0].int, items.len()));
-        try validation.checkFinite(self, item);
+        try validation.checkInput(self, item);
         const value = try templates.materializeGraph(self, item, &seen, 0);
         try result.list.owned.values.append(self.arena.allocator(), value);
         range[0] = try iteration.next(self, kind, &range) orelse break;

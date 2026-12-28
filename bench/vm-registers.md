@@ -78,9 +78,11 @@ when comparing executables, and record the build mode when measuring size.
 [Scalar dispatch](../src/language/machine/scalars.zig) checks register
 bounds and tags in source order. Equality charges the root pair before
 comparing. Producers validate results. Immutable scalar and vector constants are
-checked once at entry. A nonfinite constant still fails only if reached,
-at the charged load. Host results, external arguments and public equality
-operands receive full validation.
+checked at entry, including function defaults. Errors wait for the
+charged load or default binding. Graph defaults are checked at binding,
+after staged defaults. Host results, external arguments and public
+equality operands receive full validation. Shallow copies reuse the
+builtin adapter's graph check. No host call can intervene.
 
 Host and task callbacks default to direct global access. At the first
 such invocation the VM revokes its input proofs before any re-entry.

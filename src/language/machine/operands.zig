@@ -24,13 +24,19 @@ pub inline fn borrow(frame: View, source: I.Source, index: u32) Error!*const Val
         .constant => {
             if (index >= vm.program.constants.len) return vm.fail("invalid bytecode constant index", .{});
             const value = &vm.program.constants[index];
-            switch (value.*) {
-                .omitted, .int, .boolean, .none, .unit, .string => {},
-                .number, .quantity, .vec2, .vec3 => if (vm.program_state != .verified) try validation.checkFiniteLeaf(vm, value.*),
-                else => try validation.checkFiniteExternal(vm, value.*),
-            }
+            if (value.* != .omitted) try checkConstant(vm, value);
             return value;
         },
+    }
+}
+
+/// Loads and constant defaults share the program's proof for immutable
+/// leaves. Template graphs still need external validation on every use.
+pub inline fn checkConstant(vm: *Machine, value: *const Value) Error!void {
+    switch (value.*) {
+        .int, .boolean, .none, .unit, .string => {},
+        .number, .quantity, .vec2, .vec3 => if (vm.program_state != .verified) try validation.checkFiniteLeaf(vm, value.*),
+        else => try validation.checkFiniteExternal(vm, value.*),
     }
 }
 

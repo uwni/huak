@@ -281,7 +281,7 @@ fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, de
             try bindSupplied(self, base + i, &args[i], expected, in_place, external);
         } else {
             const arg = f.defaults[i].?;
-            try validation.checkFiniteExternal(self, arg);
+            try @import("operands.zig").checkConstant(self, &arg);
             self.registers.put(base + i, try bindArgument(self, arg, expected, true));
         }
     }

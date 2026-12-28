@@ -6,6 +6,7 @@ const types = @import("../../types.zig");
 const compiler = @import("../../compiler.zig");
 const Machine = @import("../../Machine.zig");
 const aggregates = @import("../../machine/aggregates.zig");
+const builtin_calls = @import("../../machine/builtin_calls.zig");
 const iteration = @import("../../machine/iteration.zig");
 const lists = @import("../../machine/lists.zig");
 const testing = @import("testing.zig");
@@ -165,7 +166,7 @@ test "dictionary updates retain owned keys and roll back a failed new key copy" 
     try aggregates.setIndex(&vm, dict, .{ .string = &key }, .{ .int = 2 });
     key[0] = 'b';
     try t.expect(dict.dict.entries.keys()[0].ptr == stored.ptr);
-    const copy = try aggregates.copyValue(&vm, dict);
+    const copy = try builtin_calls.callBuiltin(&vm, .copy, &.{dict});
     try t.expect(copy.dict.entries.keys()[0].ptr == stored.ptr);
     try dict.dict.entries.ensureTotalCapacity(vm.arena.allocator(), 2);
     const large = try t.allocator.alloc(u8, std.heap.pageSize());
@@ -185,14 +186,14 @@ test "collection copies preserve cyclic template roots and independently own fla
     defer vm.deinit();
     var root: [1]bc.Value = undefined;
     root[0] = types.listView(&root);
-    const copy = try aggregates.copyValue(&vm, root[0]);
+    const copy = try builtin_calls.callBuiltin(&vm, .copy, &.{root[0]});
     const inner = copy.list.get(0);
     try t.expect(copy.list.owned != inner.list.owned);
     try t.expect(inner.list.owned == inner.list.get(0).list.owned);
 
     const view = types.listView(&.{.{ .int = 5 }});
-    const a = try aggregates.copyValue(&vm, view);
-    const b = try aggregates.copyValue(&vm, view);
+    const a = try builtin_calls.callBuiltin(&vm, .copy, &.{view});
+    const b = try builtin_calls.callBuiltin(&vm, .copy, &.{view});
     try aggregates.setIndex(&vm, a, .{ .int = 0 }, .{ .int = 6 });
     try t.expectEqual(5, b.list.get(0).int);
     try t.expectEqual(5, view.list.get(0).int);

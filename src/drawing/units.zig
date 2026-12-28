@@ -31,6 +31,10 @@ pub const Dimension = struct {
 
     pub fn poweredByNumber(self: Dimension, exponent: f64) Error!Dimension {
         if (!std.math.isFinite(exponent)) return error.NonFinite;
+        return self.poweredByFinite(exponent);
+    }
+
+    fn poweredByFinite(self: Dimension, exponent: f64) Error!Dimension {
         if (exponent != @trunc(exponent) or exponent < -0x1p63 or exponent >= 0x1p63) return error.InvalidPower;
         return self.powered(@intFromFloat(exponent));
     }
@@ -138,7 +142,7 @@ pub fn arithmetic(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {
 /// operands and operation. Dynamic powers still use the exponent value.
 pub fn arithmeticFinite(op: Arithmetic, a: Quantity, b: Quantity, known: ?Dimension) Error!Quantity {
     if (op == .divide and b.value == 0) return error.DivisionByZero;
-    const dimension = known orelse (try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByNumber(b.value));
+    const dimension = known orelse (try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByFinite(b.value));
     if (op == .power and a.value == 0 and b.value < 0) return error.DivisionByZero;
     return .{ .value = try op.applyFinite(a.value, b.value), .dimension = dimension };
 }
@@ -259,6 +263,9 @@ test "static dimensions agree with arithmetic and defer only exponent-dependent 
     try t.expectEqual(Dimension{ .length = 2 }, area.dimension);
     try t.expectEqual(area.dimension, (try Arithmetic.multiply.resultDimension(.distance, .distance)).?);
     try t.expectError(error.InvalidPower, arithmetic(.power, distance, .{ .value = 0.5 }));
+    try t.expectError(error.InvalidPower, arithmeticFinite(.power, distance, .{ .value = 0x1p63 }, null));
+    try t.expectError(error.DimensionOverflow, arithmeticFinite(.power, distance, .{ .value = 128 }, null));
+    try t.expectError(error.NonFinite, distance.dimension.poweredByNumber(std.math.nan(f64)));
     try t.expectError(error.DimensionMismatch, Arithmetic.power.resultDimension(.distance, .rotation));
     try t.expectError(error.DimensionMismatch, Arithmetic.remainder.resultDimension(.distance, .scalar));
     try t.expectError(error.DimensionOverflow, Arithmetic.multiply.resultDimension(.{ .length = 127 }, .distance));

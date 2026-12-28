@@ -28,13 +28,19 @@ test "slicing a preloaded column validates only the paid selection despite match
     defer program.deinit();
     for ([_]usize{ 0, 1, 2 }) |invalid| {
         const due = 6 + invalid;
-        for ([_]u64{ due - 1, 10 }) |limit| {
+        for ([_]u64{ due - 1, 10 }) |limit| for ([_]bool{ false, true }) |mixed| {
             var vm = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = limit });
             defer vm.deinit();
             const arena = vm.arena.allocator();
-            const values = try arena.dupe(f64, &.{ 1, 2, 3 });
-            values[invalid] = std.math.nan(f64);
-            vm.globals[0] = try types.ownedList(arena, .number, values);
+            if (mixed) {
+                const values = try arena.dupe(Value, &.{ .{ .int = 1 }, .{ .string = "a" }, .{ .number = 2 } });
+                values[invalid] = .{ .vec2 = .{ .x = 1, .y = std.math.nan(f64) } };
+                vm.globals[0] = try types.ownedList(arena, null, values);
+            } else {
+                const values = try arena.dupe(f64, &.{ 1, 2, 3 });
+                values[invalid] = std.math.nan(f64);
+                vm.globals[0] = try types.ownedList(arena, .number, values);
+            }
             vm.globals[0].list.owned.owner = vm.identity;
             vm.initialized[0] = true;
             if (limit < due) {
@@ -44,12 +50,13 @@ test "slicing a preloaded column validates only the paid selection despite match
             } else if (invalid < 2) {
                 try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
                 try std.testing.expectEqual(due, vm.steps);
-                try std.testing.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+                const expected = if (mixed) "arithmetic produced a non-finite vector" else "arithmetic produced a non-finite value";
+                try std.testing.expectEqualStrings(expected, vm.failure.?.text());
             } else {
                 _ = try vm.execute(&.{});
                 try std.testing.expectEqual(9, vm.steps);
             }
-        }
+        };
     }
 }
 

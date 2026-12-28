@@ -42,6 +42,28 @@ test "unused malformed constants do not fail until the addressed load is paid" {
     }
 }
 
+test "constant defaults share the program check and fail only on a paid call" {
+    const ins = testing.ins;
+    for ([_]Value{ bad, .{ .vec2 = .{ .x = 1, .y = std.math.inf(f64) } } }) |value| {
+        for ([_]bool{ false, true }) |call| {
+            const kind = value.valueType();
+            var p = try testing.testProgram(&.{
+                .{ .name = "script", .parameters = &.{}, .local_types = &.{}, .result = .unit, .code = if (call) &.{ ins(.call, 1), ins(.halt, 0) } else &.{ins(.halt, 0)} },
+                .{ .name = "f", .parameters = &.{kind}, .local_types = &.{kind}, .defaults = &.{value}, .result = kind, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) } },
+            }, &.{}, &.{}, &.{});
+            defer p.deinit();
+            var vm = try Machine.init(t.allocator, &p, .{}, .{});
+            defer vm.deinit();
+            if (call) {
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expect(std.mem.find(u8, vm.failure.?.text(), "non-finite") != null);
+            } else _ = try vm.execute(&.{});
+            try t.expect(vm.program_state == .check_on_use);
+            try t.expectEqual(1, vm.steps);
+        }
+    }
+}
+
 test "vector constants and borrowed vectors fail at the charged consumer" {
     const constant: I = .{ .op = .constant, .mode = .tagged };
     const load: I = .{ .op = .load_global, .mode = .tagged };

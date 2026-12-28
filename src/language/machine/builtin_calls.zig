@@ -84,13 +84,19 @@ fn invoke(self: *Machine, id: builtin.Id, args: []const Value, expected: types.T
         break :host try failures.nativeValue(self, self.native().callBuiltin(self.arena.allocator(), id, args, self));
     };
     if (try validation.exactPrimitive(self, &value, expected, .external)) return value;
-    if (core != null) try validation.checkFinite(self, value) else try validation.checkFiniteExternal(self, value);
+    // Core collection primitives only publish checked VM graphs and
+    // cannot call the host between checking their arguments and returning.
+    if (core != null) {
+        try validation.checkFiniteLeaf(self, value);
+        return validation.coerceValidated(self, value, expected);
+    }
+    try validation.checkFiniteExternal(self, value);
     const materialized = try templates.materializeValidated(self, value);
     return validation.coerceValidated(self, materialized, expected);
 }
 
-/// Language primitives need no geometry/typesetting host.
-pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value {
+/// Arguments have passed the adapter. A null result delegates to the host.
+fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value {
     switch (id) {
         inline .expr_partition, .expr_solve, .expr_roots => |op| return try @import("partition.zig").analyze(self, op, builtin.arguments(op, args)),
         .seed => {
@@ -154,7 +160,7 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
         },
         .copy => {
             const original = builtin.arguments(.copy, args).value;
-            if (original != .object) return try aggregates.copyValue(self, original);
+            if (original != .object) return try aggregates.copyValidated(self, original);
         },
         else => {},
     }

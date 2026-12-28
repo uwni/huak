@@ -35,10 +35,10 @@ pub fn writeField(self: *Machine, instruction: bytecode.Instruction, object: Val
     } else return self.fail("cannot assign field '{s}' of {s}", .{ name, object.valueType().name() });
 }
 
-/// A new outer container retains its children's runtime identities.
-pub fn copyValue(self: *Machine, input: Value) Error!Value {
-    const value = try templates.materialize(self, input);
-    try validation.checkFinite(self, value);
+/// The builtin adapter checked the graph. A new outer container
+/// retains its children's runtime identities.
+pub fn copyValidated(self: *Machine, input: Value) Error!Value {
+    const value = try templates.materializeValidated(self, input);
     switch (value) {
         .list => |list| {
             // A flat immutable template just acquired a fresh outer node.

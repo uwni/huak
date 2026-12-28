@@ -62,6 +62,12 @@ pub fn checkProgram(self: *Machine) Error!void {
     var verified = true;
     for (program.functions) |*function| {
         if (!function.validSteps()) return self.fail("invalid bytecode instruction addressing", .{});
+        for (function.defaults) |item| {
+            numeric.checkFinite(item orelse continue) catch {
+                verified = false;
+                break;
+            };
+        }
         for (function.unit_plans) |plan| {
             if (plan.pc >= function.code.len or !plan.valid(function.code[plan.pc].op)) verified = false;
         }
