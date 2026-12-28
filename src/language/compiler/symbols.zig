@@ -64,10 +64,10 @@ pub const Dependency = struct {
 
 /// A forward query can already see a write that the real script has not
 /// reached. Its type is final, but reusing it must respect the same scope.
-/// Script prefixes are ordered, so the last required write covers all
-/// earlier ones. Only forward dependencies need storage for the source.
+/// First stores have a total order even inside a single statement. The
+/// latest required store covers every earlier one in that order.
 pub const Availability = struct {
-    const Requirement = struct { use: Dependency, after: usize };
+    const Requirement = struct { use: Dependency, position: u32 };
     pub const Limit = ?*const Requirement;
 
     // Signatures are lexical requirements on every use. Ordinary loads can
@@ -78,14 +78,14 @@ pub const Availability = struct {
     fn latest(a: Limit, b: Limit) Limit {
         const first = a orelse return b;
         const second = b orelse return first;
-        return if (first.after >= second.after) first else second;
+        return if (first.position >= second.position) first else second;
     }
 
-    pub fn record(self: *Availability, allocator: std.mem.Allocator, use: Dependency, after: usize, mandatory: bool) !void {
+    pub fn record(self: *Availability, allocator: std.mem.Allocator, use: Dependency, position: u32, mandatory: bool) !void {
         const slot = if (mandatory) &self.signature else &self.body;
-        if (slot.*) |prior| if (prior.after >= after) return;
+        if (slot.*) |prior| if (prior.position >= position) return;
         const requirement = try allocator.create(Requirement);
-        requirement.* = .{ .use = use, .after = after };
+        requirement.* = .{ .use = use, .position = position };
         slot.* = requirement;
     }
 
@@ -127,6 +127,13 @@ pub const Inference = struct {
     parent: ?*Inference = null,
     candidate: bool = false,
     availability: Availability = .{},
+
+    /// A script binding can have a final representation before all the
+    /// declarations which established its type are lexically available.
+    pub fn constrain(self: Inference, compiler: *Compiler, binding: Binding) !void {
+        if (self.availability.missing(compiler) != null)
+            try compiler.forward.active.type_limits.put(compiler.build.syntax_allocator, @import("TypeEnv.zig").keyOf(binding), self.availability);
+    }
 
     pub fn begin(self: *Inference, compiler: *Compiler) void {
         self.parent = compiler.dependency;

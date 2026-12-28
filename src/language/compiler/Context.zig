@@ -39,7 +39,7 @@ type_only: bool = false,
 uses: ?*ValueUses = null,
 /// type(expr) borrows a prefix of the caller's local table. Later slots
 /// belong to that query alone, including those of nested expansions.
-shared_locals: usize = std.math.maxInt(usize),
+shared_locals: usize = 0,
 demand: ValueUses.Demand = .value,
 
 pending: ?*Pool = null,
@@ -55,7 +55,14 @@ insertion: ?*Expansion = null,
 typst_reads: std.ArrayList(TypstRead) = .empty,
 
 pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) Context {
-    return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result, .type_only = compiler.forward == .scanning };
+    return .{
+        .compiler = compiler,
+        .entry = entry,
+        .allow_return = allow_return,
+        .result = result,
+        .type_only = compiler.forward == .scanning,
+        .shared_locals = if (entry and compiler.projection == null) std.math.maxInt(usize) else 0,
+    };
 }
 
 /// Source checks continue in the staged default, including later
@@ -329,6 +336,11 @@ pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
 pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum { read, write, declare }) anyerror!Binding {
     var binding = target;
     const compiler = self.compiler;
+    if (access == .read and compiler.dependency != null and compiler.forward == .active and
+        (!binding.local or binding.symbol.index < self.shared_locals))
+    {
+        if (compiler.forward.active.type_limits.get(TypeEnv.keyOf(binding))) |deps| try deps.reuse(compiler);
+    }
     if (binding.local or binding.symbol.index < compiler.global_base) return binding;
     const index = binding.symbol.index;
     if (compiler.forward == .scanning and self.uses != null) try compiler.forward.scanning.track(binding);

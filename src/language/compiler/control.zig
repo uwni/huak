@@ -192,6 +192,12 @@ const IterationState = struct {
             .range => .range,
             .collection => .list,
         };
+        // The range variable inherits its type from all three bounds.
+        // A list element is always dynamic.
+        var inference: symbols.Inference = .{};
+        const infer = context.entry and !context.type_only and mode == .range;
+        if (infer) inference.begin(self);
+        defer if (infer) inference.end(self, .independent);
         const init: bc.Instruction = .{ .op = .iterate_init, .a = @backingInt(mode) };
         var inputs = context.window();
         const kind: Type = switch (iterable) {
@@ -234,6 +240,7 @@ const IterationState = struct {
         const head = context.code.len;
         try context.store(binding, first.at(0, kind), span);
         try context.establish(context.demand, binding, kind);
+        if (infer) try inference.constrain(self, binding);
         return .{ .current_slot = current_slot, .head = head, .empty = first.at(0, .unit) };
     }
 

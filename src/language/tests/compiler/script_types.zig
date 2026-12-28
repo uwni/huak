@@ -106,6 +106,10 @@ test "discarded reads cannot impose a lexical requirement on a later result" {
     const used = "fn read()->_; n; end; x:=block f:=read; f end; y:type(x()):=2; n:=1";
     const message = "cannot take type(...) of 'n' before its type is known; add an explicit type annotation";
     try reject(used, message, "n");
+    const head = "fn read()->_; n; end; ";
+    try reject(head ++ "z:=block f:=read; t:type(f()):=1; t end; n:=1", message, "n");
+    try reject(head ++ "for i in 1:(if false then read() else 2 end) do t:type(i):=2 end; n:=1", message, "n");
+    try check(head ++ "z:=block x:=block read; 1 end; t:type(x):=2; t end; n:=1; y:=2; answer:=z", 2);
     try reject(param ++ used, message, "n");
     try reject("fn read()->_; n; end; n:=read()", "recursive function 'read' with inferred return type '_' requires an explicit return type", "read()");
 }

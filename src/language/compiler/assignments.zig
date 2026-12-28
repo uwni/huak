@@ -38,7 +38,8 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     var inference: symbols.Inference = .{};
     // The type of a later read can depend on this assignment either
     // through its initial type or through a proof of optional presence.
-    const infer = (candidate and !context.type_only) or
+    const initial = candidate or (context.entry and binding.local and declaration and annotation == null);
+    const infer = (initial and !context.type_only) or
         (context.entry and !declaration and binding.symbol.kind.isOptional() and !context.effectsOnly());
     if (infer) inference.begin(self);
     // For a requested write the RHS is the answer itself. Other writes
@@ -68,7 +69,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         (binding.symbol.kind.isOptional() or (binding.symbol.kind.is(.any) and context.effectsOnly()));
     if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
         try setBindingType(self, context, &binding, name, actual.kind);
-        if (infer and self.forward == .active) self.forward.active.constrain(binding.symbol.index, inference.availability);
+        if (infer) try inference.constrain(self, binding);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
     if (initial_write or (binding.local and declaration))

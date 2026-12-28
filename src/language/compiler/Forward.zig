@@ -21,6 +21,7 @@ owner: *Compiler,
 entry: Context,
 next: usize = 0,
 inferred: std.AutoHashMapUnmanaged(u32, Definition) = .{},
+type_limits: std.AutoHashMapUnmanaged(TypeEnv.Key, symbols.Availability) = .{},
 current: ?*Statement = null,
 source: *ast.Stmt = undefined,
 history: std.AutoHashMapUnmanaged(TypeEnv.Key, std.ArrayList(Change)) = .{},
@@ -58,7 +59,6 @@ const Definition = struct {
     position: u32,
     ordinal: u32,
     kind: ?Type,
-    limit: symbols.Availability.Limit = null,
 };
 
 const Result = TypeQuery.Result;
@@ -379,28 +379,13 @@ pub fn resolve(context: *Context, binding: *symbols.Binding, use: symbols.Depend
         }
         if (first and symbol.inferable) return;
     } else if (first) return;
-    if (!symbol.inferable and owner.projection == null) {
-        if (owner.dependency != null and owner.forward == .active) {
-            if (owner.forward.active.inferred.get(use.index)) |init| if (init.limit) |limit| {
-                // The original script also emitted discarded calls. Only
-                // sources reaching this value restrict a lexical query.
-                if (!limit.use.ready(owner)) _ = try init.statement.definition(owner, use.index);
-            };
-        }
-        return;
-    }
+    if (!symbol.inferable and owner.projection == null) return;
     if (required and !use.ready(owner)) return use.unknown(owner);
     if (owner.dependency) |scope| if (scope.candidate and !use.ready(owner)) return context.deferDefault(error.DeferredDefault);
     const flow = try ensure(owner);
     if (!flow.inferred.contains(use.index)) try flow.advance(symbol.available_after);
-    const init = flow.initializer(use.index) orelse return use.unknown(owner);
-    if (owner.dependency) |scope| try scope.availability.record(owner.build.syntax_allocator, use, init.source.span.end, required);
-    symbol.kind = known orelse try init.definition(owner, use.index);
+    const init = flow.inferred.get(use.index) orelse return use.unknown(owner);
+    if (owner.dependency) |scope| try scope.availability.record(owner.build.syntax_allocator, use, init.position, required);
+    symbol.kind = known orelse try init.statement.definition(owner, use.index);
     symbol.inferable = false;
-}
-
-/// An alias can capture a fully typed function before its inferred return
-/// type is visible to type(expr). Keep that lexical bound on the first store.
-pub fn constrain(self: *Forward, index: u32, availability: symbols.Availability) void {
-    if (availability.missing(self.owner) != null) self.inferred.getPtr(index).?.limit = availability.body;
 }

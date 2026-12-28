@@ -231,6 +231,8 @@ test "template parameter visibility is independent of the first use" {
 test "a later declaration cannot lend an early query its inferred globals" {
     const ordinary = "fn read()->_; x; end; ";
     const cases = [_][]const u8{
+        "fn read()->_; t+x; end; if false then read() end; if true then t=1; z:type(read()):=1; x=1 end; t:=1; x:=1; y:type(read()):=2",
+        "fn read()->_; x+t; end; if false then read() end; z:=block t=1; u:type(read()):=1; x=1; u end; t:=1; x:=1; y:type(read()):=2",
         ordinary ++ "z:type(read()):=1; x:=1; y:type(read()):=2",
         ordinary ++ "fn h(v:type(read()))->int; v; end; if false then h(2) end; x:=1; y:type(h(2)):=2",
         ordinary ++ "struct Box(v:type(read())) end; if false then Box(2) end; x:=1; y:type(Box(2).v):=2",
