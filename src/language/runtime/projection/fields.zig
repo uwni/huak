@@ -1,7 +1,6 @@
 //! Smooth light and script-defined scalar fields for projected regions across all layers.
 const std = @import("std");
 const Machine = @import("../../Machine.zig");
-const convert = @import("../conversions.zig");
 const types = @import("../../types.zig");
 const units = @import("drawing").units;
 const g = @import("drawing").geometry;
@@ -138,9 +137,7 @@ pub const ScriptField = struct {
     fn at(self: *ScriptField, p: shading.Vec3, n: shading.Vec3) !f64 {
         const args = [_]Value{ .{ .vec3 = try types.Vec3.fromPoints(p, units.Dimension.distance) }, .{ .vec3 = .{ .x = n[0], .y = n[1], .z = n[2] } } };
         const result = try self.callback.invoke(&args);
-        const number = types.asNumber(result) catch return error.FieldMustReturnNumber;
-        if (!std.math.isFinite(number)) return error.NonFinite;
-        return number;
+        return types.asNumber(result) catch error.FieldMustReturnNumber;
     }
 };
 

@@ -94,8 +94,8 @@ pub const Address = packed struct(u8) {
         return @as(u32, @intFromBool(address.left != .register)) + @intFromBool(address.right != .register);
     }
 
-    /// Number of locations and minimum charge. Iteration, equality and
-    /// slicing have further charges at the operation's own location.
+    /// Number of source events. Instruction.baseCost and linkedCost
+    /// account for charges that differ from the event count.
     pub fn steps(address: Address) u32 {
         return address.operationOffset() + 1 + @as(u32, @intFromBool(address.bind != .none));
     }
