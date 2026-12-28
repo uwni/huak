@@ -25,6 +25,22 @@ pub const Layout = struct {
     last_access: []const u16 = &.{},
     local_writes: usize = 0,
     branches: usize = 0,
+
+    /// Check the complete plan before allocating it. Logical locations
+    /// count work exactly unless declarations finish or pack values.
+    pub fn checkWork(engine: anytype) !void {
+        const f = engine.function;
+        if (f.code.len > std.math.maxInt(u16)) return error.ExpressionLimit;
+        var budget = engine.budget;
+        if (engine.program.bindings.len == 0) return budget.charge(f.firstStep(f.code.len));
+        for (f.code) |ins| {
+            try budget.charge(ins.baseCost());
+            if (ins.op == .bind_parameters) {
+                const decl = try @import("Parameters.zig").declaration(engine.program, f, ins);
+                try budget.charge(@intCast(decl.extraSteps()));
+            }
+        }
+    }
 };
 
 pub fn Context(comptime Engine: type) type {

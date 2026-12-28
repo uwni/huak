@@ -16,6 +16,60 @@ fn Formula(comptime dim: usize) type {
     return Program(analysis.Formula(dim, .scalar));
 }
 
+fn expansion(_: void, rt: *Runtime, vm: *Machine) !void {
+    var scratch = std.heap.ArenaAllocator.init(t.allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var ip: usize = 0;
+    const f = vm.getGlobal("paint").?;
+    const expected = try rt.color(try vm.invokeFunction(f, &.{ .{ .number = 0.25 }, .{ .number = 0.5 } }));
+    const unit = expr.partition.Interval{ .low = 0, .high = 1 };
+    const line = try ColorFunction(1).bind(a, rt, vm, vm.getGlobal("slice").?.function, unit, &ip);
+    try t.expectEqual(expected, try line.sample(0.5));
+    const plane = try ColorFunction(2).bind(a, rt, vm, f.function, .{ unit, unit }, &ip);
+    try t.expectEqual(expected, try plane.sample(.{ 0.25, 0.5 }));
+    const formula = try Formula(2).bind(a, rt, vm, f.function, &ip);
+    try t.expectEqual(2, formula.plan.checks.len);
+
+    const Colors = @import("../../color/expressions.zig").Colors(analysis.Formula(2, .conditional));
+    const extra = try Colors.init(a, a, rt, vm, f.function);
+    var engine = (try Colors.Interpreter.bind(a, vm.program, vm.module_states, f.function, .color, .{}, extra)).?;
+    // One reorder and three stores share the pack location. The result is free.
+    const budget = engine.function.firstStep(engine.function.code.len) + 4 - 1;
+    engine.budget.remaining = budget - 1;
+    try t.expectError(error.ExpressionLimit, Colors.Interpreter.Blocks.analyze(t.failing_allocator, &engine, &ip));
+    engine.budget.remaining = budget;
+    const plan = try Colors.Interpreter.Blocks.analyze(a, &engine, &ip);
+    try t.expectEqual(0, engine.budget.remaining);
+    try t.expectEqual(2, plan.operations.len);
+    for (plan.operations) |op| try t.expectEqual(.bind_parameters, engine.function.logicalEvent(op.ip).?.op);
+
+    const bad = vm.getGlobal("bad").?;
+    try t.expectError(error.Unsupported, Formula(2).bind(a, rt, vm, bad.function, &ip));
+    try t.expectEqual(.bind_parameters, vm.program.functions[bad.function.target().bytecode].logicalEvent(ip).?.op);
+    try t.expectError(error.RuntimeFailed, vm.invokeFunction(bad, &.{ .{ .number = 0 }, .{ .number = 0 } }));
+}
+
+test "symbolic expansion binds color lists and observes fixed parameters once" {
+    const script =
+        \\expand_block ramp(u:float,v:float,colors:color...)->color
+        \\    ...
+        \\    color.sample(colors,u*v)
+        \\end
+        \\fn draw(x:float,y:float)->color
+        \\    ramp(x,y,color.rgb(1,0,0),color.rgb(0,0,1)) do end
+        \\end
+        \\expand_block pass(colors:color...)->color; ...; end
+        \\fn wrong(x:float,y:float;c:any=1)->color
+        \\    pass(c) do color.rgb(x,y,0) end
+        \\end
+        \\paint:=draw
+        \\slice:=draw.with(0.25)
+        \\bad:=wrong
+    ;
+    for ([_]bool{ false, true }) |optimize| try withVm(script, optimize, {}, expansion);
+}
+
 const source =
     \\fn surface(a:float,x:float,y:float;shift:float=0.125)->float
     \\    q:=x*y

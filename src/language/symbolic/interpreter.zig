@@ -52,7 +52,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         frame: std.ArrayList(Value) = .empty,
         pc: usize = 0,
         offset: u32 = 0,
-        remaining: usize = max_work,
+        budget: @import("bindings.zig").Budget = .{ .remaining = max_work },
         slots: if (partitioned) usize else void,
         // Exact arithmetic is deferred. Keep its logical steps beside the DAG,
         // including any literal nodes inserted together with an operator.
@@ -169,23 +169,31 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             const f = self.function;
             const a = self.terms.arena;
             while (self.pc < (if (conditional) context.end else f.code.len)) {
-                if (self.remaining == 0) return error.ExpressionLimit;
-                self.remaining -= 1;
                 const physical = f.code[self.pc];
-                ip.* = f.firstStep(self.pc) + self.offset;
+                // All stores in a parameter binding share one location.
+                // An eager value can suspend it at the next parameter slot.
+                const packing = !ordinary and physical.op == .bind_parameters;
+                const offset = if (packing) 0 else self.offset;
+                if (!packing or self.offset == 0) try self.budget.charge(physical.fetchCost());
+                ip.* = f.firstStep(self.pc) + offset;
                 // A logical expression can only absorb a suffix of
                 // its arguments, in the original evaluation order.
                 if (physical.address.left != .register and physical.address.right == .register) return error.Unsupported;
-                const ins = physical.event(self.offset) orelse return error.Unsupported;
-                self.offset += 1;
-                if (self.offset == physical.address.steps()) {
-                    self.pc += 1;
-                    self.offset = 0;
-                }
+                const ins = physical.event(offset) orelse return error.Unsupported;
                 const consumed = (@call(.always_inline, bc.Instruction.arity, .{ins}) orelse return error.Unsupported).consumed;
                 if (consumed > self.frame.items.len - stackBase(f)) return error.Unsupported;
                 const first = self.frame.items.len - consumed;
                 const args = self.frame.items[first..];
+                if (packing) {
+                    if (try Parameters.expand(self, context, ins, args)) |term| return .{ .eager = term };
+                    self.frame.items.len = first;
+                }
+                self.offset = offset + 1;
+                if (self.offset == physical.address.steps()) {
+                    self.pc += 1;
+                    self.offset = 0;
+                }
+                if (packing) continue;
                 // Refine consumed copies only, preserving the definition
                 // in locals and unconsumed aliases on the stack.
                 if (conditional) switch (ins.op) {
@@ -214,12 +222,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                     .store_local, .pop => {
                         const v = args[0];
                         self.frame.items.len = first;
-                        if (ins.op == .store_local) {
-                            if (ins.a >= f.local_types.len or (if (conditional) ins.a < f.parameters.len else self.frame.items[ins.a] != .unset)) return error.Unsupported;
-                            if (conditional) {
-                                try context.locals.put(@intCast(ins.a), try v.store(f.local_types[ins.a]));
-                            } else self.frame.items[ins.a] = try v.store(f.local_types[ins.a]);
-                        }
+                        if (ins.op == .store_local) try Parameters.storeLocal(self, context, ins.a, v);
                         if (ordinary) {
                             if (v == .scalar) return .{ .eager = v.scalar };
                         } else if (v.observation()) |term| return .{ .eager = term };
@@ -239,6 +242,9 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                         self.frame.items.len = first;
                         continue;
                     },
+                    .finish_result => .{ .value = try args[0].store(
+                        bc.Op.finish_result.contract().outputs.declared.resolve(self.program, f, ins, 0) orelse return error.Unsupported,
+                    ) },
                     .return_value => {
                         self.frame.items.len = first;
                         const result = try args[0].store(f.result);

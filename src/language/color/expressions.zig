@@ -340,13 +340,17 @@ pub fn Colors(comptime Analysis: type) type {
             return lift(outcome, dimension.eql(.rotation));
         }
 
+        pub fn makeList(self: *Self, items: []const Value) !Value {
+            return .{ .list = try self.arena.dupe(Value, items) };
+        }
+
         /// Borrow only this instruction's inputs. The interpreter owns all stack
         /// mutations, including resuming each branch after a palette lookup.
         pub fn execute(self: *Self, terms: *Terms, ins: bc.Instruction, domain: Domain, stack: []const Value) !?Outcome {
             const vm = self.machine;
             const item: Value = switch (ins.op) {
                 .load_global => try self.literal(vm.getGlobalAt(ins.a) orelse return error.Unsupported),
-                .make_list => .{ .list = try self.arena.dupe(Value, stack) },
+                .make_list => try self.makeList(stack),
                 .call_value => {
                     const callee = try stack[0].data();
                     if (callee != .function or ins.a > vm.program.argument_names.len) return error.Unsupported;

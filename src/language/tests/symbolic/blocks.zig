@@ -23,7 +23,7 @@ const Bound = struct {
         return .{
             .flow = flow,
             .axes = try engine.terms.builder.program().bind(2, engine.terms.variables),
-            .instructions = Engine.max_work - engine.remaining,
+            .instructions = Engine.max_work - engine.budget.remaining,
             .function = engine.function,
         };
     }

@@ -272,7 +272,7 @@ fn checkSeries(context: Series, rt: *Runtime, vm: *Machine) !void {
         try t.expectEqual(n, flow.definitions);
         try t.expectEqual(3 * n + 1, flow.blocks.len);
         try t.expect(flow.work <= 16 * n);
-        try t.expect(Scalar.max_work - engine.remaining <= engine.function.firstStep(engine.function.code.len));
+        try t.expect(Scalar.max_work - engine.budget.remaining <= engine.function.firstStep(engine.function.code.len));
         var work: usize = 0;
         var pass = Pass.init(t.allocator, graph, &work);
         defer pass.deinit();

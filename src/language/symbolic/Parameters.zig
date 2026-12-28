@@ -1,5 +1,5 @@
-//! Resolve a symbolic call once, before any graph or frame exists. Each
-//! slot refers to a free axis, a captured argument, or a declared default.
+//! Bind free axes, captured arguments and defaults at entry. Expanded
+//! calls initialize local slots in the same frame as their caller.
 const std = @import("std");
 const bc = @import("../bytecode.zig");
 const arguments = @import("../arguments.zig");
@@ -55,4 +55,40 @@ pub inline fn default(self: *const Parameters, index: usize) !bc.Value {
         .constant => |v| v,
         else => error.Unsupported,
     };
+}
+
+pub fn storeLocal(engine: anytype, context: anytype, slot: u32, value: anytype) !void {
+    const f = engine.function;
+    const direct = @TypeOf(context) == void;
+    if (slot >= f.local_types.len or (if (direct) engine.frame.items[slot] != .unset else slot < f.parameters.len)) return error.Unsupported;
+    const stored = try value.store(f.local_types[slot]);
+    if (direct) engine.frame.items[slot] = stored else try context.locals.put(@intCast(slot), stored);
+}
+
+pub fn declaration(program: *const bc.Program, f: *const bc.Function, ins: bc.Instruction) !bc.Binding {
+    if (ins.a >= program.bindings.len or !ins.validAddress()) return error.Unsupported;
+    const decl = program.bindings[ins.a];
+    if (!decl.valid(f.local_types, ins.b)) return error.Unsupported;
+    return decl;
+}
+
+/// Only list-capable interpreters can pack a variadic argument. Each
+/// fixed store can yield an eager observation. Resume at the next slot
+/// without consuming the argument window or charging the prefix twice.
+pub fn expand(engine: anytype, context: anytype, ins: bc.Instruction, args: []@TypeOf(engine.*).Value) !?@TypeOf(engine.*).Observation {
+    const decl = try declaration(engine.program, engine.function, ins);
+    const fixed = decl.fixed;
+    if (engine.offset == 0) try engine.budget.charge(decl.reorder());
+    while (engine.offset < fixed.len) {
+        try engine.budget.charge(1);
+        const value = args[engine.offset];
+        try storeLocal(engine, context, fixed.base + engine.offset, value);
+        engine.offset += 1;
+        if (value.observation()) |term| return term;
+    }
+    try engine.budget.charge(1);
+    const rest = args[fixed.len..];
+    for (rest) |*v| v.* = try v.store(decl.kind);
+    try storeLocal(engine, context, fixed.base + fixed.len, try engine.extra.makeList(rest));
+    return null;
 }
