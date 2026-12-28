@@ -45,49 +45,45 @@ in source order. See the [register execution tests](../src/language/tests/machin
 ## Numeric instructions
 
 [Mode selection](../src/language/specialization.zig) runs during register
-assignment, after the optimizer has finished changing producers. The
-compiler tracks the pending expression values in each basic block. It
-discards any incoming prefix at a block boundary. Each new load records
-the binding's post-coercion contract. Forwarding a local changes its
-register index and preserves that contract. Calls through a value, fields,
-indices and expressions with unresolved tags keep dynamic dispatch.
-The first 64 pending facts and producer indices use local scratch. Each
-column spills once at the measured peak for deeper functions. The compiler
-also reuses one 1 KiB buffer across sequential function layouts. Larger
-columns use the backing allocator and are released after each function.
-No facts or additional PCs survive in the program.
+assignment, after optimization. A binding has the type established by its
+last completed coercion. Within a block the compiler tracks pending operands
+and local stores, including dimensions and exact small exponents. Incoming
+edges discard this information. Dynamic calls, fields and indices retain
+tagged dispatch. The first 64 operand facts, 64 producer indices and 32
+local entries fit on the stack. Larger columns use scratch storage sized
+to the function and released after layout.
 
-The mode printed by `huak disassemble` gives the operands in source order.
-One name denotes a unary input or two inputs of the same representation.
-`int` and `number` require the exact i64 and f64 tags. A stored `float`
-can also contain a dimensionless `quantity`. That case still follows the
-quantity rules, including for comparison with integers above 2⁵³. The
-compiler propagates dimensions through products and ratios when the result
-is known. Modes `length` and `angle` use quantity payloads. The VM checks
-both dimensions before using a result precomputed by the unit library.
-Other dimensions and value-dependent powers use its dynamic rule. Unit
-cancellation produces a number. Modes `to_number`, `to_length` and `to_angle`
-convert at the original store or return, after evaluating the expression.
-A dimensionless quantity supplied by a host follows the same conversion
-to points or radians as its f64 magnitude.
+The mode in `huak disassemble` lists physical operands in source order.
+A single name denotes a unary input or a pair of like inputs. `int` and
+`number` require i64 and f64 tags. A stored `float` can also contain a
+dimensionless `quantity`. It retains quantity semantics, including for
+comparison with integers above 2⁵³. Modes `to_number`, `to_length` and
+`to_angle` convert at the original store or return.
 
-[Scalar dispatch](../src/language/machine/scalars.zig) checks the mode,
-the frame bounds, then the inputs and their tags in source order at the
-charged PC. A scalar equality still charges the root pair before comparing.
-Producers check their results. The VM checks immutable scalar constants
-once per execution. If that check finds a nonfinite value, the original
-load reports it only when reached. Host results, argument graphs and
-public equality operands always undergo full validation.
+A sparse column records the result of static dimension arithmetic at
+each applicable PC, including compound units and known integer powers.
+`[L2 A0]` denotes length squared. The VM verifies the column against the
+unit library at entry, then matches actual dimensions and any required
+exponent before use. Unresolved dimensions and stale hints use the same
+dynamic rule as folding. Errors remain at their original events. The
+column counts toward bytecode bytes and adds no dispatches.
 
-Host and task callbacks default to direct access to globals. Under that
-contract, or with unverified preloaded inputs, consumers validate scalar
-payloads and cannot rely on graph ownership. A callback table can declare
-`globals = .vm` only if all its writes go through the VM, including any
-nested calls. For such an execution with finite inputs, register reads,
-copies and conversions reuse the producer's check. Both execution paths
-and the optimizer share [numeric rules](../src/language/numeric.zig)
-and [unit arithmetic](../src/drawing/units.zig). See the [mode, boundary
-and prefix tests](../src/language/tests/machine/scalars.zig).
+[Scalar dispatch](../src/language/machine/scalars.zig) checks register
+bounds and tags in source order. Equality charges the root pair before
+comparing. Producers validate results. Immutable scalar constants are
+checked once at entry. A nonfinite constant still fails only if reached,
+at the charged load. Host results, external arguments and public equality
+operands receive full validation.
+
+Host and task callbacks default to direct global access. Consumers then
+check inputs even on matching ownership. A table may declare `globals = .vm`
+only if every write uses VM stores, including during re-entry. With finite
+inputs such executions reuse producer checks on copies and conversions.
+With preloaded graphs they instead check borrowed values on use. Prepared
+nodes stay writable by their original owner. A fresh identity lets newly
+created nodes retain their validation proof. See the [unit and boundary
+tests](../src/language/tests/machine/numeric_inputs.zig) and [prefix
+comparisons](../src/language/tests/machine/scalars.zig).
 
 ## Iteration and branches
 
