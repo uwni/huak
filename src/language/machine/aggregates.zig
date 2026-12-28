@@ -30,7 +30,7 @@ pub fn writeField(self: *Machine, instruction: bytecode.Instruction, object: Val
     const name = try interpreter.stringConstant(self, instruction.a);
     if (object == .record) {
         const field = try recordField(self, object.record, name, instruction.b);
-        if (object.record.owner != self.identity) return self.fail("cannot modify a borrowed struct", .{});
+        if (!self.identity.owns(object.record.owner)) return self.fail("cannot modify a borrowed struct", .{});
         field.value.* = try validation.assign(self, .tagged, value, field.kind);
     } else return self.fail("cannot assign field '{s}' of {s}", .{ name, object.valueType().name() });
 }
@@ -171,7 +171,7 @@ pub fn readIndex(self: *Machine, object: Value, key: Value) Error!Value {
 
 pub fn setIndex(self: *Machine, object: Value, key: Value, input: Value) Error!void {
     if (object == .dict) {
-        if (object.dict.owner != self.identity) return self.fail("cannot modify a borrowed dictionary", .{});
+        if (!self.identity.owns(object.dict.owner)) return self.fail("cannot modify a borrowed dictionary", .{});
         if (key != .string) return self.fail("dictionary key must be string", .{});
         if (!std.unicode.utf8ValidateSlice(key.string)) return self.fail("dictionary key must be valid UTF-8", .{});
         const value = try validation.element(self, input);

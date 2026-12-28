@@ -39,7 +39,7 @@ pub fn Colors(comptime Analysis: type) type {
         pub const Interpreter = @import("../symbolic/interpreter.zig").With(Analysis, Self);
 
         pub fn init(work: std.mem.Allocator, output: std.mem.Allocator, runtime: *Runtime, machine: *const Machine, f: bc.types.Function) !Self {
-            if (f == .bound and f.bound.owner != null and f.bound.owner != machine.identity) return error.Unsupported;
+            if (f == .bound and f.bound.owner != null and !machine.identity.owns(f.bound.owner)) return error.Unsupported;
             return .{ .arena = work, .output = output, .runtime = runtime, .machine = machine };
         }
 

@@ -121,8 +121,16 @@ pub const Function = union(enum) {
         };
     }
 };
-/// Stable VM ownership identity. The byte gives each allocation a distinct address.
-pub const Ownership = struct { marker: u8 = 0 };
+/// Preloaded nodes remain writable by the preparing VM. Only nodes
+/// created after entry carry the current execution's validation proof.
+pub const Ownership = struct {
+    prepared: ?*const Ownership = null,
+
+    pub fn owns(self: *const Ownership, owner: ?*const Ownership) bool {
+        const id = owner orelse return false;
+        return id == self or id == self.prepared;
+    }
+};
 /// One list value. Read-only views borrow slices of Values; read-only
 /// templates hold immutable columnar storage; mutable storage has a stable
 /// execution owner and is shared by reference when the value is copied.

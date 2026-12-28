@@ -125,7 +125,7 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
             const arg = builtin.arguments(.dict_remove, args);
             if (arg.dictionary != .dict or arg.key != .string) return self.fail("dict_remove requires dictionary and string", .{});
             const dict = arg.dictionary.dict;
-            if (dict.owner != self.identity) return self.fail("cannot modify a borrowed dictionary", .{});
+            if (!self.identity.owns(dict.owner)) return self.fail("cannot modify a borrowed dictionary", .{});
             return .{ .boolean = dict.entries.orderedRemove(arg.key.string) };
         },
         .dict_keys => {

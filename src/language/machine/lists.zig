@@ -25,7 +25,7 @@ pub fn slice(self: *Machine, instruction: bytecode.Instruction, frame: View) Err
 pub inline fn mutableList(self: *Machine, value: Value) Error!*types.List.Storage {
     if (value != .list) return self.fail("expected a list", .{});
     if (value.list != .owned) return self.fail("cannot modify a borrowed list view", .{});
-    if (value.list.owned.owner != self.identity) return self.fail("cannot modify a borrowed task list", .{});
+    if (!self.identity.owns(value.list.owned.owner)) return self.fail("cannot modify a borrowed task list", .{});
     return &value.list.owned.values;
 }
 

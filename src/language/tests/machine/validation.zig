@@ -112,6 +112,33 @@ test "aggregate VM borrowed nodes retain complete finite and nominal field valid
     }
 }
 
+test "a preloaded graph does not make length queries on a growing local column rescan it" {
+    const calls = @import("../../machine/builtin_calls.zig");
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{"input"}, &.{.list});
+    defer program.deinit();
+    var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    const supplied = try lists.makeList(&vm, &.{.{ .number = 2 }});
+    vm.globals[0] = supplied;
+    vm.initialized[0] = true;
+    vm.inputs = try .entry(&vm);
+    try lists.appendList(&vm, supplied, .{ .number = 3 });
+    try std.testing.expectEqual(2, supplied.list.len());
+    try std.testing.expect(!validation.ownsValidated(&vm, supplied));
+
+    const local = try lists.makeList(&vm, &.{});
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    const original = vm.gpa;
+    vm.gpa = failing.allocator();
+    defer vm.gpa = original;
+    for (0..4096) |i| {
+        try lists.appendList(&vm, local, .{ .number = @floatFromInt(i) });
+        const result = try calls.callBuiltin(&vm, .len, &.{local});
+        try std.testing.expectEqual(@as(i64, @intCast(i + 1)), result.int);
+    }
+    try std.testing.expectEqual(0, failing.alloc_index);
+}
+
 test "a native operator or field receives checked inputs at its own event" {
     const Probe = struct {
         fn binary(ptr: ?*anyopaque, _: std.mem.Allocator, _: bytecode.Op, _: Value, _: Value) !Value {

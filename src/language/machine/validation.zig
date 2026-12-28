@@ -22,19 +22,32 @@ pub const ProgramState = enum { unchecked, finite_scalars, check_on_use };
 pub const Inputs = enum {
     internal,
     finite,
+    borrowed,
     external,
 
-    pub fn entry(self: *const Machine) Inputs {
+    pub fn entry(self: *Machine) Error!Inputs {
         if (self.host.globalAccess() == .direct) return .external;
+        var inputs: Inputs = .finite;
         for (self.initialized, self.globals) |present, value| {
             if (!present) continue;
             switch (value) {
-                .number, .quantity => numeric.checkScalar(value) catch return .external,
-                inline .vec2, .vec3 => |v| if (!v.isFinite()) return .external,
-                else => if (isContainer(value)) return .external,
+                .number, .quantity => numeric.checkScalar(value) catch {
+                    inputs = .borrowed;
+                },
+                inline .vec2, .vec3 => |v| if (!v.isFinite()) {
+                    inputs = .borrowed;
+                },
+                else => if (isContainer(value)) {
+                    // A host can preload any node, including one carrying
+                    // our preparation identity. Do not walk it before use.
+                    const active = try self.arena.allocator().create(types.Ownership);
+                    active.* = .{ .prepared = self.identity };
+                    self.identity = active;
+                    return .borrowed;
+                },
             }
         }
-        return .finite;
+        return inputs;
     }
 };
 

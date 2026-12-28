@@ -119,8 +119,7 @@ arena: @import("ValueArena.zig"),
 host: Host,
 module_states: []u8,
 pending: std.ArrayList(function_calls.Pending) = .empty,
-/// Stable identity survives moves of Machine itself. Collection nodes and
-/// their buffers belong to this execution's arena.
+/// The arena owns both the preparation and execution identities.
 identity: *const types.Ownership,
 /// The first error ends execution. A diagnostic can be absent or only
 /// partly captured if the allocator failed.
@@ -224,7 +223,7 @@ fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Va
     if (task) |region| self.frames.items[0].ip = region.start;
     // Only a top-level invocation owns its complete set of producers.
     // Standalone callbacks and raw frame entries take checked inputs.
-    self.inputs = .entry(self);
+    self.inputs = try .entry(self);
     defer self.inputs = .internal;
     return self.run(task);
 }
