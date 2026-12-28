@@ -102,8 +102,9 @@ const Layout = struct {
         var branches: usize = 0;
         for (entries) |entry| {
             const ip = entry.end - 1;
-            branches += @intFromBool(code[ip].op.info().flow == .branch);
-            for (code[ip].successors(ip)) |next| {
+            const exits = code[ip].successors(ip);
+            branches += @intFromBool(exits[1] != null);
+            for (exits) |next| {
                 const to = next orelse continue;
                 if (to > ip and to < code.len) entries[indices[to]].len += 1;
             }

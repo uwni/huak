@@ -331,7 +331,8 @@ test "a loop proof must hold on every back edge and at every break" {
     }
 }
 
-test "effect analysis proves picture builders using narrowed optional parameters worker-safe" {
+test "narrowed optional parameters permit isolated picture builders" {
+    const t = std.testing;
     const input =
         \\import paint.circle
         \\fn draw_dot(offset: length? = none) -> picture
@@ -345,18 +346,22 @@ test "effect analysis proves picture builders using narrowed optional parameters
         \\export b := draw_dot(10pt)
     ;
     var diagnostic: ?Diagnostic = null;
-    var program = try compile(std.testing.allocator, input, "optional-effects.huak", .{}, &diagnostic);
+    var program = try compile(t.allocator, input, "dot.huak", .{}, &diagnostic);
     defer program.deinit();
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
-    const summaries = (try effects.analyze(arena.allocator(), std.testing.allocator, &program)).?;
-    var saw_safe = false;
-    for (program.functions, summaries) |function, summary| {
-        if (std.mem.eql(u8, function.name, "draw_dot")) {
-            try std.testing.expect(summary.safe);
-            saw_safe = true;
-        }
-    }
-    try std.testing.expect(saw_safe);
-    try std.testing.expect(program.task_regions.len >= 1);
+    const a = arena.allocator();
+    var logical = program;
+    const functions = try a.dupe(@import("../../bytecode.zig").Function, program.functions);
+    for (functions) |*f| f.* = try @import("../machine/testing.zig").logicalFunction(a, f);
+    logical.functions = functions;
+    logical.task_regions = &.{};
+    const summaries = (try effects.analyze(a, t.allocator, &logical)).?;
+    for (functions, summaries) |f, summary| {
+        if (!std.mem.eql(u8, f.name, "draw_dot")) continue;
+        try t.expect(summary.safe);
+        break;
+    } else return error.MissingBuilder;
+    try t.expectEqual(1, program.task_regions.len);
+    try t.expectEqual(2, program.task_regions[0].tasks.len);
 }

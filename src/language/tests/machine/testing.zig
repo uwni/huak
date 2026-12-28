@@ -50,17 +50,16 @@ pub fn assemble(function: *bytecode.Function, program: ?*const bytecode.Program,
     return layout;
 }
 
-/// Expand the compiler's logical events, then reassign them using only
-/// tagged instructions. The original source map still names every step.
-pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
-    const a = std.testing.allocator;
+/// Recover the logical events before register assignment. The source map
+/// still names every step, including branches inside comparison PCs.
+pub fn logicalFunction(a: std.mem.Allocator, f: *const bytecode.Function) !bytecode.Function {
     const code = try a.alloc(I, f.firstStep(f.code.len));
-    defer a.free(code);
     for (f.code, 0..) |physical, pc| {
         var offset: u32 = 0;
         while (physical.event(offset)) |event| : (offset += 1) {
             const op = &code[f.firstStep(pc) + offset];
             op.* = event;
+            if (op.op == .store_local) op.b = if (op.mode.narrowsLocal(f.local_types[op.a])) @backingInt(I.Mode.to_number) else 0;
             op.mode = .unallocated;
             if (op.op.info().flow.hasTarget()) op.a = @intCast(f.firstStep(op.a));
             if (op.op == .list_collect) op.a = event.dst;
@@ -70,6 +69,15 @@ pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
     result.code = code;
     result.first_steps = &.{};
     result.unit_plans = &.{};
+    result.frame_len = 0;
+    return result;
+}
+
+pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
+    const a = std.testing.allocator;
+    var result = try logicalFunction(a, f);
+    const code = result.code;
+    defer a.free(code);
     const layout = try assemble(&result, null, a, a);
     defer layout.deinit(a);
     return result;

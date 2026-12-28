@@ -114,7 +114,7 @@ pub const Layout = struct {
         var aliases: u32 = 0;
         var first_call: usize = output.len;
         for (code, uses, positions, 0..) |original, use, pc, ip| {
-            if (use.definition != .materialize and original.op != .store_local) refs[original.dst] = original.a;
+            if (use.definition != .materialize and I.Source.fromOp(original.op) != null) refs[original.dst] = original.a;
             if (use.definition == .absorbed) continue;
             const ins = &output[pc];
             ins.* = original;
@@ -124,7 +124,11 @@ pub const Layout = struct {
             if (ins.op.info().flow.hasTarget() and ins.a < code.len) ins.a = positions[ins.a];
             if (ins.mode == .dead) continue;
             if (self.starts()[start] and aliases != 0) return error.InvalidBytecode;
-            const bind = if (ins.address.bind != .none) code[ip + 1].a else null;
+            const bind: ?u32 = switch (ins.address.bind) {
+                .none => null,
+                .branch => positions[code[ip + 1].a],
+                else => code[ip + 1].a,
+            };
             try assign(ins, use, bind, locals, &aliases, refs);
             const regs = ins.registers(std.math.maxInt(u32)) catch |err| switch (err) {
                 error.InvalidRegister => return error.BytecodeCapacity,
@@ -133,7 +137,7 @@ pub const Layout = struct {
             frame_len = @max(frame_len, regs.writes.base + regs.writes.len);
             switch (ins.op) {
                 .call => first_call = @min(first_call, pc),
-                .jump_if_false, .store_local => if (!self.starts()[start]) {
+                .store_local => if (!self.starts()[start]) {
                     output[pc - 1].hints.follow = output[pc - 1].follower(ins.*);
                 },
                 else => {},
@@ -205,7 +209,12 @@ pub const Layout = struct {
             if (boundary) first = before;
             const use = &uses[ip];
             const typed = ins.mode.inputs() != null;
-            if (group and ins.op == .store_local and base >= first and defs[base] == ip - 1) {
+            // A comparison defines exactly one value. Inside a block an
+            // adjacent conditional consumes it on both outgoing edges.
+            if (group and ins.op == .jump_if_false and !boundary and code[ip - 1].op.info().numeric == .boolean) {
+                addresses[ip - 1].bind = .branch;
+                use.definition = .absorbed;
+            } else if (group and ins.op == .store_local and base >= first and defs[base] == ip - 1) {
                 const prior = &code[ip - 1];
                 if (I.Source.fromOp(prior.op) != null or (modes[ip - 1].inputs() != null and prior.op.info().binaryNumeric())) {
                     addresses[ip - 1].bind = I.Bind.fromMode(ins.mode) orelse return error.InvalidBytecode;
@@ -262,7 +271,7 @@ fn assign(ins: *I, use: Use, bind: ?u32, locals: u32, aliases: *u32, refs: []con
     aliases.* -= @intFromBool(use.right_local);
     const slot = ins.dst;
     const base = std.math.add(u32, locals, slot - aliases.*) catch return error.BytecodeCapacity;
-    ins.dst = if (bind) |local| local else if (use.definition == .check) check: {
+    ins.dst = if (bind) |dest| dest else if (use.definition == .check) check: {
         aliases.* += 1;
         break :check ins.a;
     } else if (ins.op == .list_collect) ins.a else if (n.produced != 0 or info.inputs == .dst) base else 0;

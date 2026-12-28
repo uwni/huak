@@ -41,7 +41,8 @@ pub const Power = struct {
     }
 };
 
-pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: *Power) Error!void {
+/// True only for a taken comparison branch. Its result has no frame slot.
+pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: *Power) Error!bool {
     @setEvalBranchQuota(4000);
     const vm = frame.machine;
     const info = ins.op.info();
@@ -85,9 +86,15 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
         .real_int => try evaluate(vm, function, ins, left.number, right.int, power),
         .quantities => try evaluate(vm, function, ins, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power),
     };
-    if (addr.bind != .none) return operands.bind(frame, function, ins, value);
-    if (info.effect == .value) try frame.output(ins.dst, 1);
-    frame.put(ins.dst, value);
+    switch (addr.bind) {
+        .branch => return operands.branch(vm, value.boolean),
+        .none => {
+            if (info.effect == .value) try frame.output(ins.dst, 1);
+            frame.put(ins.dst, value);
+        },
+        else => try operands.bind(frame, function, ins, value),
+    }
+    return false;
 }
 
 inline fn direct(frame: View, source: I.Source, index: u32) Error!*const Value {

@@ -58,12 +58,13 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 self.steps += ins.fetchCost();
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
-                        try scalars.execute(frame, function, ins, &power);
-                        if (!ins.address.direct() and ins.hints.follow != .branch and ins.op.info().extra == .none) {
+                        if (try scalars.execute(frame, function, ins, &power)) {
+                            ip = try target(self, code, ins.dst);
+                            if (!whole_function) continue :region;
+                        } else if (!ins.address.direct() and ins.op.info().extra == .none) {
                             if (ins.hints.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
                             continue;
-                        }
-                        if (ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        } else if (ins.hints.follow == .bind and whole_function) try follow(frame, function, ins, &ip, false);
                         limit = fetchLimit(self, ip, stop_ip);
                         continue;
                     }
@@ -135,20 +136,27 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         try frame.write(ins.dst, .{ .boolean = !value });
                     },
                     .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => {
-                        if (ins.op == .equal or ins.op == .not_equal) {
-                            try frame.output(ins.dst, 1);
+                        const branch = ins.address.bind == .branch;
+                        const condition = if (ins.op == .equal or ins.op == .not_equal) blk: {
+                            if (!branch) try frame.output(ins.dst, 1);
                             const equal = try operators.valuesEqual(self, try frame.read(ins.a), try frame.read(ins.b));
-                            frame.put(ins.dst, .{ .boolean = if (ins.op == .equal) equal else !equal });
-                        } else {
+                            break :blk if (ins.op == .equal) equal else !equal;
+                        } else blk: {
                             const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
-                            try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
-                        }
-                        if (ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                            if (!branch) try frame.output(ins.dst, 1);
+                            break :blk numeric.comparisonOp(ins.op).?.matches(order);
+                        };
+                        if (branch) {
+                            if (try operands.branch(self, condition)) {
+                                ip = try target(self, code, ins.dst);
+                                if (!whole_function) continue :region;
+                            }
+                        } else frame.put(ins.dst, .{ .boolean = condition });
                         limit = fetchLimit(self, ip, stop_ip);
                     },
                     .jump, .jump_if_false => {
                         if (ins.op == .jump or !try validation.boolean(self, try frame.read(ins.b))) {
-                            ip = try target(self, code, ins);
+                            ip = try target(self, code, ins.a);
                             if (!whole_function) continue :region;
                             limit = fetchLimit(self, ip, stop_ip);
                         }
@@ -162,7 +170,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     .iterate_test, .iterate_advance => {
                         const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function.local_types) else try iteration.advance(frame, ins);
                         if (more == (ins.op == .iterate_advance)) {
-                            ip = try target(self, code, ins);
+                            ip = try target(self, code, ins.a);
                             if (!whole_function) continue :region;
                         }
                         if (more and ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
@@ -281,9 +289,9 @@ inline fn fetchLimit(self: *const Machine, ip: usize, end: usize) usize {
     return ip + @min(end - ip, self.remaining());
 }
 
-inline fn target(self: *Machine, code: []const bytecode.Instruction, ins: bytecode.Instruction) Error!usize {
-    if (ins.a >= code.len) return self.fail("invalid bytecode jump destination", .{});
-    return ins.a;
+inline fn target(self: *Machine, code: []const bytecode.Instruction, to: u32) Error!usize {
+    if (to >= code.len) return self.fail("invalid bytecode jump destination", .{});
+    return to;
 }
 
 /// Keep both writes and both PCs. A stale hint or a task boundary simply
@@ -298,13 +306,7 @@ inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.
     if (within_limit) vm.steps += 1 else try vm.charge(1);
     vm.observeInstruction(.follow, vm.steps - 1);
     ip.* += 1;
-    switch (ins.hints.follow) {
-        .branch => if (!frame.values[ins.dst].boolean) {
-            ip.* = try target(vm, code, next);
-        },
-        .bind => try operands.store(frame, function, next),
-        .none => unreachable,
-    }
+    try operands.store(frame, function, next);
 }
 
 pub inline fn stringConstant(self: *Machine, index: u32) Error![]const u8 {

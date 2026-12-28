@@ -187,13 +187,15 @@ test "scalar store fusion charges each PC, keeps paid writes and rechecks stale 
     }
 }
 
-test "compiled arithmetic and equality bind only a matching fallthrough store" {
+test "direct stores and branches match every expanded prefix and preserve short circuit joins" {
     const source =
         \\fn check_sum(a:int, b:int) -> int
         \\    sum := a + b
         \\    same := sum == a
-        \\    if same then return b end
-        \\    return sum
+        \\    if same and sum / 0 > 1 then return b end
+        \\    if sum < a then return a end
+        \\    if [sum] != [a] then return sum end
+        \\    return b
         \\end
         \\result := check_sum(3,4)
     ;
@@ -206,8 +208,15 @@ test "compiled arithmetic and equality bind only a matching fallthrough store" {
         defer t.allocator.free(functions);
         const f = &functions[1];
         var pairs: usize = 0;
-        for (f.code) |ins| {
-            if (ins.address.bind != .none) {
+        var branches: usize = 0;
+        for (f.code, 0..) |ins, pc| {
+            if (ins.address.bind == .branch) {
+                try t.expectEqual(if (ins.op == .less) I.Mode.int else I.Mode.tagged, ins.mode);
+                try t.expectEqual(ins.dst, ins.event(ins.address.steps() - 1).?.a);
+                branches += 1;
+            } else if (ins.op == .greater) {
+                try t.expectEqual(.jump_if_false, f.code[pc + 1].op);
+            } else if (ins.address.bind.mode() != null) {
                 try t.expect(ins.op == .add or ins.op == .equal);
                 try t.expectEqual(.tagged, ins.address.bind);
                 try t.expectEqual(2 + pairs, ins.dst);
@@ -215,6 +224,7 @@ test "compiled arithmetic and equality bind only a matching fallthrough store" {
             }
         }
         try t.expectEqual(2, pairs);
+        try t.expectEqual(2, branches);
         f.* = try testing.taggedReference(f);
         defer t.allocator.free(f.code);
         var plain = program;
@@ -275,6 +285,39 @@ test "a task offer between scalar and store precedes that store and its budget c
         try t.expectEqual(limit, vm.steps);
         try t.expectEqual(limit == 4, vm.registers.status.items[1] == .value);
     }
+}
+
+test "a direct false target is checked only after the jump event and only if taken" {
+    const bad = std.math.maxInt(u32);
+    for ([_]I.Mode{ .tagged, .int }) |mode| for ([_]I.Op{ .equal, .not_equal }) |op| {
+        const code = init_local ++ [_]I{
+            .{ .op = op, .mode = mode, .dst = bad, .a = 2, .b = 0, .address = .{ .bind = .branch } },
+            halt,
+        };
+        var entry = script(&code);
+        entry.first_steps = &.{ 0, 1, 2, 4 };
+        entry.locations = .{ .wide = &.{ .{}, .{}, .{ .module = 2 }, .{ .module = 3 }, .{} } };
+        var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 7 }}, &.{}, &.{});
+        defer program.deinit();
+        try t.expectError(error.InvalidTarget, entry.validateOperands(&program, 2));
+        for (3..7) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            if (op == .equal and limit == 6) {
+                _ = try vm.execute(&.{});
+                try t.expectEqual(limit, vm.steps);
+                continue;
+            }
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(@min(limit, 5), vm.steps);
+            try t.expectEqual(7, vm.registers.values.items[0].int);
+            try t.expectEqual(7, vm.registers.values.items[2].int);
+            if (op == .not_equal and limit >= 5) {
+                try t.expectEqualStrings("invalid bytecode jump destination", vm.failure.?.text());
+            } else try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+            if (op == .not_equal or limit < 5) try t.expectEqual(if (limit < 4) @as(u32, 2) else 3, vm.failure.?.trace[0].module);
+        }
+    };
 }
 
 test "repeated powers preserve input bits, output registers, changed exponents and arithmetic failures" {

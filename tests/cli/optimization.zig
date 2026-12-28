@@ -30,7 +30,7 @@ pub fn run(ctx: *h.Harness) !void {
         \\for i in 1:n do if 2<id(i) then continue end end
     );
     const control = try ctx.command("disassemble", loop, &.{}, true);
-    for ([_][]const u8{ "iterate_test", "iterate_advance", "follow=bind", "follow=branch", " + r1..r3", "jump_if_false", "transfer" }) |word|
+    for ([_][]const u8{ "iterate_test", "iterate_advance", "follow=bind", " + r1..r3", "jump_if_false @", "jump_if_false=", "transfer" }) |word|
         try h.contains(control.stdout, word);
 
     const overflow = try ctx.script("optimization/overflow", "A:=9223372036854775807\nresult:=A+1");

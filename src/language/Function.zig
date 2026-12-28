@@ -128,7 +128,7 @@ pub fn validSteps(self: *const Function) bool {
     for (self.code, 0..) |ins, ip| {
         if (!ins.validAddress()) return false;
         if (ins.op == .finish_result and ip == 0) return false;
-        if (ins.op.info().flow.hasTarget() and ins.a <= ip and self.code[ins.a].op == .finish_result) return false;
+        if (ins.target()) |to| if (to <= ip and self.code[to].op == .finish_result) return false;
         if (indexed) {
             if (self.firstStep(ip) != first) return false;
         } else if (ins.address.direct()) return false;
@@ -184,7 +184,7 @@ pub fn validateOperands(self: *const Function, program: *const bc.Program, ip: u
     if (regs.writes.len != 0 and regs.writes.base < locals and ins.op != .store_local and ins.address.bind == .none)
         return error.InvalidRegister;
     if (ins.op.info().effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidRegister;
-    if (ins.op.info().flow.hasTarget() and ins.a >= self.code.len) return error.InvalidTarget;
+    if (ins.target()) |to| if (to >= self.code.len) return error.InvalidTarget;
     var offset: u32 = 0;
     while (ins.event(offset)) |step| : (offset += 1) {
         const info = step.op.info();

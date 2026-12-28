@@ -282,9 +282,10 @@ pub fn markStarts(comptime T: type, starts: []T, code: []const Instruction, comp
     if (code.len == 0) return;
     starts[0] = mark;
     for (code, 0..) |instruction, ip| {
-        const flow = instruction.op.info().flow;
-        if (flow.hasTarget() and instruction.a < code.len) starts[instruction.a] = mark;
-        if (flow != .next and ip + 1 < code.len) starts[ip + 1] = mark;
+        if (instruction.target()) |to| {
+            if (to < code.len) starts[to] = mark;
+        } else if (instruction.op.info().flow == .next) continue;
+        if (ip + 1 < code.len) starts[ip + 1] = mark;
     }
 }
 

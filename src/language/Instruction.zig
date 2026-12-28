@@ -1,6 +1,6 @@
 //! One fixed-width instruction per PC. Unallocated expressions and their
 //! assigned frame-relative registers share the same instruction format.
-//! A PC has one operation. Its direct inputs and local binding retain their
+//! A PC has one operation. Its direct inputs and result delivery retain their
 //! own logical events. Each charge precedes the checks and writes it covers.
 //! A finish_result completes the expression that already paid for it.
 const std = @import("std");
@@ -51,14 +51,14 @@ pub const Source = enum(u2) {
     }
 };
 
-/// A binding uses dst as the local index. Reserved bit patterns have no
-/// meaning and must be rejected before assigning the result.
+/// dst names a temporary, a local with conversion, or a false target.
 pub const Bind = enum(u3) {
     none,
     tagged,
     to_number,
     to_length,
     to_angle,
+    branch,
     _,
 
     pub fn mode(bind: Bind) ?Mode {
@@ -108,6 +108,9 @@ pub fn validAddress(self: Instruction) bool {
     const addr = self.address;
     if (addr.transfer) return self.op == .call and self.mode == .tagged and !addr.direct();
     if (!addr.direct()) return true;
+    if (addr.bind == .branch)
+        return self.op.info().numeric == .boolean and (self.mode.inputs() != null or
+            (self.mode == .tagged and addr.operationOffset() == 0));
     if (addr.bind != .none and addr.bind.mode() == null) return false;
     if (self.mode.inputs() != null) return self.op.info().binaryNumeric();
     return self.mode == .tagged and addr.operationOffset() == 0 and Source.fromOp(self.op) != null;
@@ -130,6 +133,7 @@ pub fn event(self: Instruction, offset: u32) ?Instruction {
         return operation;
     }
     if (offset == op_offset + 1) {
+        if (self.address.bind == .branch) return .{ .op = .jump_if_false, .mode = .tagged, .a = self.dst };
         const mode = self.address.bind.mode() orelse return null;
         return .{ .op = .store_local, .mode = mode, .a = self.dst };
     }
@@ -138,7 +142,7 @@ pub fn event(self: Instruction, offset: u32) ?Instruction {
 
 /// Dispatch the successor in the same turn. Its actual opcode, register,
 /// mode, charge and origin still apply, even for externally supplied code.
-pub const Follow = enum(u2) { none, branch, bind };
+pub const Follow = enum(u2) { none, bind };
 
 pub const Hints = packed struct(u8) {
     follow: Follow = .none,
@@ -152,7 +156,6 @@ pub const Hints = packed struct(u8) {
 pub fn follower(self: Instruction, next: Instruction) Follow {
     if (next.mode != .tagged or next.b != self.dst) return .none;
     if (self.address.bind != .none or next.address.direct() or next.address.transfer) return .none;
-    if (next.op == .jump_if_false and self.op.info().numeric == .boolean) return .branch;
     if (next.op == .store_local and (self.op.info().effect == .iteration or self.mode.inputs() != null)) return .bind;
     return .none;
 }
@@ -455,7 +458,7 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
     const n = self.arity() orelse return if (self.op.immediate() == .mode) error.InvalidMode else error.InvalidRegister;
     const writes: Window = if (info.effect == .write_local)
         .{ .base = self.a, .len = 1 }
-    else if (self.op == .list_collect)
+    else if (self.op == .list_collect or self.address.bind == .branch)
         .{ .base = 0, .len = 0 }
     else if (self.checksLocal())
         .{ .base = self.dst, .len = 0 }
@@ -498,15 +501,16 @@ pub fn registers(self: Instruction, frame_len: u32) error{ Unallocated, DeadInst
     return result;
 }
 
-/// The target precedes fallthrough. Consumers validate each target
-/// against the current function, including fallthrough at the end of code.
+pub fn target(self: Instruction) ?u32 {
+    if (self.address.bind == .branch) return self.dst;
+    return if (self.op.info().flow.hasTarget()) self.a else null;
+}
+
+/// Explicit target before fallthrough, including coincident edges.
 pub fn successors(self: Instruction, ip: usize) [2]?usize {
-    return switch (self.op.info().flow) {
-        .stop => .{ null, null },
-        .jump => .{ self.a, null },
-        .branch => .{ self.a, ip + 1 },
-        .next => .{ ip + 1, null },
-    };
+    const flow = self.op.info().flow;
+    if (self.target()) |to| return .{ to, if (flow == .jump) null else ip + 1 };
+    return .{ if (flow == .stop) null else ip + 1, null };
 }
 
 test {

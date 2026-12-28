@@ -152,6 +152,31 @@ test "conditional successors preserve target before fallthrough and exits do not
     }
 }
 
+test "comparison targets use the full destination word and never allocate a register" {
+    const to = std.math.maxInt(u32);
+    for ([_]I.Mode{ .int_number, .quantity, .float }) |mode| {
+        const compare: I = .{
+            .op = .less,
+            .mode = mode,
+            .dst = to,
+            .address = .{ .left = .global, .right = .constant, .bind = .branch },
+        };
+        const regs = try compare.registers(0);
+        try t.expectEqual(0, regs.reads.window.len);
+        try t.expectEqual(0, regs.writes.len);
+        try t.expectEqualDeep([2]?usize{ to, 8 }, compare.successors(7));
+        try t.expectEqual(4, compare.cost(7, to).?.exact);
+        try t.expectEqual(I.Op.less, compare.event(2).?.op);
+        try t.expectEqualDeep(I{ .op = .jump_if_false, .mode = .tagged, .a = to }, compare.event(3).?);
+        try t.expect(compare.event(4) == null);
+    }
+    const test_op: I = .{ .op = .equal, .mode = .tagged, .dst = 8, .b = 1, .address = .{ .bind = .branch } };
+    try t.expectEqualDeep([2]?usize{ 8, 8 }, test_op.successors(7));
+    try t.expectEqual(3, test_op.cost(7, 8).?.minimum);
+    try t.expectEqual(0, (try test_op.registers(2)).writes.len);
+    try t.expectError(error.InvalidRegister, test_op.registers(1));
+}
+
 test "every address byte is admitted only for its own opcode and representation" {
     try t.expectEqual(1, @sizeOf(I.Address));
     try t.expectEqual(0, @as(u8, @bitCast(I.Address{})));
@@ -173,6 +198,10 @@ test "every address byte is admitted only for its own opcode and representation"
             else => false,
         };
         const leaf = op == .constant or op == .load_local or op == .load_global;
+        const comparison = switch (op) {
+            .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => true,
+            else => false,
+        };
         for (std.enums.values(I.Mode)) |mode| {
             const scalar = switch (mode) {
                 .unallocated, .dead, .tagged, .to_number, .to_length, .to_angle => false,
@@ -181,7 +210,8 @@ test "every address byte is admitted only for its own opcode and representation"
             for (0..256) |bits| {
                 const ins: I = .{ .op = op, .mode = mode, .address = @bitCast(@as(u8, @intCast(bits))) };
                 const expected = bits == 0 or (bits == 128 and op == .call and mode == .tagged) or
-                    (bits < 80 and ((binary and scalar) or (leaf and mode == .tagged and bits % 16 == 0)));
+                    (bits < 80 and ((binary and scalar) or (leaf and mode == .tagged and bits % 16 == 0))) or
+                    (bits >= 80 and bits < 96 and comparison and (scalar or (mode == .tagged and bits == 80)));
                 try t.expectEqual(expected, ins.validAddress());
                 if (!expected) {
                     try t.expect(ins.event(0) == null);
@@ -271,7 +301,7 @@ test "direct comparison and binding retain extra charges and cannot double-commi
     const jump: I = .{ .op = .jump_if_false, .mode = .tagged };
     var store: I = .{ .op = .store_local, .mode = .tagged };
     var eq: I = .{ .op = .equal, .mode = .int, .address = .{ .left = .local, .right = .constant } };
-    try t.expectEqual(I.Follow.branch, eq.follower(jump));
+    try t.expectEqual(I.Follow.none, eq.follower(jump));
     try t.expectEqual(I.Follow.bind, eq.follower(store));
     try t.expectEqual(4, eq.cost(4, 5).?.exact);
     store.address.transfer = true;

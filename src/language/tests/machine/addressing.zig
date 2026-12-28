@@ -176,13 +176,12 @@ test "writable input checks reject local staging even when the result window is 
     }
 }
 
-test "equality charges its pair at the comparison before a followed branch" {
+test "equality charges its pair at the comparison before a direct branch" {
     const entry = script(&.{
-        .{ .op = .equal, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant }, .hints = .{ .follow = .branch } },
-        .{ .op = .jump_if_false, .mode = .tagged, .a = 3 },
+        .{ .op = .equal, .mode = .int, .dst = 2, .b = 1, .address = .{ .left = .constant, .right = .constant, .bind = .branch } },
         .{ .op = .constant, .mode = .tagged, .a = 10 },
         halt,
-    }, &.{ 0, 3, 4, 5 }, 6, &.{}, 1);
+    }, &.{ 0, 4, 5 }, 6, &.{}, 1);
     var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});
     defer program.deinit();
     for ([_]usize{ 0, 1, 2, 2, 3, 5 }, 0..) |site, limit| {

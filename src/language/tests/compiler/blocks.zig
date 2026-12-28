@@ -160,7 +160,7 @@ test "lowered loops and short circuit contain bounded explicit jumps" {
     var range_tests: usize = 0;
     var range_advances: usize = 0;
     for (program.functions[0].code) |instruction| {
-        if (instruction.op.info().flow.hasTarget()) try std.testing.expect(instruction.a < program.functions[0].code.len);
+        if (instruction.target()) |to| try std.testing.expect(to < program.functions[0].code.len);
         if (instruction.op == .iterate_test) range_tests += 1;
         if (instruction.op == .iterate_advance) range_advances += 1;
     }

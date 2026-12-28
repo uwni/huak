@@ -231,13 +231,13 @@ test "task planning rejects alias returns external mutations and observable effe
 
 test "task planning preserves barriers duplicate writes and basic block boundaries" {
     const input =
-        \\param flag:bool=true
+        \\param count:int=1
         \\d:=picture(); e:=picture(); a:=figure()
         \\b:=figure()
         \\print(0)
         \\a=figure()
         \\c:=figure()
-        \\if flag then
+        \\if count>0 then
         \\  d=figure()
         \\  e=figure()
         \\end
@@ -255,8 +255,8 @@ test "task planning preserves barriers duplicate writes and basic block boundari
         for (program.task_regions) |region| {
             try std.testing.expectEqual(@as(usize, 2), region.tasks.len);
             for (program.functions[region.function].code) |instruction| {
-                if (instruction.op.info().flow.hasTarget())
-                    try std.testing.expect(instruction.a <= region.start or instruction.a >= region.end);
+                if (instruction.target()) |to|
+                    try std.testing.expect(to <= region.start or to >= region.end);
             }
         }
         var repeated = try compile(std.testing.allocator, "a:=figure()\nb:=figure()\na=figure()\nc:=figure()\nfn figure()->picture;return picture(640, 480);end;", "task-repeated-writer.huak", .{ .optimize = optimize }, &diagnostic);

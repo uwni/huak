@@ -61,11 +61,12 @@ test "nested loops and comprehensions share the first binding and bypass the tes
                 try t.expectEqual(head.dst, ins.dst);
                 try t.expectEqual(head.a, pc + 1);
             },
-            .jump_if_false => {
+            .jump_if_false => return error.UnmergedComparison,
+            else => if (ins.address.bind == .branch) {
+                try t.expectEqual(.jump_if_false, ins.event(ins.address.steps() - 1).?.op);
+                try t.expectEqual(0, (try f.validateOperands(&program, pc)).writes.len);
                 branches += 1;
-                try t.expectEqual(.branch, f.code[pc - 1].hints.follow);
             },
-            else => {},
         };
         try t.expectEqual(4, entries);
         try t.expectEqual(entries, edges);
@@ -298,7 +299,7 @@ test "successor fusion has the same cursor, equality work, writes and branch fai
             fused += @intFromBool(ins.hints.follow != .none);
             ins.hints.follow = .none;
         }
-        try t.expectEqual(7, fused);
+        try t.expectEqual(4, fused);
         plain.code = code;
         var reference = program;
         reference.functions = &.{plain};
@@ -326,9 +327,9 @@ test "successor fusion has the same cursor, equality work, writes and branch fai
     }
 }
 
-test "a stale comparison hint cannot suppress the real condition or fail before the charged jump" {
+test "a stale store hint cannot suppress the real condition or fail before the charged jump" {
     const bad = std.math.maxInt(u32);
-    const compare: I = .{ .op = .equal, .mode = .int, .a = 4, .b = 5, .dst = 4, .hints = .{ .follow = .branch } };
+    const compare: I = .{ .op = .equal, .mode = .int, .a = 4, .b = 5, .dst = 4, .hints = .{ .follow = .bind } };
     for ([_]u32{ 4, 5 }) |condition| {
         const jump: I = .{ .op = .jump_if_false, .mode = .tagged, .a = bad, .b = condition };
         var program = try testing.registerProgram(&.{script(&.{ one, two, compare, jump, halt })}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});

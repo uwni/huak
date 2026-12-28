@@ -69,6 +69,48 @@ test "task hooks cannot skip a charge, stall dispatch or decline with a changed 
     }
 }
 
+test "a comparison can jump over a task to a second offer before paying for its first instruction" {
+    const Hook = struct {
+        offered: ?u32 = null,
+
+        fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
+            const self: *@This() = @ptrCast(@alignCast(ptr.?));
+            if (self.offered != null or vm.steps != 4 or vm.cursor.instruction.offset != 0) return error.RuntimeFailed;
+            self.offered = region.start;
+            return false;
+        }
+    };
+    for ([_]bc.Instruction.Mode{ .int, .tagged }) |mode| for ([_]i64{ 0, 2 }) |n| {
+        var program = try twoAssignments();
+        defer program.deinit();
+        var entry = program.functions[0];
+        const code = [_]bc.Instruction{
+            .{ .op = .constant, .mode = .tagged },
+            .{ .op = .constant, .mode = .tagged, .dst = 1, .a = 1 },
+            .{ .op = .less, .mode = mode, .dst = 5, .b = 1, .address = .{ .bind = .branch } },
+        } ++ entry.code[0..5].*;
+        entry.code = &code;
+        entry.first_steps = &.{ 0, 1, 2, 4, 5, 6, 7, 8 };
+        entry.locations = .{ .wide = &@as([9]bc.Location, @splat(.{})) };
+        program.functions = &.{entry};
+        program.constants = &.{ .{ .int = n }, .{ .int = 1 } };
+        program.task_regions = &.{
+            .{ .function = 0, .start = 3, .end = 5, .tasks = &.{} },
+            .{ .function = 0, .start = 5, .end = 7, .tasks = &.{} },
+        };
+        var hook: Hook = .{};
+        var vm = try Machine.init(t.allocator, &program, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{ .instructions = 4 });
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        const expected: u32 = if (n == 0) 3 else 5;
+        try t.expectEqual(expected, hook.offered.?);
+        try t.expectEqual(expected, vm.cursor.instruction.ip);
+        try t.expectEqual(n, vm.registers.values.items[0].int);
+        try t.expectEqual(1, vm.registers.values.items[1].int);
+        try t.expectEqual(4, vm.steps);
+    };
+}
+
 /// A hook can decline an offer only while the coordinator is healthy.
 const DecliningHook = struct {
     child: ?*const Machine,

@@ -109,6 +109,7 @@ fn operands(writer: *std.Io.Writer, program: *const bc.Program, function: *const
             try window(writer, regs.discard);
         }
     }
+    if (ins.address.bind == .branch) try writer.print("  jump_if_false @{d}", .{ins.dst});
     switch (ins.op.immediate()) {
         .none => {},
         .constant => try writer.print("  k{d}", .{ins.a}),

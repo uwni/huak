@@ -46,6 +46,11 @@ pub inline fn bind(frame: View, function: *const bc.Function, ins: I, value: Val
     try assign(frame, function, ins.dst, ins.address.bind.mode().?, value);
 }
 
+pub inline fn branch(vm: *Machine, condition: bool) Error!bool {
+    try vm.nextEvent();
+    return !condition;
+}
+
 pub inline fn store(frame: View, function: *const bc.Function, ins: I) Error!void {
     if (ins.a >= frame.locals) return frame.machine.fail("invalid bytecode local index", .{});
     try assign(frame, function, ins.a, ins.mode, try frame.read(ins.b));
