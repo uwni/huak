@@ -170,7 +170,7 @@ pub const Scalar = enum {
 /// their original assignment event, independently of the producer's mode.
 /// A dead PC retains its opcode, immediates and location for inspection
 /// and static analysis. It cannot be used as an execution or task entry.
-pub const Mode = enum {
+pub const Mode = enum(u8) {
     unallocated,
     dead,
     tagged,

@@ -9,7 +9,7 @@ fn define(inputs: TypeContract.Inputs, outputs: TypeContract.Outputs, info: Info
     return .{ .info = info, .contract = .{ .inputs = inputs, .outputs = outputs } };
 }
 
-pub const Op = enum {
+pub const Op = enum(u8) {
     constant,
     load_global,
     store_global,
