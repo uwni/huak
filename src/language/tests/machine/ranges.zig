@@ -244,18 +244,52 @@ test "range operands are evaluated once before normalization in their existing o
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("sum").?.int);
 }
 
-test "a dynamic start does not conceal a conflict between the step and stop" {
+test "a dynamic range start does not conceal a conflict between the step and stop" {
     const compiler = @import("../../compiler.zig");
     var diagnostic: ?source.Diagnostic = null;
     for ([_][]const u8{
         "fn f(x:scalar); for i in x:1mm:2rad do; end; end",
         "fn f(x:any)->list; [i for i in x:1rad:2mm]; end",
+        "fn f(x:scalar); for i in x:1mm:2 do; end; end",
+        "fn f(x:any)->list; [i for i in x:1mm:-2.0]; end",
+        "fn f(x:quantity); for i in x:1mm:2 do; end; end",
+        "fn f(x:quantity)->list; [i for i in x:x]; end",
+        "fn f(x:quantity); for i in x:1:x do; end; end",
     }) |input| {
         try std.testing.expectError(error.LanguageError, compiler.check(std.testing.allocator, input, "range.huak", .{}, &diagnostic));
         try std.testing.expect(std.mem.startsWith(u8, diagnostic.?.text(), "incompatible dimensions"));
     }
     try compiler.check(std.testing.allocator, "fn f(x:scalar); for i in x:-1mm:0 do; end; end", "range.huak", .{}, &diagnostic);
     try compiler.check(std.testing.allocator, "fn f(x:quantity); for i in x:-1mm:0 do; end; end", "range.huak", .{}, &diagnostic);
+}
+
+test "range dimensions preserve fixed axes and promote zero only on dynamic axes" {
+    const compiler = @import("../../compiler.zig");
+    const t = std.testing;
+    var diagnostic: ?source.Diagnostic = null;
+    for ([_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "for i in 0:1mm:2mm do; end", .message = "incompatible dimensions: int and length" },
+        .{ .input = "for i in 2mm:-1mm:0 do; end", .message = "incompatible dimensions: length and int" },
+    }) |case| {
+        try t.expectError(error.LanguageError, compiler.check(t.allocator, case.input, "range.huak", .{}, &diagnostic));
+        try t.expectEqualStrings(case.message, diagnostic.?.text());
+    }
+    const input =
+        \\x:quantity:=1mm; y:int:=0
+        \\a:=[i for i in x:-1mm:y]
+        \\b:=[i for i in 0:x:x]
+        \\ok:=a==[1mm,0mm] and b==[0mm,1mm]
+        \\for i in x:0:x do; end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compiler.compile(t.allocator, input, "range.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expect(vm.getGlobal("ok").?.boolean);
+        try t.expectEqualStrings("range step must not be zero", vm.failure.?.text());
+    }
 }
 
 test "range initialization validates every operand even before an empty range" {

@@ -188,6 +188,11 @@ pub const IterationInput = struct {
     iterable: ast.Iterable,
     span: Span,
 
+    fn specifiesUnit(kind: Type) bool {
+        const dimension = kind.scalarDimension() orelse return false;
+        return !dimension.eql(.scalar);
+    }
+
     /// A range variable inherits its type from all three bounds. The
     /// projection consumes the same checked inputs as iterate_init.
     pub fn compile(input: IterationInput, context: *Context) anyerror!struct { init: bc.Instruction, inputs: Context.Window, kind: Type } {
@@ -214,14 +219,17 @@ pub const IterationInput = struct {
                     try context.constant(.{ .int = 1 }, span);
                 try self.require(inputs.nextKind(init), step.kind, span);
                 inputs.append(step);
-                // Compare every known dimension. A dynamic start may leave the
-                // stop as the only known unit, or a bare zero that takes the step's.
-                var bound = first.kind;
-                for ([_]Type{ stop.kind, step.kind }) |part| {
-                    const dimension = part.scalarDimension() orelse continue;
-                    if (bound.scalarDimension()) |prior| {
-                        if (!prior.eql(dimension)) return self.incompatibleDimensions(span, bound, part);
-                    } else if (!dimension.eql(.scalar)) bound = part;
+                // Fixed bounds keep their strict checks, even for zero. A
+                // unit on the step alone fixes the axis only when the start
+                // has a known dimension. The implicit step is always one.
+                const fixed = specifiesUnit(first.kind) or specifiesUnit(stop.kind) or
+                    (first.kind.scalarDimension() != null and specifiesUnit(step.kind));
+                var bound: Type = .any;
+                const values = [_]?*ast.Expr{ range.start, range.stop, range.step };
+                for ([_]Type{ first.kind, stop.kind, step.kind }, values) |part, expr| {
+                    if (fixed and part.scalarDimension() == null) continue;
+                    bound = @import("inference.zig").mergeCoordinate(bound, part, if (fixed) null else expr) orelse
+                        return self.incompatibleDimensions(span, bound, part);
                 }
                 // An unresolved scalar may still be an exact integer at entry.
                 break :range_type first.kind.join(stop.kind).join(step.kind);

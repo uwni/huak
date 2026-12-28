@@ -64,14 +64,18 @@ fn incompatible(a: Type, b: Type) bool {
     return a.isScalar() and b.isScalar() and a.common(b) == null;
 }
 
-/// A dimensionless zero can join any unit. A scalar expression whose
-/// value is unknown may still be zero, so leave that check to makeVector.
-/// Keep a specific unit across an intervening generic quantity.
 pub fn coordinate(compiler: *Compiler, known: *Type, actual: Type, expr: *ast.Expr, span: Span) !void {
-    if (actual.is(.any) or actual.is(.scalar)) return;
-    if (Type.number.accepts(actual) and !nonzeroLiteral(expr)) return;
-    if (incompatible(known.*, actual)) return compiler.fail(span, "vector coordinates have incompatible dimensions", .{});
-    if (known.is(.any) or known.is(.quantity)) known.* = actual;
+    known.* = mergeCoordinate(known.*, actual, expr) orelse return compiler.fail(span, "vector coordinates have incompatible dimensions", .{});
+}
+
+/// Intersect coordinate constraints, retaining a specific unit through a
+/// generic quantity. Supply an expression where a bare zero may adopt the
+/// shared unit. Only a known nonzero number then rules out a physical axis.
+pub fn mergeCoordinate(known: Type, actual: Type, promotable: ?*ast.Expr) ?Type {
+    if (actual.is(.any) or actual.is(.scalar)) return known;
+    if (promotable) |expr| if (Type.number.accepts(actual) and !nonzeroLiteral(expr)) return known;
+    if (incompatible(known, actual)) return null;
+    return if (known.is(.any) or known.is(.quantity)) actual else known;
 }
 
 fn nonzeroLiteral(expr: *ast.Expr) bool {
