@@ -83,10 +83,7 @@ fn invoke(self: *Machine, id: builtin.Id, args: []const Value, expected: types.T
         if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{builtin.signature(id).name});
         break :host try failures.nativeValue(self, self.native().callBuiltin(self.arena.allocator(), id, args, self));
     };
-    if (validation.matchesScalar(&value, expected)) {
-        try validation.checkScalar(self, value);
-        return value;
-    }
+    if (try validation.exactPrimitive(self, &value, expected, .external)) return value;
     if (core != null) try validation.checkFinite(self, value) else try validation.checkFiniteExternal(self, value);
     const materialized = try templates.materializeValidated(self, value);
     return validation.coerceValidated(self, materialized, expected);

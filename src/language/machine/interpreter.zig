@@ -89,7 +89,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     .store_global => {
                         if (ins.a >= self.globals.len) return self.fail("invalid bytecode global index", .{});
                         if (self.program.readonly_globals[ins.a]) return self.fail("parameter '{s}' is read-only", .{self.program.global_names[ins.a]});
-                        const value = try validation.assign(self, ins.mode, try frame.read(ins.b), self.program.global_types[ins.a]);
+                        const value = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), self.program.global_types[ins.a] });
                         if (boundary) |task| {
                             if (ip - 1 != task.end) return self.fail("invalid task region", .{});
                             self.frames.items[index].ip = ip;
@@ -189,7 +189,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     .bind_arguments => try function_calls.bindArguments(self, ins.a, try frame.writableInputs(ins)),
                     .return_value => {
                         if (boundary != null) return self.fail("invalid task return", .{});
-                        const result = try validation.assign(self, ins.mode, try frame.read(ins.b), function.result);
+                        const result = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), function.result });
                         const destination = self.frames.items[index].destination;
                         self.frames.items.len = index;
                         if (destination != .transfer) self.registers.release(base);

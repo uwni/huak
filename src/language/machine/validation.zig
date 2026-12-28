@@ -155,7 +155,7 @@ pub fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Er
 /// A register can contain a value from a preloaded global or a host
 /// collection. Respect the original assignment PC for its first use.
 pub fn assign(self: *Machine, mode: bytecode.Instruction.Mode, value: Value, expected: Type) Error!Value {
-    if (mode == .tagged and try exactScalar(self, &value, expected)) return value;
+    if (mode == .tagged and try exactPrimitive(self, &value, expected, self.inputs)) return value;
     return assignOther(self, mode, value, expected);
 }
 
@@ -186,22 +186,18 @@ pub fn element(self: *Machine, value: Value) Error!Value {
     return value;
 }
 
-/// A matching scalar in an argument slot needs neither reboxing nor a
-/// write. Preloaded globals can still supply a nonfinite payload.
-pub inline fn exactScalar(self: *Machine, value: *const Value, expected: Type) Error!bool {
-    if (!matchesScalar(value, expected)) return false;
-    if (self.inputs != .finite) try checkScalar(self, value.*);
+/// A primitive value can stay in a matching slot. Only real payloads from outside
+/// a closed execution still require a finite check.
+pub inline fn exactPrimitive(self: *Machine, value: *const Value, expected: Type, inputs: Inputs) Error!bool {
+    switch (value.*) {
+        .int => return expected.is(.int) or expected.is(.scalar) or expected.is(.any),
+        inline .string, .boolean, .unit, .none => |_, tag| return expected.is(@field(types.Builtin, @tagName(tag))) or expected.is(.any),
+        .number => if (!expected.is(.number) and !expected.is(.scalar) and !expected.is(.any)) return false,
+        .quantity => if (!expected.is(.scalar) and !expected.eql(value.valueType()) and !expected.is(.any)) return false,
+        else => return false,
+    }
+    if (inputs != .finite) try checkScalar(self, value.*);
     return true;
-}
-
-pub fn matchesScalar(value: *const Value, expected: Type) bool {
-    return switch (value.*) {
-        .int => expected.is(.int) or expected.is(.scalar) or expected.is(.any),
-        .boolean => expected.is(.boolean) or expected.is(.any),
-        .number => expected.is(.number) or expected.is(.scalar) or expected.is(.any),
-        .quantity => expected.is(.scalar) or expected.eql(value.valueType()) or expected.is(.any),
-        else => false,
-    };
 }
 
 /// A resolved scalar signature determines the conversion for each real
@@ -216,7 +212,7 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
                 return convert(self, value, comptime numeric.conversionMode(expected, kind));
             }
         },
-        .quantity => if (try exactScalar(self, &value, expected)) return value,
+        .quantity => if (try exactPrimitive(self, &value, expected, self.inputs)) return value,
         else => {},
     }
     return coerce(self, value, expected);
