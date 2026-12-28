@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const Value = bc.Value;
 const Analysis = @import("propagation/Analysis.zig");
 pub const Fact = struct {
+    /// Only finite immutable literals, checked results and their copies.
     value: ?Value = null,
     // Unknown numeric values still cannot enter Host.binary. Keep that
     // distinction so ordinary arithmetic does not discard loop invariants.
@@ -61,9 +62,9 @@ pub const Loop = struct {
 pub fn preservedStore(kind: bc.Type, fact: Fact) Fact {
     const unknown: Fact = .{ .may_handle = if (kind.is(.any)) fact.may_handle else mayHandle(kind) };
     const value = fact.value orelse return unknown;
-    if (!values.scalarValid(value) or !bc.Type.accepts(kind, value.valueType())) return unknown;
+    if (!bc.Type.accepts(kind, value.valueType())) return unknown;
     if (kind.convertsOnStore(value.valueType())) return unknown;
-    return Fact.literal(value);
+    return .{ .value = value, .may_handle = false };
 }
 
 pub fn join(current: *Fact, incoming: Fact) bool {

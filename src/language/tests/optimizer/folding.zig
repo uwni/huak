@@ -67,6 +67,11 @@ test "constant folding keeps exact integers floats booleans and error behavior" 
         .{ .left = .{ .int = std.math.minInt(i64) }, .right = .{ .int = -1 }, .op = .remainder, .folds = true },
         .{ .left = .{ .int = 1 }, .right = .{ .int = 0 }, .op = .divide, .folds = false },
         .{ .left = .{ .number = 1e308 }, .right = .{ .number = 2 }, .op = .multiply, .folds = false },
+        .{ .left = .{ .number = std.math.nan(f64) }, .right = .{ .int = 0 }, .op = .equal, .folds = false },
+        .{ .left = .{ .int = 1 }, .right = .{ .number = std.math.inf(f64) }, .op = .less, .folds = false },
+        .{ .left = .{ .number = std.math.inf(f64) }, .right = .{ .int = 1 }, .op = .make_vec2, .folds = false },
+        .{ .left = .{ .vec2 = .{ .x = 1e308, .y = 1 } }, .right = .{ .int = 2 }, .op = .multiply, .folds = false },
+        .{ .left = .{ .int = 0 }, .right = .{ .quantity = units.fromPoints(2) }, .op = .make_vec2, .folds = true },
         .{ .left = .{ .number = -1 }, .right = .{ .number = 0.5 }, .op = .power, .folds = false },
     };
     for (cases) |case| {

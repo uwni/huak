@@ -113,7 +113,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             const operand = self.pop();
             if (instruction.op.info().effect == .operator and operand.may_handle) self.forgetBindings();
             try self.push(.{
-                .value = if (operand.value) |value| values.unary(instruction.op, value) else null,
+                .value = if (operand.value) |value| values.unaryValidated(instruction.op, value) else null,
                 .may_handle = instruction.op != .logical_not and operand.may_handle,
             });
         },
@@ -135,15 +135,15 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             const left = self.pop();
             const native = instruction.op.info().effect == .operator and (left.may_handle or right.may_handle);
             if (native) self.forgetBindings();
-            const result = if (left.value != null and right.value != null) values.binary(instruction.op, left.value.?, right.value.?) else null;
-            try self.push(.{ .value = if (result != null and values.scalarValid(result.?)) result else null, .may_handle = native });
+            const result = if (left.value != null and right.value != null) values.binaryValidated(instruction.op, left.value.?, right.value.?) else null;
+            try self.push(.{ .value = result, .may_handle = native });
         },
         .make_vec3 => {
             const z = self.pop();
             const y = self.pop();
             const x = self.pop();
             const value = if (x.value != null and y.value != null and z.value != null)
-                @import("../../numeric.zig").makeVector(3, .{ x.value.?, y.value.?, z.value.? }, .unchecked) catch null
+                @import("../../numeric.zig").makeVector(3, .{ x.value.?, y.value.?, z.value.? }, .finite) catch null
             else
                 null;
             try self.push(.{ .value = value });
@@ -156,7 +156,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             const object = self.pop();
             const name = self.constants[instruction.a].string;
             if (if (object.value) |v| v.vectorField(name) else null) |component| {
-                try self.push(propagation.Fact.literal(component));
+                try self.push(.{ .value = component, .may_handle = false });
             } else {
                 // Unknown fields can enter a host callback. Source
                 // constants already on the operand stack remain values.

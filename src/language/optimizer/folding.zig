@@ -7,8 +7,6 @@ const Allocator = std.mem.Allocator;
 const immutable = @import("value.zig");
 const keyOf = immutable.keyOf;
 const scalarValid = immutable.scalarValid;
-const unary = immutable.unary;
-const binary = immutable.binary;
 const optimizer = @import("../optimizer.zig");
 
 /// Rewrites only contract a block. The output column cannot overtake the
@@ -77,14 +75,15 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                 }
             }
         }
-        if (available >= 1 and rewritten.items[rewritten.items.len - 1].op == .constant) {
+        if (available >= 1 and rewritten.items[rewritten.items.len - 1].op == .constant) fold: {
             const previous = rewritten.items[rewritten.items.len - 1];
             const value = constants.items[previous.a];
-            if (instruction.op == .pop and scalarValid(value)) {
+            if (!scalarValid(value)) break :fold;
+            if (instruction.op == .pop) {
                 rewritten.drop(1);
                 continue;
             }
-            if (instruction.op == .duplicate and scalarValid(value)) {
+            if (instruction.op == .duplicate) {
                 rewritten.append(.{ .op = .constant, .dst = std.math.add(u32, original.dst, 1) catch return error.BytecodeCapacity, .a = previous.a }, origin);
                 continue;
             }
@@ -93,24 +92,17 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                 if (!value.boolean) rewritten.append(.{ .op = .jump, .dst = original.dst, .a = original.a }, origin);
                 continue;
             }
-            if (unary(instruction.op, value)) |result| {
-                const constant = try pool_index.intern(pool_allocator, constants, result);
-                rewritten.drop(1);
-                rewritten.append(.{ .op = .constant, .dst = original.dst, .a = constant }, origin);
-                continue;
-            }
-        }
-        if (available >= 2) {
-            const left = rewritten.items[rewritten.items.len - 2];
-            const right = rewritten.items[rewritten.items.len - 1];
-            if (left.op == .constant and right.op == .constant) {
-                if (binary(instruction.op, constants.items[left.a], constants.items[right.a])) |result| {
-                    const constant = try pool_index.intern(pool_allocator, constants, result);
-                    rewritten.drop(2);
-                    rewritten.append(.{ .op = .constant, .dst = original.dst, .a = constant }, origin);
-                    continue;
-                }
-            }
+            const pair = instruction.op.info().inputs == .ab;
+            const result = if (pair) binary: {
+                if (available < 2) break :fold;
+                const left = rewritten.items[rewritten.items.len - 2];
+                if (left.op != .constant or !scalarValid(constants.items[left.a])) break :fold;
+                break :binary immutable.binaryValidated(instruction.op, constants.items[left.a], value);
+            } else immutable.unaryValidated(instruction.op, value);
+            const constant = try pool_index.intern(pool_allocator, constants, result orelse break :fold);
+            rewritten.drop(if (pair) 2 else 1);
+            rewritten.append(.{ .op = .constant, .dst = original.dst, .a = constant }, origin);
+            continue;
         }
         if (instruction.op == .jump and instruction.a == index + 1) continue;
         rewritten.append(instruction, origin);
