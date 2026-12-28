@@ -59,6 +59,7 @@ pub fn Context(comptime Engine: type) type {
         pub const Incoming = struct {
             locals: storage.Head,
             facts: storage.Head,
+            observed: @FieldType(Engine, "observed"),
             stack: []const Value,
         };
 
@@ -89,7 +90,7 @@ pub fn Context(comptime Engine: type) type {
 
         pub fn exit(self: *Self, stack: []const Value) !Incoming {
             try self.budget.charge(stack.len);
-            return .{ .locals = self.locals.head, .facts = self.facts.head, .stack = try self.locals.arena.dupe(Value, stack) };
+            return .{ .locals = self.locals.head, .facts = self.facts.head, .observed = self.table.engine.observed, .stack = try self.locals.arena.dupe(Value, stack) };
         }
 
         pub fn assume(self: *Self, state: Incoming, id: logic.Id, yes: bool) !Incoming {
@@ -126,11 +127,16 @@ pub fn Context(comptime Engine: type) type {
             var params = self.table.begin(incoming.len);
             try self.facts.join(incoming, "facts", &self.budget, {}, intersection);
             try self.locals.join(incoming, "locals", &self.budget, self, mergeLocal);
+            const engine = self.table.engine;
+            engine.observed = incoming[0].observed;
             if (incoming.len == 1) {
                 @memcpy(stack, incoming[0].stack);
                 return .{};
             }
-            for (incoming[1..]) |edge| if (edge.stack.len != stack.len) return error.Unsupported;
+            for (incoming[1..]) |edge| {
+                if (edge.stack.len != stack.len) return error.Unsupported;
+                if (@TypeOf(engine.observed) != void) engine.observed = @min(engine.observed, edge.observed);
+            }
             for (stack, 0..) |*dest, i| {
                 const row = StackRow{ .edges = incoming, .slot = i };
                 dest.* = try self.table.merge(row, incoming.len, &self.budget, &self.next_id);

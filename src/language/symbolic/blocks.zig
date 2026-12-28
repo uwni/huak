@@ -37,10 +37,8 @@ const Layout = struct {
     color_capacity: usize,
 
     fn init(a: Allocator, program: *const bc.Program, f: *const bc.Function, comptime has_colors: bool) !Layout {
-        // A block executes at most once. A comparison can emit an ordered
-        // test or an eager check; stores and discarded values can also
-        // emit checks. Native calls have a second result graph only in
-        // color analysis. Fold all operand-independent counts here.
+        // A block executes at most once. Count potential observations
+        // here, bounding untrusted argument counts before reserving.
         const Sites = struct { scalar: u8, operation: u8 };
         const sites = comptime table: {
             var counts: std.EnumArray(bc.Op, Sites) = undefined;
@@ -71,11 +69,12 @@ const Layout = struct {
             while (instruction.event(offset)) |ins| : (offset += 1) {
                 const counts = sites.get(ins.op);
                 scalars += counts.scalar;
-                operations += counts.operation;
+                operations +|= counts.operation;
                 const locals: bc.Instruction.Window = switch (ins.op) {
                     .load_local, .store_local => .{ .base = ins.a, .len = @intFromBool(ins.a < last.len) },
                     .bind_parameters => blk: {
                         const fixed = (try Parameters.declaration(program, f, ins)).fixed;
+                        operations +|= ins.b - fixed.len;
                         break :blk .{ .base = fixed.base, .len = fixed.len + 1 };
                     },
                     else => .{ .base = 0, .len = 0 },
@@ -84,13 +83,12 @@ const Layout = struct {
                     if (ins.op != .load_local) {
                         stores += 1;
                         redefinitions += @intFromBool(last[slot] != unseen);
-                        // Storing a predicate records a binding but cannot
-                        // require evaluation of a scalar or color.
-                        operations += @intFromBool(!f.local_types[slot].is(.boolean));
+                        operations +|= @intFromBool(!f.local_types[slot].is(.boolean));
                     }
                     last[slot] = @intCast(i);
                 }
                 if (has_colors) switch (ins.op) {
+                    .make_list => operations +|= ins.a,
                     .call_builtin => if (builtins.idAt(ins.a)) |id| {
                         const ink = builtins.signature(id).result.is(.color);
                         colors += @intFromBool(ink);
@@ -131,7 +129,7 @@ const Layout = struct {
                 .branches = branches,
             },
             .capacity = capacity,
-            .operation_capacity = operations,
+            .operation_capacity = @min(operations, code.len),
             .scalar_capacity = scalars + joins,
             .color_capacity = colors + joins,
         };
@@ -176,7 +174,6 @@ pub fn Blocks(comptime Engine: type) type {
         };
 
         const Block = struct {
-            // At most one operation per instruction.
             first: u16 = 0,
             len: u16 = 0,
             first_id: logic.Id = 0,
@@ -212,6 +209,7 @@ pub fn Blocks(comptime Engine: type) type {
             ops: std.ArrayList(Operation),
 
             fn append(self: *Builder, op: Operation) !void {
+                if (self.ops.items.len == std.math.maxInt(u16)) return error.ExpressionLimit;
                 try self.ops.append(self.arena, op);
                 if (op.kind != .eager) self.frame.next_id += 1;
             }

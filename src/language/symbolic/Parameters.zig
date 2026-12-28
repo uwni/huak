@@ -72,23 +72,16 @@ pub fn declaration(program: *const bc.Program, f: *const bc.Function, ins: bc.In
     return decl;
 }
 
-/// Only list-capable interpreters can pack a variadic argument. Each
-/// fixed store can yield an eager observation. Resume at the next slot
-/// without consuming the argument window or charging the prefix twice.
-pub fn expand(engine: anytype, context: anytype, ins: bc.Instruction, args: []@TypeOf(engine.*).Value) !?@TypeOf(engine.*).Observation {
+pub fn expand(engine: anytype, context: anytype, ins: bc.Instruction, args: []@TypeOf(engine.*).Value) !void {
     const decl = try declaration(engine.program, engine.function, ins);
     const fixed = decl.fixed;
-    if (engine.offset == 0) try engine.budget.charge(decl.reorder());
-    while (engine.offset < fixed.len) {
+    try engine.budget.charge(decl.reorder());
+    for (args[0..fixed.len], fixed.base..) |arg, slot| {
         try engine.budget.charge(1);
-        const value = args[engine.offset];
-        try storeLocal(engine, context, fixed.base + engine.offset, value);
-        engine.offset += 1;
-        if (value.observation()) |term| return term;
+        try storeLocal(engine, context, @intCast(slot), arg);
     }
     try engine.budget.charge(1);
     const rest = args[fixed.len..];
     for (rest) |*v| v.* = try v.store(decl.kind);
     try storeLocal(engine, context, fixed.base + fixed.len, try engine.extra.makeList(rest));
-    return null;
 }

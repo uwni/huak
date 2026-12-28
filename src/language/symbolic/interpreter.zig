@@ -52,6 +52,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         frame: std.ArrayList(Value) = .empty,
         pc: usize = 0,
         offset: u32 = 0,
+        observed: if (ordinary) void else u32 = if (ordinary) {} else 0,
         budget: @import("bindings.zig").Budget = .{ .remaining = max_work },
         slots: if (partitioned) usize else void,
         // Exact arithmetic is deferred. Keep its logical steps beside the DAG,
@@ -170,30 +171,25 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             const a = self.terms.arena;
             while (self.pc < (if (conditional) context.end else f.code.len)) {
                 const physical = f.code[self.pc];
-                // All stores in a parameter binding share one location.
-                // An eager value can suspend it at the next parameter slot.
-                const packing = !ordinary and physical.op == .bind_parameters;
-                const offset = if (packing) 0 else self.offset;
-                if (!packing or self.offset == 0) try self.budget.charge(physical.fetchCost());
-                ip.* = f.firstStep(self.pc) + offset;
+                var budget = self.budget;
+                try budget.charge(physical.fetchCost());
+                ip.* = f.firstStep(self.pc) + self.offset;
                 // A logical expression can only absorb a suffix of
                 // its arguments, in the original evaluation order.
                 if (physical.address.left != .register and physical.address.right == .register) return error.Unsupported;
-                const ins = physical.event(offset) orelse return error.Unsupported;
+                const ins = physical.event(self.offset) orelse return error.Unsupported;
                 const consumed = (@call(.always_inline, bc.Instruction.arity, .{ins}) orelse return error.Unsupported).consumed;
-                if (consumed > self.frame.items.len - stackBase(f)) return error.Unsupported;
+                const base = stackBase(f);
+                if (consumed > self.frame.items.len - base) return error.Unsupported;
                 const first = self.frame.items.len - consumed;
                 const args = self.frame.items[first..];
-                if (packing) {
-                    if (try Parameters.expand(self, context, ins, args)) |term| return .{ .eager = term };
-                    self.frame.items.len = first;
-                }
-                self.offset = offset + 1;
+                if (!ordinary) if (self.extra.observe(ins.op, self.frame.items[base..], first - base, &self.observed)) |v| return .{ .eager = v };
+                self.budget = budget;
+                self.offset += 1;
                 if (self.offset == physical.address.steps()) {
                     self.pc += 1;
                     self.offset = 0;
                 }
-                if (packing) continue;
                 // Refine consumed copies only, preserving the definition
                 // in locals and unconsumed aliases on the stack.
                 if (conditional) switch (ins.op) {
@@ -215,6 +211,12 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                         try self.program.argument_bindings[ins.a].apply(Value, a, args);
                         continue;
                     },
+                    .bind_parameters => {
+                        if (ordinary) return error.Unsupported;
+                        try Parameters.expand(self, context, ins, args);
+                        self.frame.items.len = first;
+                        continue;
+                    },
                     .duplicate => {
                         try self.frame.append(a, args[0]);
                         continue;
@@ -223,9 +225,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                         const v = args[0];
                         self.frame.items.len = first;
                         if (ins.op == .store_local) try Parameters.storeLocal(self, context, ins.a, v);
-                        if (ordinary) {
-                            if (v == .scalar) return .{ .eager = v.scalar };
-                        } else if (v.observation()) |term| return .{ .eager = term };
+                        if (ordinary and v == .scalar) return .{ .eager = v.scalar };
                         continue;
                     },
                     .jump, .jump_if_false => {
@@ -321,6 +321,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             const Fork = struct {
                 pc: usize,
                 offset: u32,
+                observed: @FieldType(Interpreter, "observed"),
                 saved: []const Value,
                 rest: Parts,
                 facts: Facts,
@@ -356,7 +357,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                                 if (@hasDecl(@TypeOf(consumer.*), "reserve")) try consumer.reserve(pending + n);
                                 self.slots -= slots;
                                 pending += n - 1;
-                                try forks.append(a, .{ .pc = self.pc, .offset = self.offset, .saved = try a.dupe(Value, self.frame.items[fixed..]), .rest = parts, .facts = facts });
+                                try forks.append(a, .{ .pc = self.pc, .offset = self.offset, .observed = self.observed, .saved = try a.dupe(Value, self.frame.items[fixed..]), .rest = parts, .facts = facts });
                             }
                             try self.frame.append(a, first);
                             continue;
@@ -368,6 +369,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                 const fork = &forks.items[forks.items.len - 1];
                 self.pc = fork.pc;
                 self.offset = fork.offset;
+                self.observed = fork.observed;
                 self.frame.items.len = fixed + fork.saved.len;
                 @memcpy(self.frame.items[fixed..], fork.saved);
                 facts = fork.facts;

@@ -70,6 +70,44 @@ test "symbolic expansion binds color lists and observes fixed parameters once" {
     for ([_]bool{ false, true }) |optimize| try withVm(script, optimize, {}, expansion);
 }
 
+fn largePack(_: void, rt: *Runtime, vm: *Machine) !void {
+    const Colors = @import("../../color/expressions.zig").Colors(analysis.Formula(2, .conditional));
+    const Engine = Colors.Interpreter;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f = vm.getGlobal("paint").?.function;
+    var function = vm.program.functions[f.target().bytecode];
+    const code = try a.alloc(@import("../../bytecode.zig").Instruction, Engine.max_work);
+    const n = code.len - function.code.len - 2;
+    @memset(code[0..n], .{ .op = .load_local, .a = 0 });
+    code[n] = .{ .op = .make_list, .a = @intCast(n) };
+    code[n + 1] = .{ .op = .pop };
+    @memcpy(code[n + 2 ..], function.code);
+    function.code = code;
+    var ip: usize = 0;
+    const extra = try Colors.init(a, a, rt, vm, f);
+    var engine = (try Engine.bind(a, vm.program, vm.module_states, f, .color, .{}, extra)).?;
+    engine.function = &function;
+    const plan = try Engine.Blocks.analyze(a, &engine, &ip);
+    try t.expectEqual(n, plan.operations.len);
+    try t.expectEqual(0, engine.budget.remaining);
+
+    // A malformed count must not reserve memory for a nonexistent window.
+    var buffer: [8192]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+    code[n].a = std.math.maxInt(u32);
+    function.code = code[n..];
+    const temp = fixed.allocator();
+    var malformed = (try Engine.bind(temp, vm.program, vm.module_states, f, .color, .{}, extra)).?;
+    malformed.function = &function;
+    try t.expectError(error.Unsupported, Engine.Blocks.analyze(temp, &malformed, &ip));
+}
+
+test "symbolic pack limits include both legal and malformed list windows" {
+    try withVm("fn draw(x:float,y:float)->color; color.rgb(0,0,0); end; paint:=draw", false, {}, largePack);
+}
+
 const source =
     \\fn surface(a:float,x:float,y:float;shift:float=0.125)->float
     \\    q:=x*y

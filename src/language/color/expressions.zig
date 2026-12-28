@@ -87,14 +87,6 @@ pub fn Colors(comptime Analysis: type) type {
                 };
             }
 
-            pub fn observation(v: Value) ?Observation {
-                return switch (v) {
-                    .ink => .{ .ink = v.ink },
-                    .angle, .number => |n| if (n == .scalar) .{ .scalar = n.scalar } else null,
-                    else => null,
-                };
-            }
-
             pub fn store(v: Value, expected: bc.Type) !Value {
                 const kind: bc.Type = switch (v) {
                     .unset => return error.Unsupported,
@@ -338,6 +330,32 @@ pub fn Colors(comptime Analysis: type) type {
             if (!dimension.eql(.scalar) and !dimension.eql(.rotation)) return error.Unsupported;
             const outcome = try terms.binary(op, try lhs.magnitude(), try rhs.magnitude(), domain);
             return lift(outcome, dimension.eql(.rotation));
+        }
+
+        /// Drain the source prefix before losing or rearranging inputs.
+        /// Comparisons and branches check their own operands.
+        /// Lists already observed all their elements, including sublists.
+        /// Scalar literals and fixed colors are checked at construction.
+        pub fn observe(self: *const Self, op: bc.Op, stack: []const Value, keep: usize, next: *u32) ?Observation {
+            const end = switch (op) {
+                .bind_arguments, .bind_parameters, .make_list, .store_local, .pop => stack.len,
+                .jump_if_false => keep,
+                else => if (op.info().numeric == .boolean) keep else 0,
+            };
+            while (next.* < end) {
+                const v = stack[next.*];
+                next.* += 1;
+                switch (v) {
+                    .ink => |id| {
+                        const node = Graph.expression(&self.graph.nodes.items[id]) catch return .{ .ink = id };
+                        if (node.* != .fixed) return .{ .ink = id };
+                    },
+                    .angle, .number => |n| if (n == .scalar) return .{ .scalar = n.scalar },
+                    else => {},
+                }
+            }
+            if (op != .bind_arguments) next.* = @min(next.*, keep);
+            return null;
         }
 
         pub fn makeList(self: *Self, items: []const Value) !Value {
