@@ -224,22 +224,16 @@ pub fn appendList(self: *Storage, a: Allocator, input: List) Allocator.Error!voi
         if (self.len() == 0) return self.growAppend(a, item, 1);
         return self.append(a, item);
     }
-    if (self.len() == 0) {
-        // A fresh mixed column has the same tag as the empty default.
-        // The batch already determines its size, just as for a typed column.
-        const incoming = inputKind(input);
-        const capacity = switch (self.column) {
-            inline else => |items| items.capacity,
-        };
-        if (self.column != incoming or capacity < n) {
-            const next = try initCapacity(a, incoming, n);
-            self.deinit(a);
-            self.* = next;
-        }
-    } else if (self.column != .mixed and self.column != inputKind(input)) {
-        try self.promote(a, n);
-    } else switch (self.column) {
+    const empty = self.len() == 0;
+    const incoming = if (!empty and self.column == .mixed) .mixed else inputKind(input);
+    if (self.column == incoming) switch (self.column) {
         inline else => |*items| try items.ensureUnusedCapacity(a, n),
+    } else if (empty) {
+        const next = try initCapacity(a, incoming, n);
+        self.deinit(a);
+        self.* = next;
+    } else {
+        try self.promote(a, n);
     }
     switch (self.column) {
         .mixed => |*items| if (input.storage()) |src|

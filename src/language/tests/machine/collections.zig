@@ -216,7 +216,8 @@ test "collection copies preserve cyclic template roots and independently own fla
     const mixed = types.listView(&.{ a, .{ .number = -0.0 }, a });
     const before = vm.arena.usage().used;
     const outer = try builtin_calls.callBuiltin(&vm, .copy, &.{mixed});
-    try t.expectEqual(@sizeOf(types.List.Owned) + 3 * @sizeOf(bc.Value), vm.arena.usage().used - before);
+    const capacity = outer.list.owned.values.column.mixed.capacity;
+    try t.expectEqual(@sizeOf(types.List.Owned) + capacity * @sizeOf(bc.Value), vm.arena.usage().used - before);
     try t.expect(outer.list.get(0).list.owned == a.list.owned);
     try t.expect(outer.list.get(2).list.owned == a.list.owned);
     try t.expect(std.math.signbit(outer.list.get(1).number));

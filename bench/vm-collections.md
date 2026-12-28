@@ -66,11 +66,12 @@ buffer. The actual first value chooses the payload type. The first
 append with a different tag reserves exactly `n + 1` mixed slots
 before publishing the new column. This promotion happens at most once.
 
-A complete first batch has a known length. Fresh lists allocate that many
-slots for nonzero payloads even when a mixed input matches the default
-empty column's tag. An immediate append can therefore need a new buffer
-while the old one is still live.
-Further appends to a mixed column skip the input tag scan. Promotion and
+A change of column representation uses the known batch length. An
+existing representation keeps ordinary geometric growth, including
+the first mixed batch in the default empty column. Sizing this batch
+exactly forced a relocation on the next append. Small displaced buffers
+can stay in the execution arena until teardown. Further appends to a
+mixed column skip the input tag scan. Promotion and
 appending a typed column to a mixed list share one boxing loop. Self-append
 reads through the shared header after reserving the destination.
 
