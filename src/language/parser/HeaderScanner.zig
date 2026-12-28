@@ -9,16 +9,11 @@ const declarations = @import("declarations.zig");
 const comprehension_headers = @import("comprehension_headers.zig");
 const HeaderScanner = @This();
 const Scope = Parser.Scope;
-const Local = Parser.Local;
 const ScopeId = Parser.ScopeId;
 const ScopedHeader = Parser.ScopedHeader;
 const Options = Parser.Options;
 const Headers = Parser.Headers;
 
-const ScopeDraft = struct {
-    value: Scope,
-    names: std.ArrayList(Local) = .empty,
-};
 const Frame = struct {
     kind: enum { function, conditional, loop, block },
     parent: ScopeId,
@@ -30,7 +25,7 @@ const Frame = struct {
 
 allocator: std.mem.Allocator,
 parser: Parser,
-scopes: std.ArrayList(ScopeDraft) = .empty,
+scopes: std.ArrayList(Scope) = .empty,
 frames: std.ArrayList(Frame) = .empty,
 imports: std.ArrayList(ScopedHeader) = .empty,
 operators: std.ArrayList(ScopedHeader) = .empty,
@@ -44,7 +39,7 @@ statement_start: bool = true,
 
 pub fn init(allocator: std.mem.Allocator, input: []const u8, options: Options, diagnostic: *?source.Diagnostic) !HeaderScanner {
     var scanner: HeaderScanner = .{ .allocator = allocator, .parser = try Parser.init(allocator, input, options, diagnostic) };
-    try scanner.scopes.append(allocator, .{ .value = .{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = input.len }, .ordinary_names = &.{} } });
+    try scanner.scopes.append(allocator, .{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = input.len } });
     return scanner;
 }
 
@@ -58,12 +53,7 @@ pub fn scan(self: *HeaderScanner) !Headers {
         self.parser.source_block_cache = null;
     }
     while (self.parser.current.kind != .eof) try self.scanToken();
-    const scopes = try self.allocator.alloc(Scope, self.scopes.items.len);
-    for (self.scopes.items, scopes) |*draft, *scope| {
-        scope.* = draft.value;
-        scope.ordinary_names = try draft.names.toOwnedSlice(self.allocator);
-    }
-    return .{ .scopes = scopes, .imports = try self.imports.toOwnedSlice(self.allocator), .operators = try self.operators.toOwnedSlice(self.allocator), .typst_declarations = try self.typst_declarations.toOwnedSlice(self.allocator), .records = try self.records.toOwnedSlice(self.allocator), .expansions = try self.expansions.toOwnedSlice(self.allocator), .source_identity = self.parser.lexer.source, .source_blocks = try self.source_blocks.toOwnedSlice(self.allocator) };
+    return .{ .scopes = try self.scopes.toOwnedSlice(self.allocator), .imports = try self.imports.toOwnedSlice(self.allocator), .operators = try self.operators.toOwnedSlice(self.allocator), .typst_declarations = try self.typst_declarations.toOwnedSlice(self.allocator), .records = try self.records.toOwnedSlice(self.allocator), .expansions = try self.expansions.toOwnedSlice(self.allocator), .source_identity = self.parser.lexer.source, .source_blocks = try self.source_blocks.toOwnedSlice(self.allocator) };
 }
 
 pub fn scanToken(self: *HeaderScanner) anyerror!void {
@@ -98,10 +88,10 @@ pub fn scanToken(self: *HeaderScanner) anyerror!void {
         },
         .ellipsis => {
             var scope: ?ScopeId = self.active;
-            while (scope) |id| : (scope = self.scopes.items[id].value.parent) {
-                if (self.scopes.items[id].value.kind == .function) break;
-                if (self.scopes.items[id].value.kind == .expansion) {
-                    self.scopes.items[id].value.insertion = token.span.start;
+            while (scope) |id| : (scope = self.scopes.items[id].parent) {
+                if (self.scopes.items[id].kind == .function) break;
+                if (self.scopes.items[id].kind == .expansion) {
+                    self.scopes.items[id].insertion = token.span.start;
                     break;
                 }
             }
@@ -275,7 +265,7 @@ pub fn defaultExpression(self: *HeaderScanner) !*ast.Expr {
         try self.scanToken();
     }
     const span: source.Span = .{ .start = start, .end = self.parser.current.span.start };
-    self.scopes.items[scope].value.body.end = span.end;
+    self.scopes.items[scope].body.end = span.end;
     self.active = parent;
     return self.parser.createExpr(span, .{ .block = &.{} });
 }
@@ -319,14 +309,14 @@ fn recordHeader(self: *HeaderScanner, exported: bool) !void {
         if (self.frames.items.len == depth and self.parser.lexer.nesting == nesting and
             self.statement_start and token.kind == .identifier and (try self.parser.peek()).kind == .colon)
         {
-            if (field) |scope| self.scopes.items[scope].value.body.end = token.span.start;
+            if (field) |scope| self.scopes.items[scope].body.end = token.span.start;
             self.active = parent;
             field = try self.open(.function, token.span.start);
             self.statement_start = false;
         }
         try self.scanToken();
     }
-    if (field) |scope| self.scopes.items[scope].value.body.end = self.parser.current.span.start;
+    if (field) |scope| self.scopes.items[scope].body.end = self.parser.current.span.start;
     self.active = parent;
     const finish = try self.parser.expect(.kw_end, "expected 'end' for struct");
     const declaration = try self.parser.createStmt(.join(start, finish.span), .{ .structure = .{ .name = self.parser.text(name), .fields = &.{}, .positional_count = positional_count, .exported = exported } });
@@ -340,32 +330,29 @@ fn push(self: *HeaderScanner, kind: @FieldType(Frame, "kind")) !void {
 
 pub fn open(self: *HeaderScanner, kind: @FieldType(Scope, "kind"), start: usize) !ScopeId {
     const index = std.math.cast(ScopeId, self.scopes.items.len) orelse return self.parser.fail(self.parser.current.span, "too many lexical scopes", .{});
-    try self.scopes.append(self.allocator, .{ .value = .{ .parent = self.active, .kind = kind, .body = .{ .start = start, .end = self.parser.lexer.source.len }, .ordinary_names = &.{} } });
+    try self.scopes.append(self.allocator, .{ .parent = self.active, .kind = kind, .body = .{ .start = start, .end = self.parser.lexer.source.len } });
     self.active = index;
     return index;
 }
 
-pub fn addLocal(self: *HeaderScanner, scope: ScopeId, name: Local) !void {
-    for (self.scopes.items[scope].names.items) |existing| if (std.mem.eql(u8, existing.name, name.name)) return;
-    try self.scopes.items[scope].names.append(self.allocator, name);
+pub fn addLocal(self: *HeaderScanner, scope: ScopeId, name: ast.ExportName) !void {
+    _ = try self.scopes.items[scope].ordinary_names.getOrPutValue(self.allocator, name.name, .{ .span = name.span });
 }
 
 pub fn setScopeEnd(self: *HeaderScanner, scope: ScopeId, end: usize) void {
-    self.scopes.items[scope].value.body.end = end;
+    self.scopes.items[scope].body.end = end;
 }
 
 fn closeBody(self: *HeaderScanner, frame_index: usize, end: usize) void {
     const frame = &self.frames.items[frame_index];
-    if (frame.scope) |scope| self.scopes.items[scope].value.body.end = end;
+    if (frame.scope) |scope| self.scopes.items[scope].body.end = end;
     self.active = frame.parent;
     frame.scope = null;
 }
 
-fn nameInScope(self: *HeaderScanner, name: Local) !void {
-    for (self.scopes.items[self.active].names.items) |existing| if (std.mem.eql(u8, existing.name, name.name))
-        return self.parser.fail(name.span, "duplicate declaration '{s}'", .{name.name});
-    const draft = &self.scopes.items[self.active];
-    try draft.names.append(self.allocator, name);
+fn nameInScope(self: *HeaderScanner, name: ast.ExportName) !void {
+    const entry = try self.scopes.items[self.active].ordinary_names.getOrPutValue(self.allocator, name.name, .{ .span = name.span });
+    if (entry.found_existing) return self.parser.fail(name.span, "duplicate declaration '{s}'", .{name.name});
 }
 
 fn exportNames(self: *HeaderScanner) !void {

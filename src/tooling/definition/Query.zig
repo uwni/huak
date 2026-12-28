@@ -168,9 +168,7 @@ pub fn callTarget(self: Query, expr: *const ast.Expr) ?Target {
 }
 
 pub fn declaration(unit: *const ModuleGraph.Unit, name: []const u8, role: Role) ?ast.Span {
-    if (role == .value) for (unit.headers.scopes[0].ordinary_names) |binding| {
-        if (std.mem.eql(u8, binding.name, name)) return binding.span;
-    };
+    if (role == .value) if (unit.headers.scopes[0].ordinary_names.get(name)) |binding| return binding.span;
     for (unit.script.statements) |statement| {
         const matches = switch (statement.value) {
             inline .function, .expand_block => |function| role == .callable and std.mem.eql(u8, function.name, name),

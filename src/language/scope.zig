@@ -97,7 +97,7 @@ pub const Resolver = struct {
         var scope: ?Parser.ScopeId = initial;
         while (scope) |id| {
             const lexical = &self.headers.scopes[id];
-            for (lexical.ordinary_names) |ordinary| if (std.mem.eql(u8, name, ordinary.name) and !ordinary.initializingAt(self.position)) return .{ .ordinary = .{ .scope = id, .span = ordinary.span } };
+            if (lexical.ordinary_names.get(name)) |ordinary| if (!ordinary.initializingAt(self.position)) return .{ .ordinary = .{ .scope = id, .span = ordinary.span } };
             if (self.symbols[id].get(name)) |symbol| {
                 if (symbol.local) |local| return .{ .ordinary = .{ .scope = id, .span = local.span, .module = local.module } };
                 if (self.position >= symbol.value_since) if (symbol.value) |value| return .{ .imported = value };
@@ -116,7 +116,7 @@ pub const Resolver = struct {
     pub fn namespaceInitializer(self: Resolver, initial: Parser.ScopeId, name: []const u8) ?u32 {
         var scope: ?Parser.ScopeId = initial;
         while (scope) |id| {
-            for (self.headers.scopes[id].ordinary_names) |ordinary| if (std.mem.eql(u8, name, ordinary.name) and !ordinary.initializingAt(self.position)) return null;
+            if (self.headers.scopes[id].ordinary_names.get(name)) |ordinary| if (!ordinary.initializingAt(self.position)) return null;
             if (self.symbols[id].get(name)) |symbol| if (self.position >= symbol.value_since) {
                 if (symbol.local != null) return null;
                 if (symbol.value) |value| return if (value == .namespace) symbol.namespace_initializer else null;
@@ -130,7 +130,7 @@ pub const Resolver = struct {
         var result: Callable = .{};
         var scope: ?Parser.ScopeId = initial;
         scopes: while (scope) |id| {
-            for (self.headers.scopes[id].ordinary_names) |ordinary| if (std.mem.eql(u8, name, ordinary.name)) {
+            if (self.headers.scopes[id].ordinary_names.get(name)) |ordinary| {
                 if (ordinary.initializingAt(self.position)) {
                     scope = self.headers.scopes[id].parent;
                     continue :scopes;
@@ -138,7 +138,7 @@ pub const Resolver = struct {
                 if (self.symbols[id].get(name)) |symbol| result.inherit(symbol);
                 result.shadowed = true;
                 return result;
-            };
+            }
             if (self.symbols[id].get(name)) |symbol| {
                 if (symbol.local != null) {
                     result.inherit(symbol);
@@ -195,8 +195,8 @@ pub fn sameIdentity(a: Identity, b: Identity) bool {
 test "callable lookup retains namespace provenance and constructor roles only at their visible binding" {
     const t = std.testing;
     var scopes = [_]Parser.Scope{
-        .{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 500 }, .ordinary_names = &.{} },
-        .{ .parent = 0, .kind = .branch, .body = .{ .start = 100, .end = 400 }, .ordinary_names = &.{} },
+        .{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 500 } },
+        .{ .parent = 0, .kind = .branch, .body = .{ .start = 100, .end = 400 } },
     };
     const headers: Parser.Headers = .{ .scopes = &scopes, .imports = &.{}, .operators = &.{} };
     var symbols = [_]Symbols{ .{}, .{} };
@@ -233,8 +233,8 @@ test "callable lookup retains namespace provenance and constructor roles only at
     try t.expectEqual(@as(?u32, 9), inner.namespace);
     try t.expectEqual(@as(?u32, 8), inner.namespace_initializer);
     try t.expect(inner.member == null and inner.mixfix[0].len == 0 and !inner.shadowed);
-    var ordinary = [_]Parser.Local{.{ .name = "pen", .span = .{ .start = 110, .end = 113 } }};
-    scopes[1].ordinary_names = &ordinary;
+    try scopes[1].ordinary_names.put(t.allocator, "pen", .{ .span = .{ .start = 110, .end = 113 } });
+    defer scopes[1].ordinary_names.deinit(t.allocator);
     const data = resolver.callable(1, "pen");
     try t.expect(data.shadowed and data.member == null and data.namespace == null and data.namespace_initializer == null);
     resolver.position = 25;

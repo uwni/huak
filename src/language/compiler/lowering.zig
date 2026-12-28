@@ -90,14 +90,10 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     try build.parameters.appendSlice(memory, compiler.parameters.items);
     if (module_index == 0) {
         var outputs: std.ArrayList(bc.Output) = .empty;
-        for (unit.headers.scopes[0].ordinary_names) |name| {
-            const symbol = compiler.environment.globals.get(name.name) orelse continue;
-            var duplicate = false;
-            for (outputs.items) |output| if (std.mem.eql(u8, output.name, name.name)) {
-                duplicate = true;
-                break;
-            };
-            if (!duplicate) try outputs.append(memory, .{ .name = name.name, .global = symbol.index, .span = name.span });
+        const names = unit.headers.scopes[0].ordinary_names;
+        for (names.keys(), names.values()) |name, local| {
+            const symbol = compiler.environment.globals.get(name) orelse continue;
+            try outputs.append(memory, .{ .name = name, .global = symbol.index, .span = local.span });
         }
         var imported = unit.scopes[0].iterator();
         while (imported.next()) |symbol| {

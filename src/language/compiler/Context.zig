@@ -363,8 +363,8 @@ pub fn inserted(self: *Context, name: []const u8, span: Span, outer: ?@import(".
     var active = self.expansion;
     while (active) |scope| : (active = scope.parent) {
         if (scope.definition != self.compiler.environment.unit or span.start < scope.definition_body.start or span.start >= scope.definition_body.end) continue;
-        for (scope.environment.unit.headers.scopes[scope.scope].ordinary_names) |declared|
-            if (std.mem.eql(u8, name, declared.name)) return .{ .scope = scope, .start = declared.span.start };
+        if (scope.environment.unit.headers.scopes[scope.scope].ordinary_names.get(name)) |declared|
+            return .{ .scope = scope, .start = declared.span.start };
     }
     return null;
 }
