@@ -3,7 +3,6 @@
 //! build without VM profiling.
 const enabled = @import("build_options").profile_vm;
 const Machine = @import("../Machine.zig");
-const Probe = @This();
 
 ptr: *anyopaque,
 vtable: *const VTable,
