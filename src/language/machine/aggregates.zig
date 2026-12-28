@@ -218,7 +218,7 @@ test "a dictionary position never retains the key or its value" {
     const word = "abc";
     for (0..4) |n| try dict.entries.put(t.allocator, word[0..n], .{ .int = @intCast(n) });
     var cursor: Lookup = .{};
-    for (0..4) |n| try t.expectEqual(n, cursor.read(&dict, word[0..n]).?.int);
+    for (0..4) |n| try t.expectEqual(@as(i64, @intCast(n)), cursor.read(&dict, word[0..n]).?.int);
     try dict.entries.put(t.allocator, word, .{ .int = 7 });
     try t.expectEqual(7, cursor.read(&dict, word).?.int);
     try t.expect(dict.entries.orderedRemove(""));
