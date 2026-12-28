@@ -260,3 +260,33 @@ noinline fn appendLeaf(a: std.mem.Allocator, output: *std.ArrayList(u8), value: 
         .handle => |x| try appendBytes(a, output, std.mem.print(&buffer, "<{s}:{d}>", .{ x.kind.name(), x.index }) catch return error.ValueFormattingLimit),
     }
 }
+
+test "integer conversion accepts both float representations through a native call" {
+    const compiler = @import("../compiler.zig");
+    const Machine = @import("../Machine.zig");
+    const t = std.testing;
+    var unused_library: @import("libtypst").Library = undefined;
+    var runtime = try Runtime.init(t.allocator, t.allocator, &unused_library, .{});
+    defer runtime.deinit();
+    const source = "fn narrow(x:float)->int; int(x); end; probe:=narrow";
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, source, "convert.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, runtime.host(), .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        const probe = vm.getGlobal("probe").?;
+        for ([_]f64{ 2.5, -2.5, -0.0, -0x1p63, 0x1.fffffffffffffp62 }) |x| {
+            const expected: i64 = @intFromFloat(x);
+            for ([_]Value{ .{ .number = x }, .{ .quantity = .{ .value = x } } }) |input| {
+                try t.expectEqual(expected, (try vm.invokeFunction(probe, &.{input})).int);
+            }
+        }
+    }
+    for ([_]f64{ 0x1p63, -0x1.0000000000001p63, std.math.nan(f64) }) |x| {
+        try t.expectError(error.IntegerOverflow, invoke(&runtime, t.allocator, .to_int, .{ .value = .{ .quantity = .{ .value = x } } }));
+    }
+    const length: Value = .{ .quantity = try types.units.applyUnit(4, .mm) };
+    try t.expectError(error.TypeMismatch, invoke(&runtime, t.allocator, .to_int, .{ .value = length }));
+}
