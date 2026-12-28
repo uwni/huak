@@ -196,6 +196,10 @@ pub const Callbacks = struct {
 
     pub fn mayInvoke(self: Callbacks, slot: usize, kind: Type) bool {
         if (slot >= @bitSizeOf(u16) or self.mask & (@as(u16, 1) << @intCast(slot)) == 0) return false;
+        return callable(kind);
+    }
+
+    pub fn callable(kind: Type) bool {
         return kind.unwrap().isCallable() or kind.accepts(.function);
     }
 };

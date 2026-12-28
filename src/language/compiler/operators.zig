@@ -11,6 +11,27 @@ const TypeEnv = @import("TypeEnv.zig");
 const function_types = @import("../function_types.zig");
 const evaluation = @import("evaluation.zig");
 
+const condition_type = bc.Op.jump_if_false.fixedInput(0);
+
+/// Short circuits lower to branches; all other operators use the opcode
+/// with their name. Its contract may already establish the result.
+fn opcode(op: anytype) ?bc.Op {
+    return switch (op) {
+        inline else => |tag| if (@hasField(bc.Op, @tagName(tag))) @field(bc.Op, @tagName(tag)) else null,
+    };
+}
+
+pub fn fixedResult(expr: *ast.Expr) ?Type {
+    if (@import("../precedence.zig").hasCustom(expr)) return null;
+    const op = switch (expr.value) {
+        .unary => |u| opcode(u.op).?,
+        .binary => |b| opcode(b.op) orelse return if (b.op == .coalesce) null else condition_type,
+        else => return null,
+    };
+    const contract = op.contract();
+    return if (contract.outputs == .fixed) contract.fixedResult() else null;
+}
+
 /// Unary and binary operators, `and`/`or`/`??` short-circuiting.
 pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     const span = expression_.span;
@@ -28,16 +49,13 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                 },
                 .positive, .negate => {
                     if (!kind.isVector() and !kind.is(.variable) and !kind.is(.linear) and !kind.is(.expr)) try self.require(.scalar, kind, span);
-                    const op: bc.Op = if (unary.op == .negate) .negate else .positive;
+                    const op = opcode(unary.op).?;
                     return context.define(.{ .op = op }, operand.window(), if (op == .negate and kind.is(.variable)) .linear else kind, span);
                 },
             }
         },
         .binary => |binary_| {
-            const op: bc.Op = switch (binary_.op) {
-                .logical_and, .logical_or, .coalesce => return shortCircuit(self, context, expression_, expected),
-                inline else => |tag| @field(bc.Op, @tagName(tag)),
-            };
+            const op = opcode(binary_.op) orelse return shortCircuit(self, context, expression_, expected);
             const left = try expressions.compileExpression(self, context, binary_.left);
             const right = try expressions.compileExpression(self, context, binary_.right);
             var result = try binary(self, context, op, left, right, span);
@@ -52,7 +70,6 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
     const pair = expr.value.binary;
     const span = expr.span;
     const coalesce = pair.op == .coalesce;
-    const condition_type = bc.Op.jump_if_false.fixedInput(0);
     const left_expected = if (coalesce and expected != null)
         (if (expected.?.isOptional()) expected else expected.?.optionalOf())
     else

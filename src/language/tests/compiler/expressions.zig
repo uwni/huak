@@ -95,3 +95,63 @@ test "drawing instances have a dedicated type and no last-object query" {
         try std.testing.expect(diagnostic != null);
     };
 }
+
+test "native callback effects use the actual declaration through aliases and projections" {
+    const project = "projection.project_scene([],0deg,0deg,0pt,1pt,false,false,0deg,[],false,";
+    const map = "transform.mapped(path((0,0)),";
+    const cases = [_][]const u8{
+        "while false do " ++ project ++ "not true,0.1) end",
+        "while false do " ++ project ++ "3>4,0.1) end",
+        "while false do " ++ project ++ "true and false,0.1) end",
+        "a:=false; z:=a; if false then " ++ project ++ "z,0.1) end",
+        "a:=false; z:=a; while false do " ++ project ++ "z,0.1) end",
+        "z:type(false):=false; while false do " ++ project ++ "z,0.1) end",
+        "z:type(false):=false; block " ++ project ++ "if true then z else false end,0.1); 1 end",
+        "block z:type(transform.scale(2)):=transform.scale(2); " ++ map ++ "z); 1 end",
+        "block z:type(transform.scale(2)):=transform.scale(2); while false do " ++ map ++ "z) end; 1 end",
+        "block z:type(false):=false; " ++ project ++ "block u:=z; u end,0.1); 1 end",
+        "a:=transform.scale(2); z:=a; " ++ map ++ "z)",
+    };
+    const options = [_][]const u8{ "", "if false then y end; ", "param p:type(y)=1; " };
+    for ([_]bool{ false, true }) |optimize| for (options) |early| for (cases) |body| for ([_]bool{ true, false }) |valid| {
+        const suffix = if (valid) "2; answer:int:=y" else "none; answer:=y";
+        const input = try std.testing.allocator.print("{s}t:int? :=none; t=2; {s}; y:type(t):={s}", .{ early, body, suffix });
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        errdefer std.debug.print("failed {s} {s}\n", .{ input, if (diagnostic) |d| d.text() else "" });
+        var program = compile(std.testing.allocator, input, "effects.huak", .{ .optimize = optimize }, &diagnostic) catch |err| {
+            if (valid) return err;
+            try std.testing.expectEqual(error.LanguageError, err);
+            try std.testing.expectEqualStrings("expected int, found none", diagnostic.?.text());
+            continue;
+        };
+        defer program.deinit();
+        try std.testing.expect(valid);
+    };
+}
+
+test "only callbacks after a narrowing on the same edge can cancel its proof" {
+    const project = "projection.project_scene([],0deg,0deg,0pt,1pt,false,false,0deg,[],false,";
+    const pure = project ++ "known,0.1)";
+    const possible = project ++ "unknown,0.1)";
+    const inputs = [_]struct { body: []const u8, narrowed: bool }{
+        .{ .body = possible ++ "; t=2; " ++ pure, .narrowed = true },
+        .{ .body = pure ++ "; t=2; " ++ possible, .narrowed = false },
+        .{ .body = possible ++ "; if false then t=2 else t=3 end; " ++ pure, .narrowed = true },
+        .{ .body = "if false then " ++ possible ++ "; t=2 else " ++ pure ++ " end", .narrowed = true },
+        .{ .body = "if false then " ++ pure ++ " else " ++ possible ++ " end", .narrowed = false },
+        .{ .body = "if false then " ++ pure ++ " else " ++ possible ++ "; t=2 end", .narrowed = true },
+        .{ .body = "if false then " ++ possible ++ "; t=2 else " ++ pure ++ "; t=3 end; " ++ pure, .narrowed = true },
+        .{ .body = "while false do " ++ possible ++ "; break end; t=2", .narrowed = true },
+        .{ .body = "if t!=none and block " ++ possible ++ "; t=2; true end then x:int:=t end; t=3", .narrowed = true },
+    };
+    for (inputs) |case| for ([_][]const u8{ "", "if false then y end; " }) |prefix| {
+        const input = try std.testing.allocator.print("{s}t:int? :=none; known:type(false):=false; unknown:any:=false; t=1; {s}; y:type(t):=2", .{ prefix, case.body });
+        defer std.testing.allocator.free(input);
+        var d: ?Diagnostic = null;
+        errdefer std.debug.print("failed {s} {s}\n", .{ input, if (d) |diagnostic| diagnostic.text() else "" });
+        var program = try compile(std.testing.allocator, input, "proof.huak", .{}, &d);
+        defer program.deinit();
+        try std.testing.expectEqual(!case.narrowed, testGlobalType(&program, "y").isOptional());
+    };
+}

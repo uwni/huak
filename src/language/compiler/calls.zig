@@ -135,7 +135,8 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
             };
             // Callback effects follow evaluation of every argument. The
             // operand window no longer carries their types after binding.
-            if (kind == .builtin and result.invokes_script) try context.type_env.invalidateGlobals(context);
+            if (kind == .builtin and (result.invokes_script or result.guard != null))
+                try context.type_env.invalidateUnless(context, if (result.invokes_script) null else result.guard);
             const ins: bc.Instruction = .{
                 .op = if (kind == .function) .call else .call_builtin,
                 .a = if (kind == .function) index else @backingInt(index),
@@ -202,10 +203,7 @@ pub const ArgumentOrder = struct {
         var inputs = context.window();
         for (args[0..order.slots.items.len], order.slots.items) |argument, slot| {
             const expected = binding.params.kind(slot);
-            const value = try expressions.compileExpressionWithExpected(compiler, context, argument, expected);
-            try compiler.require(expected, value.kind, argument.span);
-            if (refinement) |result| result.observe(slot, value.kind);
-            inputs.append(value);
+            inputs.append(try inference.argument(context, argument, expected, slot, refinement));
         }
         if (order.failure) |bad| return supplyError(compiler, bad.err, bad.label, name, args[order.slots.items.len].span);
         return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, order.defaults, name, span);
@@ -222,10 +220,7 @@ fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: 
     var inputs = context.window();
     for (args, 0..) |argument, i| {
         const kind = bc.types.ParameterSlot.resolve(fixed, variadic, null, i).?.kind;
-        const value = try expressions.compileExpressionWithExpected(self, context, argument, kind);
-        try self.require(kind, value.kind, argument.span);
-        if (refinement) |result| result.observe(i, value.kind);
-        inputs.append(value);
+        inputs.append(try inference.argument(context, argument, kind, i, refinement));
     }
     return inputs;
 }
@@ -272,13 +267,8 @@ fn mayInvoke(context: *Context, callbacks: builtin.Callbacks, slot: usize, expr:
     if (!callbacks.mayInvoke(slot, .any)) return false;
     switch (expr.value) {
         .integer, .float, .quantity, .boolean, .none, .string, .vector, .dict, .list => return false,
-        .name => |name| if (context.lookup(name, expr.span)) |binding| {
-            const current = if (context.compiler.forward == .scanning)
-                try context.resolveBinding(binding, expr.span, .read)
-            else
-                binding;
-            return callbacks.mayInvoke(slot, current.symbol.kind);
-        },
+        .name => |name| if (context.lookup(name, expr.span)) |binding| return inference.mayInvokeBinding(context, binding, expr.span),
+        .unary, .binary => if (@import("operators.zig").fixedResult(expr)) |kind| return builtin.Callbacks.callable(kind),
         .call => |call| {
             const callee = try resolve(context.compiler, context, call, expr.span);
             if (callee == .named and callee.named.callee.target == .builtin)

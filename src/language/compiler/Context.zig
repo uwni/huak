@@ -88,9 +88,9 @@ pub fn localAllocator(self: *const Context) std.mem.Allocator {
 pub fn writeDemand(self: *Context) !ValueUses.Demand {
     if (!self.entry) return self.demand;
     if (self.uses) |uses| return uses.begin();
-    if (self.compiler.projection) |probe| if (probe.needed) |needed| {
+    if (self.compiler.projection) |probe| if (probe.needed != null or probe.requested_write != null) {
         defer probe.next_write += 1;
-        return if (needed[probe.next_write]) .{ .write = probe.next_write } else .effects;
+        return if (probe.needed == null or probe.needed.?[probe.next_write]) .{ .write = probe.next_write } else .effects;
     };
     return .value;
 }
@@ -98,6 +98,11 @@ pub fn writeDemand(self: *Context) !ValueUses.Demand {
 pub fn establish(self: *Context, write: ValueUses.Demand, binding: Binding, kind: Type) !void {
     if (!self.entry or write != .write) return;
     if (self.uses) |uses| return uses.establish(TypeEnv.keyOf(binding), write.write);
+    self.capture(write, kind);
+}
+
+pub fn capture(self: *Context, write: ValueUses.Demand, kind: Type) void {
+    if (write != .write) return;
     if (self.compiler.projection) |probe| if (probe.requested_write == write.write) {
         probe.write_type = kind;
     };

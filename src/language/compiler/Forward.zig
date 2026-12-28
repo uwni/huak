@@ -171,28 +171,63 @@ pub const Proof = struct {
             switch (self.source) {
                 .optional => return true,
                 .dynamic => return false,
-                .write => |id| {
-                    const result = try self.statement.resolve(compiler, .{ .index = id, .question = .write_type }, null);
-                    try result.availability.reuse(compiler);
-                    return result.kind.isOptional();
+                .write => |id| return (try (Argument{ .statement = self.statement, .source = .{ .write = id } }).kind(compiler)).isOptional(),
+                .global => return (try (Argument{ .statement = self.statement, .source = .{ .global = self.index } }).kind(compiler)).isOptional(),
+            }
+        }
+    };
+
+    /// The caller's actual type is queried in its original statement.
+    /// Loop entry may refer directly to an earlier declaration; a call
+    /// operand has its own ordinal like any other expression supplying a type.
+    const Argument = struct {
+        statement: *Statement,
+        source: union(enum) { write: u32, global: u32 },
+
+        fn kind(self: Argument, owner: *Compiler) anyerror!Type {
+            switch (self.source) {
+                .write => |index| {
+                    const result = try self.statement.resolve(owner, .{ .index = index, .question = .write_type }, null);
+                    try result.availability.reuse(owner);
+                    return result.kind;
                 },
-                .global => {
-                    const name = compiler.global_names.items[self.index - compiler.global_base];
-                    const symbol = compiler.owner.globals.get(name).?;
-                    var context = Context.init(compiler, true, false, .unit);
+                .global => |index| {
+                    const name = owner.global_names.items[index - owner.global_base];
+                    const symbol = owner.owner.globals.get(name).?;
+                    var context = Context.init(owner, true, false, .unit);
                     const binding = try context.resolveBinding(.{ .symbol = symbol, .local = false }, self.statement.source.span, .read);
-                    return binding.symbol.kind.isOptional();
+                    return binding.symbol.kind;
                 },
             }
         }
     };
 
+    pub const Range = struct {
+        head: ?*const Proof,
+        stop: ?*Proof = null,
+
+        pub fn next(self: *Range) ?*Proof {
+            if (self.head == self.stop) return null;
+            const node = self.head.?.origin.effect;
+            self.head = node.previous;
+            return node.condition;
+        }
+    };
+
     origin: union(enum) {
+        effect: struct { previous: ?*Proof, condition: *Proof, depth: usize },
+        since: struct { start: *Proof, value: ?*Proof },
+        range: Range,
+        callback: Argument,
         established: symbols.Availability,
         write: Write,
         both: struct { left: *Proof, right: *Proof },
     },
     known: ?struct { present: bool, availability: symbols.Availability } = null,
+
+    pub fn range(self: *const Proof) Range {
+        return if (self.origin == .range) self.origin.range else .{ .head = self };
+    }
 
     pub fn resolve(self: *Proof, owner: *Compiler, target: Type) anyerror!bool {
         if (self.known == null) {
@@ -200,6 +235,19 @@ pub const Proof = struct {
             inference.begin(owner);
             defer inference.end(owner, .independent);
             const present = switch (self.origin) {
+                .since => unreachable,
+                .effect, .range => blk: {
+                    var conditions = self.range();
+                    while (conditions.next()) |guard| {
+                        if (!try guard.resolve(owner, target)) break :blk false;
+                        if (conditions.stop == null) if (conditions.head) |previous| if (previous.known) |cached| {
+                            try cached.availability.reuse(owner);
+                            break :blk cached.present;
+                        };
+                    }
+                    break :blk true;
+                },
+                .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.kind(owner)),
                 .established => |deps| blk: {
                     inference.availability = deps;
                     break :blk true;
@@ -281,6 +329,8 @@ fn advance(self: *Forward, point: usize) anyerror!void {
         self.uses.reset();
         self.updates.clearRetainingCapacity();
         self.reads.clearRetainingCapacity();
+        self.uses.prior_effects = self.entry.type_env.narrowed.get(TypeEnv.effects) orelse null;
+        if (self.uses.prior_effects) |guards| try self.reads.put(owner.build.syntax_allocator, TypeEnv.effects, guards);
         try statements.compileStatements(owner, &self.entry, &.{self.source});
         if (self.current) |stmt| {
             stmt.uses = try self.uses.finish(&self.entry.type_env, &self.updates);
@@ -300,21 +350,31 @@ pub fn before(owner: *Compiler, pending: *symbols.GlobalAnnotation) anyerror!Con
     return context;
 }
 
+fn statement(self: *Forward) !*Statement {
+    if (self.current) |item| return item;
+    const item = try self.owner.build.syntax_allocator.create(Statement);
+    item.* = .{ .source = self.source, .incoming = .{} };
+    self.current = item;
+    return item;
+}
+
+pub fn callback(self: *Forward, source: @FieldType(Proof.Argument, "source")) !*Proof {
+    const proof = try self.owner.build.syntax_allocator.create(Proof);
+    proof.* = .{ .origin = .{ .callback = .{ .statement = try self.statement(), .source = source } } };
+    return proof;
+}
+
 pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual: Type, ordinal: u32, closed: bool) !?*Proof {
     if (!initial and (TypeEnv.present(actual) or actual.is(.none))) return null;
     const scratch = self.owner.build.syntax_allocator;
-    if (self.current == null) {
-        const item = try scratch.create(Statement);
-        item.* = .{ .source = self.source, .incoming = .{} };
-        self.current = item;
-    }
+    const item = try self.statement();
     if (initial) {
-        try self.inferred.put(scratch, binding.symbol.index, .{ .statement = self.current.?, .kind = if (closed) actual else null });
+        try self.inferred.put(scratch, binding.symbol.index, .{ .statement = item, .kind = if (closed) actual else null });
         return null;
     }
     const proof = try scratch.create(Proof);
     proof.* = .{ .origin = .{ .write = .{
-        .statement = self.current.?,
+        .statement = item,
         .index = binding.symbol.index,
         .ordinal = ordinal,
         .source = if (binding.symbol.kind.isOptional()) .optional else if (self.uses.types.get(TypeEnv.keyOf(binding))) |id|

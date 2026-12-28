@@ -14,6 +14,7 @@ const Input = union(enum) { write: u32, proof: *const Proof };
 const Edge = struct { input: Input, next: ?u32 };
 
 allocator: std.mem.Allocator,
+prior_effects: ?*Proof = null,
 /// An initializer can reuse its scanned type only if its evaluation
 /// observed neither external bindings nor an omitted type dependency.
 deferred: usize = 0,
@@ -52,7 +53,7 @@ pub fn read(self: *ValueUses, consumer: Demand, key: Key, scope: *const TypeEnv)
     self.deferred += 1;
     if (consumer != .write) return;
     if (self.types.get(key)) |source| try self.link(consumer.write, .{ .write = source });
-    const proof = scope.narrowed.get(key) orelse return;
+    const proof = try scope.evidence(self.allocator, key) orelse return;
     if (proof) |p| try self.link(consumer.write, .{ .proof = p });
 }
 
@@ -62,7 +63,8 @@ pub fn finish(self: *ValueUses, scope: *const TypeEnv, touched: *const std.AutoH
     if (self.inputs.items.len < 2) return null;
     var keys = touched.keyIterator();
     while (keys.next()) |key| {
-        const proof = scope.narrowed.get(key.*) orelse continue;
+        if (key.callback) continue;
+        const proof = try scope.evidence(self.allocator, key.*) orelse continue;
         if (proof) |p| try self.exits.put(self.allocator, key.index, p);
     }
     const frozen = try self.allocator.create(ValueUses);
@@ -98,6 +100,17 @@ pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), outpu
         },
         .proof => |proof| switch (proof.origin) {
             .established => {},
+            .since => unreachable,
+            .effect, .range => {
+                if ((try joins.getOrPut(scratch, proof)).found_existing) continue;
+                var conditions = proof.range();
+                while (conditions.head != self.prior_effects) {
+                    const guard = conditions.next() orelse break;
+                    try work.append(scratch, .{ .proof = guard });
+                }
+            },
+            .callback => |arg| if (arg.statement.uses == self and arg.source == .write)
+                try work.append(scratch, .{ .write = arg.source.write }),
             .write => |write| if (write.statement.uses == self and try write.canNarrow(compiler)) {
                 try work.append(scratch, .{ .write = write.ordinal });
             },

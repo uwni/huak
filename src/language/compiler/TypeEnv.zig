@@ -20,10 +20,12 @@ const TypeEnv = @This();
 pub const Key = packed struct(u64) {
     index: u32,
     local: bool,
-    _pad: u31 = 0,
+    callback: bool = false,
+    _pad: u30 = 0,
 };
 
 const Proof = @import("Forward.zig").Proof;
+pub const effects: Key = .{ .index = 0, .local = false, .callback = true };
 /// Missing keys carry no narrowing. A present key either has an established
 /// proof (null), or a deferred proof from a forward type query.
 pub const Map = std.AutoHashMapUnmanaged(Key, ?*Proof);
@@ -70,7 +72,7 @@ pub fn typeOf(self: *const TypeEnv, context: *const Context, binding: Binding) !
     // interned function signature) from the binding in this compilation.
     const kind = binding.symbol.kind;
     if (!kind.isOptional()) return kind;
-    const proof = self.get(keyOf(binding)) orelse return kind;
+    const proof = try self.evidence(context.localAllocator(), keyOf(binding)) orelse return kind;
     if (proof) |pending| {
         if (context.effectsOnly()) return Type.any;
         if (!try pending.resolve(context.compiler, kind)) return kind;
@@ -110,7 +112,7 @@ pub fn restore(self: *TypeEnv, saved: Map) void {
 
 pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: ?*const Facts, when: bool) !void {
     try self.writable(allocator);
-    for (Facts.on(facts, when)) |fact| try self.narrowed.put(allocator, fact.key, fact.proof);
+    for (Facts.on(facts, when)) |fact| try self.record(allocator, fact.key, fact.proof);
 }
 
 pub fn present(actual: Type) bool {
@@ -126,13 +128,79 @@ pub fn onAssign(self: *TypeEnv, context: *Context, binding: Binding, actual: Typ
     const supply = may_narrow and (present(actual) or (proof != null and !actual.is(.none)));
     if (!supply and self.get(key) == null) return;
     try self.writable(allocator);
-    if (supply) try self.narrowed.put(allocator, key, proof) else _ = self.narrowed.remove(key);
+    if (supply) try self.record(allocator, key, proof) else _ = self.narrowed.remove(key);
+}
+
+// Conditional native effects are common to every global. Store a single
+// chain in the flow map and its history. A fresh narrowing starts at the
+// current head, so an earlier callback cannot erase a later assignment.
+fn depth(head: ?*Proof) usize {
+    return if (head) |p| p.origin.effect.depth else 0;
+}
+
+fn push(allocator: std.mem.Allocator, head: ?*Proof, condition: *Proof) !*Proof {
+    const result = try allocator.create(Proof);
+    result.* = .{ .origin = .{ .effect = .{ .previous = head, .condition = condition, .depth = depth(head) + 1 } } };
+    return result;
+}
+
+fn since(allocator: std.mem.Allocator, head: ?*Proof, proof: ?*Proof) !?*Proof {
+    const start = head orelse return proof;
+    const result = try allocator.create(Proof);
+    result.* = .{ .origin = .{ .since = .{ .start = start, .value = proof } } };
+    return result;
+}
+
+fn record(self: *TypeEnv, allocator: std.mem.Allocator, key: Key, proof: ?*Proof) !void {
+    const stored = if (key.local) proof else try since(allocator, self.get(effects) orelse null, proof);
+    try self.narrowed.put(allocator, key, stored);
+}
+
+fn suffix(allocator: std.mem.Allocator, head: *Proof, stop: ?*Proof) !*Proof {
+    if (stop == null) return head;
+    const result = try allocator.create(Proof);
+    result.* = .{ .origin = .{ .range = .{ .head = head, .stop = stop } } };
+    return result;
+}
+
+fn applyEffects(allocator: std.mem.Allocator, proof: ?*Proof, guards: ?*Proof) !?*Proof {
+    const head = guards orelse return proof;
+    if (proof) |p| if (p.origin == .since) {
+        const start = p.origin.since;
+        if (head == start.start) return start.value;
+        return try combine(allocator, start.value, try suffix(allocator, head, start.start));
+    };
+    return try combine(allocator, proof, head);
+}
+
+pub fn evidence(self: *const TypeEnv, allocator: std.mem.Allocator, key: Key) !??*Proof {
+    const raw = self.get(key) orelse return null;
+    if (key.local) return raw;
+    return try applyEffects(allocator, raw, self.get(effects) orelse null);
 }
 
 pub fn invalidateGlobals(self: *TypeEnv, context: *Context) !void {
+    return self.invalidateUnless(context, null);
+}
+
+pub fn combine(allocator: std.mem.Allocator, current: ?*Proof, required: *Proof) !*Proof {
+    const left = current orelse return required;
+    if (left == required) return left;
+    const both = try allocator.create(Proof);
+    both.* = .{ .origin = .{ .both = .{ .left = left, .right = required } } };
+    return both;
+}
+
+pub fn invalidateUnless(self: *TypeEnv, context: *Context, guard: ?*Proof) !void {
     if (self.source == .history) return self.restore(.{});
     try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
+    if (guard) |proof| {
+        const allocator = context.localAllocator();
+        const node = try push(allocator, self.get(effects) orelse null, proof);
+        try self.narrowed.put(allocator, effects, node);
+        return context.compiler.forward.scanning.updates.put(allocator, effects, {});
+    }
     var iterator = self.narrowed.iterator();
     while (iterator.next()) |entry| {
         if (entry.key_ptr.local) continue;
@@ -228,21 +296,40 @@ const InvalidationVisitor = struct {
     }
 };
 
+/// Merge only the two branch suffixes. Shared prefixes remain shared even
+/// across diamonds, and unchanged bindings require no per-branch records.
+fn joinEffects(allocator: std.mem.Allocator, a: ?*Proof, b: ?*Proof) !?*Proof {
+    if (a == null) return b;
+    if (b == null or a == b) return a;
+    var x = a;
+    var y = b;
+    while (x != y) {
+        if (depth(x) >= depth(y)) x = x.?.origin.effect.previous else y = y.?.origin.effect.previous;
+    }
+    if (x == a) return b;
+    if (x == b) return a;
+    return try push(allocator, a, try suffix(allocator, b.?, x));
+}
+
 pub fn retain(allocator: std.mem.Allocator, result: *Map, other: Map) !void {
+    const lhs = result.get(effects) orelse null;
+    const rhs = other.get(effects) orelse null;
+    const joined = try joinEffects(allocator, lhs, rhs);
     var iterator = result.iterator();
     while (iterator.next()) |item| {
-        const next = other.get(item.key_ptr.*) orelse {
+        const key = item.key_ptr.*;
+        if (key.callback) continue;
+        const next = other.get(key) orelse {
             result.removeByPtr(item.key_ptr);
             continue;
         };
-        const proof = item.value_ptr.*;
-        if (next == null or next == proof) continue;
-        if (proof) |left| {
-            const both = try allocator.create(Proof);
-            both.* = .{ .origin = .{ .both = .{ .left = left, .right = next.? } } };
-            item.value_ptr.* = both;
-        } else item.value_ptr.* = next;
+        if (next == item.value_ptr.*) continue;
+        const left = if (key.local) item.value_ptr.* else try applyEffects(allocator, item.value_ptr.*, lhs);
+        const right = if (key.local) next else try applyEffects(allocator, next, rhs);
+        const proof = if (right) |p| try combine(allocator, left, p) else left;
+        item.value_ptr.* = if (key.local) proof else try since(allocator, joined, proof);
     }
+    if (joined) |p| try result.put(allocator, effects, p);
 }
 
 pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
@@ -276,7 +363,7 @@ pub fn afterRight(self: *const TypeEnv, allocator: std.mem.Allocator, left: ?*co
     const items = try allocator.alloc(Facts.Item, before.len + after.len);
     var next: usize = 0;
     for (before) |fact| {
-        const proof = self.narrowed.get(fact.key) orelse continue;
+        const proof = try self.evidence(allocator, fact.key) orelse continue;
         items[next] = .{ .key = fact.key, .proof = proof };
         next += 1;
     }
