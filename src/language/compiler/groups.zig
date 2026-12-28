@@ -7,8 +7,6 @@ const builtin = @import("../builtin.zig");
 const Span = source.Span;
 const precedence = @import("../precedence.zig");
 const modules = @import("modules.zig");
-const declarations = @import("declarations.zig");
-const template_calls = @import("template_calls.zig");
 const Compiler = @import("Compiler.zig");
 
 pub fn groupNamed(self: *Compiler, name: ast.OperatorName) !u32 {
@@ -43,11 +41,12 @@ pub fn collectPrecedence(self: *Compiler) !void {
         try self.environment.group_names.put(scratch, group.name, id);
     }
     if (self.environment.group_names.count() != 0) try linkPrecedenceRelations(self);
+    try checkMixfix(self);
 }
 
-/// This pass only needs arity, so it can validate all declarations without
-/// requesting the bodies of functions with an inferred result.
-pub fn checkMixfix(self: *Compiler) !void {
+/// A notation must be valid before any call is compiled. Use only the
+/// declared slots here, since types can depend on later script assignments.
+fn checkMixfix(self: *Compiler) !void {
     for (self.environment.unit.headers.operators) |header| {
         const statement = header.statement;
         const binding = statement.value.mixfix_binding;
@@ -67,24 +66,57 @@ pub fn checkMixfix(self: *Compiler) !void {
         }
         const target = if (binding.target.namespace != null) (try modules.qualifiedTarget(self, binding.target)).target else modules.callTarget(self, name, call.member);
         const arity = binding.form.arity();
-        switch (target orelse return self.fail(statement.span, "mixfix binding requires a callable function '{s}'", .{name})) {
-            inline .function, .builtin => |index, kind| {
-                const callee = if (kind == .function) declarations.descriptor(self, index) else builtin.signature(index);
-                if (kind == .function) if (callee.requiredNamedParameter()) |missing|
-                    return self.fail(statement.span, "mixfix function '{s}' has required named parameter '{s}'", .{ name, missing });
-                if (!callee.acceptsPositionalCount(arity)) return self.fail(statement.span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });
-            },
-            .template => |index| try template_calls.checkMixfixTemplate(self, index, name, arity, statement.span),
-            .record => |index| {
-                const declared = self.build.records.items[index];
-                if (declared.requiredNamedField()) |missing|
-                    return self.fail(statement.span, "mixfix struct '{s}' has required named field '{s}'", .{ name, missing });
-                if (!declared.acceptsPositionalCount(arity))
-                    return self.fail(statement.span, "mixfix struct '{s}' does not accept {d} arguments", .{ name, arity });
-            },
-            else => return self.fail(statement.span, "mixfix binding requires a callable function '{s}'", .{name}),
+        const match = if (target) |callee| accepts(self, callee, arity) else null;
+        const result = match orelse return self.fail(statement.span, "mixfix binding requires a callable function '{s}'", .{name});
+        const record = target.? == .record;
+        const kind: []const u8 = if (record) "struct" else "function";
+        if (result.required_named) |missing| {
+            const slot: []const u8 = if (record) "field" else "parameter";
+            return self.fail(statement.span, "mixfix {s} '{s}' has required named {s} '{s}'", .{ kind, name, slot, missing });
         }
+        if (!result.accepted)
+            return self.fail(statement.span, "mixfix {s} '{s}' does not accept {d} arguments", .{ kind, name, arity });
         _ = try groupNamed(self, group);
+    }
+}
+
+const Match = struct {
+    accepted: bool,
+    required_named: ?[]const u8 = null,
+
+    fn function(params: []const ast.Parameter, arity: usize) Match {
+        const layout = ast.ParameterLayout.init(params);
+        return slots(params, layout.positional, layout.rest != null, arity);
+    }
+
+    fn slots(items: anytype, positional: usize, variadic: bool, arity: usize) Match {
+        for (items[positional + @intFromBool(variadic) ..]) |item| {
+            if (item.default == null) return .{ .accepted = false, .required_named = item.name };
+        }
+        // The parser enforces trailing defaults for parameters and fields.
+        return .{ .accepted = if (arity < positional) items[arity].default != null else arity == positional or variadic };
+    }
+};
+
+fn accepts(self: *Compiler, target: modules.CallTarget, arity: usize) ?Match {
+    switch (target) {
+        .builtin => |id| return .{ .accepted = builtin.signature(id).acceptsPositionalCount(arity) },
+        .template => |id| return .function(self.build.templates.items[id].statement.value.function.params, arity),
+        .function => |id| {
+            if (id >= self.function_base) return .function(self.functions.items[id - self.function_base - 1].statement.value.function.params, arity);
+            const f = self.build.functions.items[id];
+            return .{ .accepted = f.acceptsPositionalCount(arity), .required_named = f.requiredNamedParameter() };
+        },
+        .record => |id| {
+            const base = self.build.records.items.len - self.records.items.len;
+            if (id >= base) {
+                const r = self.records.items[id - base].statement.value.structure;
+                return .slots(r.fields, r.positional_count, false, arity);
+            }
+            const r = self.build.records.items[id];
+            return .{ .accepted = r.acceptsPositionalCount(arity), .required_named = r.requiredNamedField() };
+        },
+        else => return null,
     }
 }
 

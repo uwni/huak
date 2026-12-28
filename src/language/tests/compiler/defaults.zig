@@ -37,6 +37,37 @@ test "parameter defaults infer supported types without changing explicit annotat
     }
 }
 
+test "deferred calls share their declaration's immutable defaults" {
+    const input =
+        \\fn pick(a:list=[1,2,3]; k:int=0) -> list; a; end
+        \\fn pair(z) -> list; [pick(k:1), pick(k:2)]; end
+        \\result:=pair(0)
+        \\result[0][0] = 9
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "retained.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const literal = program.functions[1].defaults[0].?.list;
+        if (!optimize) {
+            var references: usize = 0;
+            for (program.constants) |value| {
+                if (value != .list) continue;
+                try std.testing.expect(value.list.view.ptr == literal.view.ptr);
+                references += 1;
+            }
+            try std.testing.expectEqual(2, references);
+        }
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        const result = machine.getGlobal("result").?.list;
+        try std.testing.expectEqual(9, result.get(0).list.get(0).int);
+        try std.testing.expectEqual(1, result.get(1).list.get(0).int);
+        try std.testing.expectEqual(1, literal.get(0).int);
+    }
+}
+
 test "function defaults retain ordinary dot and both mixfix call forms" {
     const input =
         \\fn combine(a:int,b:int=2)->int return a*10+b end

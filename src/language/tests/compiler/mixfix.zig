@@ -175,6 +175,24 @@ test "mixfix declarations validate callable arity groups and unused branches" {
     }
 }
 
+test "invalid mixfix declarations are diagnosed before any use of their notation" {
+    const cases = [_]struct { prefix: []const u8, binding: []const u8, message: []const u8 }{
+        .{ .prefix = "fn f(a:int,b:int)->int; a+b; end", .binding = "mixfix(f) make _ in unary", .message = "mixfix function 'f' does not accept 1 arguments" },
+        .{ .prefix = "fn f(a,b)->_; a+b; end", .binding = "mixfix(f) make _ in unary", .message = "mixfix function 'f' does not accept 1 arguments" },
+        .{ .prefix = "fn f(a,b:int...; n:int)->int; n; end", .binding = "mixfix(f) make _ in unary", .message = "mixfix function 'f' has required named parameter 'n'" },
+        .{ .prefix = "struct Pair(a:int,b:int) end", .binding = "mixfix(Pair) make _ in unary", .message = "mixfix struct 'Pair' does not accept 1 arguments" },
+    };
+    for ([_]bool{ false, true }) |optimize| for (cases) |case| {
+        const input = try std.mem.concat(std.testing.allocator, u8, &.{ case.prefix, "; ", case.binding, "; answer:=make 1" });
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "mixfix.huak", .{ .optimize = optimize }, &diagnostic));
+        const d = diagnostic.?;
+        try std.testing.expectEqualStrings(case.message, d.text());
+        try std.testing.expectEqualStrings(case.binding, input[d.span.start..d.span.end]);
+    };
+}
+
 fn mixfixAllocationExercise(allocator: std.mem.Allocator) !void {
     var context: u8 = 0;
     var diagnostic: ?Diagnostic = null;

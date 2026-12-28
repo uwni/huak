@@ -228,7 +228,7 @@ pub fn immediate(self: *const Context, pc: usize, item: Pool.Item, span: Span) !
 }
 
 pub fn addConstant(self: *Context, value: Value, span: Span) !u32 {
-    return self.immediate(self.code.len, .{ .constant = value }, span);
+    return self.immediate(self.code.len, if (self.pending != null) .{ .literal = value } else .{ .constant = value }, span);
 }
 
 pub fn callNames(self: *const Context, names: []const ?[]const u8, skip: usize, span: Span) !u32 {

@@ -71,10 +71,15 @@ pub fn emitMissingAndPermute(
                 const target = if (generated) |instance| try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = callee } }, span) else callee;
                 break :blk try context.define(.{ .op = .call, .a = target }, context.window(), parameters.kind(index), span);
             },
-            .constant => |default| if (generated) |instance| blk: {
-                const k = try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = try self.narrow(index, span) } }, span);
+            .constant => |default| blk: {
+                // A concrete declaration already owns the literal. A
+                // specialization retains its own when it is published.
+                const k = try context.immediate(context.code.len, if (generated) |instance|
+                    .{ .default = .{ .callee = instance, .slot = try self.narrow(index, span) } }
+                else
+                    .{ .constant = default }, span);
                 break :blk try context.read(.constant, k, default.valueType(), span);
-            } else try context.constant(default, span),
+            },
             .omitted => try context.constant(.omitted, span),
             .required => if (index >= parameters.positional_count)
                 return self.fail(span, "missing required named argument '{s}' for '{s}'", .{ parameters.names[index], callee_name })

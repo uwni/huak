@@ -298,13 +298,3 @@ pub fn instantiateForExpected(
     const callee = try context.read(.constant, index, .function, span);
     return callee.as(concrete_type);
 }
-
-/// Check whether a template's AST parameters satisfy a mixfix arity.
-pub fn checkMixfixTemplate(self: *Compiler, template_id: u32, name: []const u8, arity: usize, span: Span) !void {
-    const function = self.build.templates.items[template_id].statement.value.function;
-    const layout = ast.ParameterLayout.init(function.params);
-    for (function.params) |param| if (param.named and param.default == null)
-        return self.fail(span, "mixfix function '{s}' has required named parameter '{s}'", .{ name, param.name });
-    const ok = arity >= layout.requiredPositionalCount() and (layout.rest != null or arity <= layout.positional);
-    if (!ok) return self.fail(span, "mixfix function '{s}' does not accept {d} arguments", .{ name, arity });
-}

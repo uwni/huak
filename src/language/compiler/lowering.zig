@@ -79,7 +79,6 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     // before the declaration sees preceding flow-sensitive assignments.
     compiler.globals_ready = true;
     try declarations.resolve(&compiler);
-    try groups.checkMixfix(&compiler);
     try declarations.finish(&compiler);
 
     for (compiler.global_names.items) |local_name| {

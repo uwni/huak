@@ -14,7 +14,10 @@ const Entry = struct { pc: u32, item: Item };
 entries: std.ArrayList(Entry) = .empty,
 
 pub const Item = union(enum) {
+    /// Immutable payload already owned by the program.
     constant: bc.Value,
+    /// Payload borrowed from syntax until this body is selected.
+    literal: bc.Value,
     names: []const ?[]const u8,
     binding: []const u32,
     call: *Specialization,
@@ -25,6 +28,7 @@ pub const Item = union(enum) {
         const memory = compiler.allocator;
         switch (item) {
             .constant => |value| return compiler.addConstant(value, span),
+            .literal => |value| return compiler.addConstant(try retain(memory, value), span),
             .call => |callee| return callee.publish(compiler),
             .function => |callee| return compiler.addConstant(.{ .function = .{ .bytecode = try callee.publish(compiler) } }, span),
             .default => |arg| {
@@ -55,9 +59,7 @@ pub fn reserve(self: *Pool, compiler: *Compiler, pc: usize, item: Item, span: Sp
 
 pub fn publish(self: Pool, compiler: *Compiler, code: []bc.Instruction, locations: []const bc.Location) !void {
     for (self.entries.items) |entry| {
-        var item = entry.item;
-        if (item == .constant) item.constant = try retain(compiler.allocator, item.constant);
-        code[entry.pc].a = try item.publish(compiler, locations[entry.pc].span);
+        code[entry.pc].a = try entry.item.publish(compiler, locations[entry.pc].span);
     }
 }
 
