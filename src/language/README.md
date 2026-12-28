@@ -20,9 +20,9 @@ Program ← [planner.finish] ←────────────────
   └→ symbolic → 分段与颜色分析
 ```
 
-方括号内的步骤按需运行。编译器用显式值引用和连续的操作数窗口生成逻辑指令。分配器依据 [Instruction](Instruction.zig) 的 `arity` 检查控制流汇合处的值数，给每个函数分配固定的局部槽和可复用的临时槽。关闭优化也要分配寄存器。
+方括号内的步骤按需运行。静态检查在 `lowerGraph` 后结束。编译可执行程序时，优化器和分配器共用 [Instruction](Instruction.zig) 格式。`Layout.init` 按 `arity` 和控制流后继检查各路径在汇合处的待用值数。关闭优化也要分配寄存器，每个函数的定长帧由固定的局部槽和可复用的临时槽组成。
 
-任务规划器在逻辑指令上划分区间，借用的基本块起点和待用值数只在处理该函数时有效。`layout.publish` 合并可直接寻址的读写，重定位跳转，保留各逻辑步骤的源码位置。`planner.finish` 将已证明的任务区间转换为物理指令区间。
+任务规划器在逻辑指令上划分区间，借用的基本块起点和待用值数只在处理该函数时有效。`layout.publish` 合并可直接寻址的读写，重定位跳转。`Function.locations` 按逻辑事件保留源码位置，`extra_pcs` 为每个附加事件记录所属的物理 PC。`planner.finish` 用同一索引将已证明的任务区间转换为物理指令区间。`Program` 只保留已分配的代码，执行器无需选择字节码版本。
 
 [操作定义](opcodes.zig)同时给出布局和[类型约束](TypeContract.zig)。`Op.info()` 供分派和控制流分析使用，`Op.contract()` 列出各逻辑输入和输出由固定类型、声明、实参或动态操作决定的规则。复合指令通过 `Instruction.event` 按求值顺序访问各步，数值输入的表示与写回时的转换各有自己的模式。调用签名取自函数描述符和内建注册表，量纲与数值规则仍由 [numeric.zig](numeric.zig) 处理。
 
@@ -47,5 +47,5 @@ Program ← [planner.finish] ←────────────────
 单元测试见 [tests/](tests/) 和各模块的 Zig 测试块。工具、原生运行时与并行任务另有集成测试。
 
 ```sh
-zig build test -p "$(mktemp -d)" -Dsuite=backend -Dsuite=tools -Dsuite=language_native -Dsuite=workers
+zig build test -p "$(mktemp -d)" -Dsuite=backend -Dsuite=tools -Dsuite=language_native -Dsuite=workers -Dsuite=vm_dispatch
 ```

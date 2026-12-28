@@ -347,7 +347,7 @@ test "result checks cannot enter frames, task regions or backward branches" {
 
 test "result checks validate discarded borrowed graphs even with matching annotations" {
     for ([_][]const u8{ "any", "list" }) |kind| for ([_]bool{ false, true }) |optimize| {
-        const source = try std.fmt.allocPrint(t.allocator, "expand_block take()->{s}; ...; end; take() do z end; z:{s}:=[]", .{ kind, kind });
+        const source = try t.allocator.print("expand_block take()->{s}; ...; end; take() do z end; z:{s}:=[]", .{ kind, kind });
         defer t.allocator.free(source);
         var diagnostic: ?bc.source.Diagnostic = null;
         var program = try @import("../../compiler.zig").compile(t.allocator, source, "borrowed.huak", .{ .optimize = optimize }, &diagnostic);

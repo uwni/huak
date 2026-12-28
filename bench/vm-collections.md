@@ -69,7 +69,8 @@ before publishing the new column. This promotion happens at most once.
 A change of column representation uses the known batch length. An
 existing representation keeps ordinary geometric growth, including
 the first mixed batch in the default empty column. Sizing this batch
-exactly forced a relocation on the next append. Small displaced buffers
+exactly required growth on the next append. The allocator may grow the
+buffer in place or relocate it. Small displaced buffers
 can stay in the execution arena until teardown. Further appends to a
 mixed column skip the input tag scan. Promotion and
 appending a typed column to a mixed list share one boxing loop. Self-append
