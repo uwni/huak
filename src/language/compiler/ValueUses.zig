@@ -1,6 +1,5 @@
-//! A statement assigns a stable ordinal to each write, including writes
-//! in expansions. A read needs the write establishing the binding's type
-//! and any reaching non-none proof. Only the latter changes on reassignment.
+//! A read takes its representation from the first definition. Conditional
+//! evidence for later narrowing stays on its write and is resolved on use.
 const std = @import("std");
 const ValueUses = @This();
 const TypeEnv = @import("TypeEnv.zig");
@@ -12,13 +11,12 @@ const Slot = struct {
     head: ?u32 = null,
     detached: ?*@import("../ast.zig").Stmt = null,
     position: u32 = 0,
+    proof: ?*Proof = null,
 };
 
-const Input = union(enum) { write: u32, proof: *Proof };
-const Edge = struct { input: Input, next: ?u32 };
+const Edge = struct { source: u32, next: ?u32 };
 
 allocator: std.mem.Allocator,
-prior_effects: ?*Proof = null,
 /// An initializer can reuse its scanned type only if its evaluation
 /// observed neither external bindings nor an omitted type dependency.
 deferred: usize = 0,
@@ -45,20 +43,15 @@ pub fn establish(self: *ValueUses, key: Key, ordinal: u32) !void {
     try self.types.put(self.allocator, key, ordinal);
 }
 
-fn link(self: *ValueUses, ordinal: u32, input: Input) !void {
-    const head = &self.inputs.items[ordinal].head;
-    const next: u32 = @intCast(self.edges.items.len);
-    try self.edges.append(self.allocator, .{ .input = input, .next = head.* });
-    head.* = next;
-}
-
-pub fn read(self: *ValueUses, consumer: Demand, key: Key, scope: *const TypeEnv) !void {
+pub fn read(self: *ValueUses, consumer: Demand, key: Key) !void {
     self.deferred += 1;
     self.reads += 1;
     if (consumer != .write) return;
-    if (self.types.get(key)) |source| try self.link(consumer.write, .{ .write = source });
-    const proof = try scope.evidence(self.allocator, key) orelse return;
-    if (proof) |p| try self.link(consumer.write, .{ .proof = p });
+    const source = self.types.get(key) orelse return;
+    const head = &self.inputs.items[consumer.write].head;
+    const next: u32 = @intCast(self.edges.items.len);
+    try self.edges.append(self.allocator, .{ .source = source, .next = head.* });
+    head.* = next;
 }
 
 /// A single write needs no dependency graph.
@@ -72,44 +65,20 @@ pub fn finish(self: *ValueUses) !?*ValueUses {
 
 /// Find the definitions feeding one output. Use a private mask because a
 /// nested inferred body can ask for another output of this very statement.
-pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), output: u32, scratch: std.mem.Allocator) ![]const bool {
+pub fn request(self: *const ValueUses, output: u32, scratch: std.mem.Allocator) ![]const bool {
     const needed = try scratch.alloc(bool, self.inputs.items.len);
     @memset(needed, false);
-    var work: std.ArrayList(Input) = .empty;
-    var joins: std.AutoHashMapUnmanaged(*const Proof, void) = .{};
-    try work.append(scratch, .{ .write = output });
-    while (work.pop()) |input| switch (input) {
-        .write => |ordinal| {
-            if (needed[ordinal]) continue;
-            needed[ordinal] = true;
-            var cursor = self.inputs.items[ordinal].head;
-            while (cursor) |index| {
-                const edge = self.edges.items[index];
-                try work.append(scratch, edge.input);
-                cursor = edge.next;
-            }
-        },
-        .proof => |proof| switch (proof.origin) {
-            .established, .callback_global => {},
-            .since => unreachable,
-            .effect, .range => {
-                if ((try joins.getOrPut(scratch, proof)).found_existing) continue;
-                var conditions = proof.range();
-                while (conditions.head != self.prior_effects) {
-                    const guard = conditions.next() orelse break;
-                    try work.append(scratch, .{ .proof = guard });
-                }
-            },
-            .callback => |arg| if (arg.statement.uses == self)
-                try work.append(scratch, .{ .write = arg.ordinal }),
-            .write => |write| if (write.statement.uses == self and try write.canNarrow(compiler)) {
-                try work.append(scratch, .{ .write = write.ordinal });
-            },
-            .both => |pair| {
-                if ((try joins.getOrPut(scratch, proof)).found_existing) continue;
-                try work.appendSlice(scratch, &.{ .{ .proof = pair.left }, .{ .proof = pair.right } });
-            },
-        },
-    };
+    var work: std.ArrayList(u32) = .empty;
+    try work.append(scratch, output);
+    while (work.pop()) |ordinal| {
+        if (needed[ordinal]) continue;
+        needed[ordinal] = true;
+        var cursor = self.inputs.items[ordinal].head;
+        while (cursor) |index| {
+            const edge = self.edges.items[index];
+            try work.append(scratch, edge.source);
+            cursor = edge.next;
+        }
+    }
     return needed;
 }

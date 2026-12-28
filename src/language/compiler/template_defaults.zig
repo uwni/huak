@@ -2,6 +2,7 @@
 //! the defining module. Applicability and the conversion at its return site
 //! depend on the concrete parameter type of each specialization.
 const std = @import("std");
+const TypeQuery = @import("TypeQuery.zig");
 const ast = @import("../ast.zig");
 const bc = @import("../bytecode.zig");
 const Type = bc.Type;
@@ -71,11 +72,17 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
             try template.default_availability.reuse(compiler);
             return items;
         },
-        .resolving => return compiler.fail(span, "cyclic type dependency in defaults of '{s}'", .{f.name}),
-        .pending => template.defaults = .resolving,
+        .resolving => return (TypeQuery.Cycle{ .span = span, .kind = .defaults, .name = f.name }).raise(compiler),
+        .pending => {
+            if (compiler.expression_depth != 0) {
+                try TypeQuery.run(compiler, null, .{ .defaults = .{ .template = template, .span = span } });
+                return template.defaults.resolved;
+            }
+            template.defaults = .resolving;
+        },
     }
-    try @import("TypeQuery.zig").enter(compiler, .{ .defaults = template });
-    defer _ = @import("TypeQuery.zig").leave(compiler);
+    try TypeQuery.enter(compiler, .{ .defaults = template });
+    defer _ = TypeQuery.leave(compiler);
     const saved = compiler.enter(compiler.build.environments[template.module]);
     defer compiler.environment = saved;
     const syntax = compiler.build.syntax_allocator;

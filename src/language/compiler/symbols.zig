@@ -247,13 +247,13 @@ pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
 pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span) anyerror!?Type {
     const pending = self.global_annotations.getPtr(index) orelse return null;
     const name = self.owner.globals.keys()[index - self.global_base];
-    if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
+    if (pending.resolving) return (TypeQuery.Cycle{ .span = span, .kind = .declaration, .name = name }).raise(self);
     pending.resolving = true;
-    const query: TypeQuery = .{ .job = .{ .annotation = index } };
-    return (try query.run(self, context)).kind;
+    try TypeQuery.run(self, context, .{ .annotation = index });
+    return self.owner.globals.values()[index - self.global_base].kind;
 }
 
-pub fn annotationType(self: *Compiler, context: ?*Context, index: u32) anyerror!Type {
+pub fn annotationType(self: *Compiler, context: ?*Context, index: u32) anyerror!void {
     const pending = self.global_annotations.getPtr(index).?;
     const name = self.owner.globals.keys()[index - self.global_base];
     const readonly = self.owner.globals.values()[index - self.global_base].readonly;
@@ -268,7 +268,6 @@ pub fn annotationType(self: *Compiler, context: ?*Context, index: u32) anyerror!
     const kind = try self.typeOfInContext(scope, pending.annotation);
     setGlobalType(self, name, kind);
     _ = self.global_annotations.remove(index);
-    return kind;
 }
 
 pub fn collectLocals(self: *Compiler, context: *Context, statements: []const *ast.Stmt) !void {

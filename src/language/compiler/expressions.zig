@@ -48,9 +48,8 @@ pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, express
 }
 
 fn lower(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
-    self.expression_depth += 1;
+    try self.enterExpression(expression_.span);
     defer self.expression_depth -= 1;
-    if (self.expression_depth > ast.max_depth) return self.fail(expression_.span, "expression tree exceeds compilation depth {d}", .{ast.max_depth});
     if (precedence.hasCustom(expression_))
         return compileExpressionWithExpected(self, context, try rebind(self, expression_), expected);
     const span = expression_.span;

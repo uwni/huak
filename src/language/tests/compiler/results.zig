@@ -82,3 +82,50 @@ test "an already lowered global carries requirements only when its type is consu
     inline for (.{ alias, early ++ alias, alias ++ early }) |prefix|
         try verify(prefix ++ "x:=block mixfix(g) see _ in unary; base()" ++ tail, false);
 }
+
+test "only a surviving presence proof needs the sources of a conversion" {
+    const head = "fn read()->_; if false then n else 1 end; end; ";
+    inline for (.{ "", "if false then y end; ", "param p:type(block y;1 end)=1; " }) |prefix| {
+        try verify("fn maybe()->_; if false then n else none end; end; " ++ prefix ++
+            "t:int? :=none; t=maybe(); y:type(t):=none; n:=1; answer:=2", false);
+        const integer = head ++ prefix ++ "t:int? :=none; t=int(read()); ";
+        try verify(integer ++ "y:type(t):=2; n:=1; answer:=2", true);
+        try verify(head ++ prefix ++ "t:bool? :=none; t=read()>0; t=true; y:type(t):=true; n:=1; answer:=2", false);
+        try verify(head ++ prefix ++ "t:bool? :=none; t=read()>0; y:type(t):=true; n:=1; answer:=2", true);
+    }
+}
+
+test "a callback invalidates a global before the callback signature is needed" {
+    const head = "fn watch(p:vec2,n:type(y)=none)->vec2; p; end; t:int? :=none; t=1; ";
+    try verify(head ++ "if false then transform.mapped(path((0,0)),watch) end; y:type(t):=none; answer:=2", false);
+}
+
+test "one optional branch disproves narrowing in either order" {
+    const head = "fn opt()->_; block v:int? :=none; v end; end; fn watch(a:type(y))->int; 4; end; ";
+    const init = "x:int? :=none; ";
+    try verify(head ++ "fn read()->_; if false then n else 1 end; end; if false then y end; " ++
+        init ++ "t:=block if false then x=read() else x=opt() end; x end; y:type(t):=none; n:=1; answer:=2", false);
+    try verify(head ++ init ++ "t:=block if false then if true then x=watch(1) else x=watch(2) end else x=opt() end; x end; y:type(t):=none; answer:=2", false);
+    const tail = "y:type(t):=none; answer:=2";
+    inline for (.{ "", "if false then y end; ", "param p:type(y ?? 1)=1; " }) |prefix| {
+        inline for (.{ "if false then x=watch(2) else x=opt() end; ", "if true then x=opt() else x=watch(2) end; " }) |branch| {
+            try verify(head ++ prefix ++ init ++ branch ++ "t:=x; " ++ tail, false);
+            try verify(head ++ prefix ++ "t:=block " ++ init ++ branch ++ "x end; " ++ tail, false);
+        }
+    }
+}
+
+test "a declaration starts its own expression tree" {
+    const terms = comptime blk: {
+        var tail: []const u8 = "";
+        for (0..128) |_| tail = tail ++ "+1";
+        break :blk tail;
+    };
+    const deep = "1" ++ terms;
+    const suffix = terms ++ "; answer:=2";
+    try verify("fn g()->type(" ++ deep ++ "); 1; end; value:=g()" ++ suffix, false);
+    try verify("fn g()->_; " ++ deep ++ "; end; value:=g()" ++ suffix, false);
+    try verify("fn g(x,y:type(" ++ deep ++ "))->int; y; end; value:=g(1,1)" ++ suffix, false);
+    try verify("fn g(x)->_; " ++ deep ++ "; end; value:=g(1)" ++ suffix, false);
+    try verify("struct R(v:type(" ++ deep ++ ")) end; value:=R(1).v" ++ suffix, false);
+}

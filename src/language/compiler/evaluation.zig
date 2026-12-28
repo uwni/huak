@@ -28,6 +28,8 @@ pub fn signedMinimum(unary: @FieldType(@FieldType(ast.Expr, "value"), "unary")) 
 }
 
 pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *ast.Expr, function_parameters: ?[]const ast.Parameter) anyerror!Value {
+    try self.enterExpression(expression_.span);
+    defer self.expression_depth -= 1;
     return switch (expression_.value) {
         .grouped => |inner| constantValue(self, storage, inner, function_parameters),
         .integer => |value| integer(self, value, expression_.span),

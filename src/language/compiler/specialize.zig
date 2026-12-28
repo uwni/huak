@@ -216,10 +216,11 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
         return switch (spec.signature) {
             .resolved => spec,
             .inferring => declarations.recursiveInference(self, call_span, function.name),
-            .resolving => if (template.defaults == .resolving)
-                self.fail(call_span, "cyclic type dependency in defaults of '{s}'", .{function.name})
-            else
-                self.fail(call_span, "cyclic type dependency in signature of '{s}'", .{function.name}),
+            .resolving => (@import("TypeQuery.zig").Cycle{
+                .span = call_span,
+                .kind = if (template.defaults == .resolving) .defaults else .signature,
+                .name = function.name,
+            }).raise(self),
         };
     }
 
@@ -271,7 +272,10 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
     const visibility = self.visibility;
     self.visibility = .script;
     self.instantiation_depth += 1;
+    const depth = self.expression_depth;
+    self.expression_depth = 0;
     defer {
+        self.expression_depth = depth;
         self.environment = saved_env;
         self.visibility = visibility;
         self.instantiation_depth -= 1;

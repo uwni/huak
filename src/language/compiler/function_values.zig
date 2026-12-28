@@ -18,7 +18,10 @@ const CallTarget = modules.CallTarget;
 pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, expected: ?Type, span: Span) anyerror!Context.Ref {
     // Taking a function value has no effects. A flow scan cannot choose a
     // specialization until its target signature is resolved by the query.
-    if (context.deferResult()) return context.read(.constant, 0, .any, span);
+    if (context.deferResult()) {
+        const shape = if (expected) |kind| kind.unwrap() else Type.function;
+        return context.read(.constant, 0, if (shape.functionIndex() != null) shape else .function, span);
+    }
     switch (target) {
         .function => |index| {
             const function = try declarations.function(context, index, span);

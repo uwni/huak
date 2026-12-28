@@ -140,8 +140,14 @@ pub fn record(self: *Compiler, index: u32, span: Span, shape_only: bool) anyerro
             try availability.reuse(self);
             return records[index];
         },
-        .resolving => return self.fail(span, "cyclic type dependency in fields of '{s}'", .{structure.name}),
-        .pending => decl.state = .resolving,
+        .resolving => return (TypeQuery.Cycle{ .span = span, .kind = .fields, .name = structure.name }).raise(self),
+        .pending => {
+            if (self.expression_depth != 0) {
+                try TypeQuery.run(self, null, .{ .fields = .{ .index = index, .span = span } });
+                return self.build.records.items[index];
+            }
+            decl.state = .resolving;
+        },
     }
     const caller = self.enter(self.owner);
     defer self.environment = caller;
@@ -187,7 +193,7 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     const f = decl.statement.value.function;
     switch (decl.state) {
         .pending => decl.state = .resolving,
-        .resolving => return self.fail(span, "cyclic type dependency in signature of '{s}'", .{f.name}),
+        .resolving => return (TypeQuery.Cycle{ .span = span, .kind = .signature, .name = f.name }).raise(self),
         .declared, .complete, .inferring => return decl.availability.reuse(self),
     }
     const caller = self.enter(self.owner);
@@ -266,8 +272,8 @@ pub fn descriptor(self: *Compiler, index: u32) bc.Function {
     return if (index < self.function_base) self.build.functions.items[index] else self.output.items[index - self.function_base];
 }
 
-pub fn recursiveInference(self: *Compiler, span: Span, name: []const u8) error{LanguageError} {
-    return self.fail(span, "recursive function '{s}' with inferred return type '_' requires an explicit return type", .{name});
+pub fn recursiveInference(self: *Compiler, span: Span, name: []const u8) error{ LanguageError, TypeCycle } {
+    return (TypeQuery.Cycle{ .span = span, .kind = .inferred, .name = name }).raise(self);
 }
 
 /// A call needs a complete signature. Its body is a type dependency only
@@ -289,9 +295,13 @@ pub fn function(context: *Context, index: u32, span: Span) anyerror!bc.Function 
     return self.output.items[slot];
 }
 
-fn resolveFunction(self: *Compiler, slot: usize, span: Span) !void {
-    try signature(self, slot, span);
+pub fn resolveFunction(self: *Compiler, slot: usize, span: Span) anyerror!void {
     const decl = &self.functions.items[slot - 1];
+    if (self.expression_depth != 0 and (decl.state == .pending or (decl.state == .declared and decl.inferred()))) {
+        try TypeQuery.run(self, null, .{ .function = .{ .slot = slot, .span = span } });
+        return;
+    }
+    try signature(self, slot, span);
     switch (decl.state) {
         .inferring => return recursiveInference(self, span, decl.statement.value.function.name),
         .declared => if (decl.inferred()) try compileBody(self, slot, decl.statement, decl),

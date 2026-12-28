@@ -27,6 +27,8 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     const span = source.span;
     const demand = context.demand;
     const target = context.lookup(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
+    const probe = if (context.entry) self.projection else null;
+    const ordinal = if (probe) |p| p.next_write else 0;
     const write = try context.writeDemand();
     context.demand = write;
     defer context.demand = demand;
@@ -81,7 +83,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         // A signature can still be pending without borrowing any surrounding
         // bindings. Such a store can be queried in its own right.
         const uses = context.uses.?;
-        const independent = reads == uses.reads and write.write + 1 == uses.inputs.items.len and
+        const independent = !binding.local and reads == uses.reads and write.write + 1 == uses.inputs.items.len and
             context.loops.items.len == 0 and context.expansion == null and context.insertion == null;
         const flow = self.forward.scanning;
         if (independent) {
@@ -90,6 +92,8 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
             slot.position = flow.inferred.count();
         }
         proof = try flow.remember(binding, initial_write, actual.kind, write.write, uses.deferred == deferred);
+    } else if (may_narrow and write == .effects and probe != null) {
+        proof = probe.?.proof(ordinal);
     } else if (may_narrow and infer and @import("TypeEnv.zig").present(actual.kind) and inference.availability.missing(self) != null) {
         proof = try Proof.create(context.localAllocator(), .{ .established = inference.availability });
     }

@@ -65,6 +65,7 @@ pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: 
     defer context.demand = previous;
     const callback = result != null and result.?.callbacks.mayInvoke(slot, .any);
     const track = callback and context.entry and (context.uses != null or context.compiler.projection != null);
+    const ordinal = if (track and context.compiler.projection != null) context.compiler.projection.?.next_write else 0;
     if (track) context.demand = try context.writeDemand();
     const actual = try @import("expressions.zig").compileExpressionWithExpected(context.compiler, context, expr, expected);
     try context.compiler.require(expected, actual.kind, expr.span);
@@ -72,10 +73,19 @@ pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: 
     if (result) |r| {
         r.observe(slot, actual.kind);
         if (callback and builtin.Callbacks.callable(actual.kind)) {
-            if (track and context.uses != null and actual.kind.is(.any)) {
-                const proof = try context.compiler.forward.scanning.callback(context.demand.write);
-                r.guard = try TypeEnv.combine(context.localAllocator(), r.guard, proof);
-            } else r.invokes_script = true;
+            if (track and actual.kind.is(.any)) {
+                const proof = if (context.uses) |uses| blk: {
+                    const id = context.demand.write;
+                    const guard = try context.compiler.forward.scanning.callback(id);
+                    uses.inputs.items[id].proof = guard;
+                    break :blk guard;
+                } else context.compiler.projection.?.proof(ordinal);
+                if (proof) |guard| {
+                    r.guard = try TypeEnv.combine(context.localAllocator(), r.guard, guard);
+                    return actual;
+                }
+            }
+            r.invokes_script = true;
         }
     }
     return actual;

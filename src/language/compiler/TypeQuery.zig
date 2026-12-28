@@ -6,6 +6,8 @@ const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const Forward = @import("Forward.zig");
 const Type = @import("../bytecode.zig").Type;
+const declarations = @import("declarations.zig");
+const Span = @import("../source.zig").Span;
 const TypeQuery = @This();
 
 /// Nested type expressions and inferred bodies can see completed stores
@@ -20,6 +22,13 @@ pub const Projection = struct {
     /// A detached initializer resumes at the original first-store order.
     before: ?u32 = null,
 
+    // Replaying a statement revisits the original writes. A conditional
+    // proof can be demanded later at a read, independently of its siblings.
+    pub fn proof(self: *const Projection, ordinal: u32) ?*Forward.Proof {
+        const uses = self.statement.uses orelse return null;
+        return uses.inputs.items[ordinal].proof;
+    }
+
     pub fn seen(self: *const Projection, flow: *const Forward, index: u32) ??Type {
         if (self.before) |position| if (flow.inferred.get(index).?.position < position)
             return @as(?Type, null);
@@ -27,9 +36,35 @@ pub const Projection = struct {
     }
 };
 
-pub const Result = struct {
-    kind: Type,
-    availability: symbols.Availability = .{},
+pub const Cycle = struct {
+    span: Span,
+    kind: enum { assignment, declaration, signature, fields, defaults, inferred },
+    name: []const u8 = "",
+
+    pub fn raise(self: Cycle, owner: *Compiler) error{ LanguageError, TypeCycle } {
+        if (owner.query) |frame| {
+            frame.cycle = self;
+            return error.TypeCycle;
+        }
+        return switch (self.kind) {
+            .defaults => owner.fail(self.span, "cyclic type dependency in defaults of '{s}'", .{self.name}),
+            .inferred => owner.fail(self.span, "recursive function '{s}' with inferred return type '_' requires an explicit return type", .{self.name}),
+            .assignment => owner.fail(self.span, "cyclic type dependency in assignment", .{}),
+            .declaration => owner.fail(self.span, "cyclic type dependency in declaration of '{s}'", .{self.name}),
+            .signature => owner.fail(self.span, "cyclic type dependency in signature of '{s}'", .{self.name}),
+            .fields => owner.fail(self.span, "cyclic type dependency in fields of '{s}'", .{self.name}),
+        };
+    }
+};
+
+pub const Condition = struct { statement: ?*Forward.Statement, ordinal: u32 };
+
+// A refused edge belongs only to the requesting job. It can become
+// resolvable as soon as that job finishes; never memoize it globally.
+const Blocked = struct {
+    choice: Condition,
+    cycle: Cycle,
+    next: ?*Blocked,
 };
 
 /// Only completed subqueries give a caller credit to retain a native
@@ -37,12 +72,25 @@ pub const Result = struct {
 /// work at each retained level bounds nesting by log2(completed jobs)
 /// while keeping a wide expression from replaying each operand prefix.
 pub const Frame = struct {
+    cycle: ?Cycle = null,
+    choice: ?Condition = null,
+    blocked: ?*Blocked = null,
+
     arena: std.heap.ArenaAllocator,
     next: ?*Frame = null,
     pending: ?TypeQuery = null,
     active: std.ArrayList(Declaration) = .empty,
     threshold: usize = 0,
     template_depth: usize = 0,
+
+    pub fn waiting(self: *Frame, condition: Condition) bool {
+        var it = self.blocked;
+        while (it) |b| : (it = b.next) if (std.meta.eql(b.choice, condition)) {
+            self.cycle = b.cycle;
+            return true;
+        };
+        return false;
+    }
 
     fn reopen(self: *Frame, start: usize) void {
         while (self.active.items.len > start) switch (self.active.pop().?) {
@@ -58,8 +106,8 @@ pub const Frame = struct {
 /// back-edge must report the original cycle and its original source.
 /// Reopen only the unfinished declarations of a resuming query.
 const Declaration = union(enum) {
-    function: *@import("declarations.zig").Function,
-    record: *@import("declarations.zig").Record,
+    function: *declarations.Function,
+    record: *declarations.Record,
     parameters: *@import("specialize.zig").Template,
     defaults: *@import("specialize.zig").Template,
 };
@@ -70,34 +118,86 @@ pub fn enter(owner: *Compiler, declaration: Declaration) !void {
 
 pub fn leave(owner: *Compiler) bool {
     const q = owner.query orelse return true;
-    if (q.pending != null) return false;
+    if (q.pending != null or q.cycle != null) return false;
     _ = q.active.pop();
     return true;
 }
 
-completed: usize = 0,
-job: union(enum) {
-    annotation: u32,
-    output: struct { statement: *Forward.Statement, ordinal: u32 },
-},
+// A suspended body inherits the lexical position of its call. Only
+// the number of completed first stores survives a scratch arena reset.
+const Site = struct {
+    point: ?usize,
+    statement: ?*Forward.Statement = null,
+    before: u32 = 0,
+    candidate: bool = false,
+    header: bool = false,
+};
 
-fn evaluate(self: TypeQuery, owner: *Compiler, site: ?*Context) anyerror!Result {
-    return switch (self.job) {
-        .annotation => |index| .{ .kind = try symbols.annotationType(owner, site, index) },
-        .output => |item| item.statement.evaluate(owner, item.ordinal),
-    };
+const TemplateUse = struct { template: *@import("specialize.zig").Template, span: Span };
+
+blocked: ?*Blocked = null,
+scope: ?Site = null,
+completed: usize = 0,
+job: Job,
+
+const Job = union(enum) {
+    annotation: u32,
+    function: struct { slot: usize, span: Span },
+    fields: struct { index: u32, span: Span },
+    parameters: TemplateUse,
+    defaults: TemplateUse,
+    output: struct { statement: *Forward.Statement, ordinal: u32 },
+};
+
+fn evaluate(self: TypeQuery, owner: *Compiler, site: ?*Context) anyerror!void {
+    // Every job publishes into its own declaration. A caller that had
+    // to suspend consumes that same entry on resumption.
+    const saved = owner.save();
+    owner.expression_depth = 0;
+    defer saved.restore(owner);
+    var projection: Projection = undefined;
+    var inference: symbols.Inference = .{};
+    if (self.scope) |scope| {
+        owner.declaration_point = scope.point;
+        owner.projection = null;
+        if (scope.statement) |stmt| {
+            projection = .{ .statement = stmt, .before = scope.before, .requested_write = 0, .needed = null };
+            owner.projection = &projection;
+        }
+        inference.candidate = scope.candidate;
+        owner.dependency = &inference;
+        owner.visibility = if (scope.header) .header else .script;
+    }
+    switch (self.job) {
+        .function => |f| try declarations.resolveFunction(owner, f.slot, f.span),
+        .fields => |r| _ = try declarations.record(owner, r.index, r.span, false),
+        .parameters => |t| _ = try @import("template_calls.zig").prepareTemplateParams(owner, t.template, t.span),
+        .defaults => |t| _ = try @import("template_defaults.zig").resolve(owner, t.template, t.span),
+        .annotation => |index| try symbols.annotationType(owner, site, index),
+        .output => |item| try item.statement.evaluate(owner, item.ordinal),
+    }
 }
 
 /// The caller has marked this key in progress. Only a *new* query
 /// suspends its parent. A second read sees a cached answer or a real
 /// back-edge. A nested job owns no pointers into the suspended scratch.
-pub fn run(self: TypeQuery, owner: *Compiler, site: ?*Context) anyerror!Result {
+pub fn run(owner: *Compiler, site: ?*Context, job: Job) anyerror!void {
+    const self: TypeQuery = .{ .job = job };
     const parent = owner.query;
     if (parent) |frame| {
         // A specialization owns its explicit instantiation limit and
         // generated bodies. Never unwind it to retry an outer query.
         if (frame.template_depth == owner.instantiation_depth and frame.threshold == 0) {
             frame.pending = self;
+            if (self.job != .annotation and self.job != .output) {
+                var scope: Site = .{ .point = owner.declaration_point, .header = owner.visibility == .header };
+                if (owner.projection) |p| {
+                    scope.statement = p.statement;
+                    scope.before = p.before orelse p.statement.first_position + p.definitions.count();
+                }
+                if (owner.dependency) |d| scope.candidate = d.candidate;
+                frame.pending.?.scope = scope;
+            }
             return error.TypeDependency;
         }
     }
@@ -119,22 +219,50 @@ pub fn run(self: TypeQuery, owner: *Compiler, site: ?*Context) anyerror!Result {
         frame.next = owner.free_queries;
         owner.free_queries = frame;
     }
-    var stack: std.ArrayList(struct { task: TypeQuery, start: usize }) = .empty;
+    var stack: std.ArrayList(struct { task: TypeQuery, start: usize, choice: ?Condition }) = .empty;
     defer stack.deinit(allocator);
     var current = self;
     while (true) {
         defer _ = frame.arena.reset(.retain_capacity);
         const start = frame.active.items.len;
         frame.threshold = if (current.completed >= required) required *| 2 else 0;
-        const value = current.evaluate(owner, if (stack.items.len == 0) site else null) catch |err| {
+        frame.choice = null;
+        frame.blocked = current.blocked;
+        current.evaluate(owner, if (stack.items.len == 0) site else null) catch |err| {
+            if (frame.cycle) |cycle| {
+                frame.cycle = null;
+                while (true) {
+                    // Undo in-progress markers up to the nearest conditional
+                    // read. Finished dependencies keep their cached answers.
+                    switch (current.job) {
+                        .annotation => |index| owner.global_annotations.getPtr(index).?.resolving = false,
+                        .output => |item| _ = item.statement.answers.remove(item.ordinal),
+                        .function, .fields, .parameters, .defaults => {},
+                    }
+                    const prior = stack.pop() orelse {
+                        owner.query = parent;
+                        return cycle.raise(owner);
+                    };
+                    frame.reopen(prior.start);
+                    current = prior.task;
+                    if (prior.choice) |condition| {
+                        const item = try allocator.create(Blocked);
+                        item.* = .{ .choice = condition, .cycle = cycle, .next = current.blocked };
+                        current.blocked = item;
+                        current.completed += 1;
+                        break;
+                    }
+                }
+                continue;
+            }
             if (err != error.TypeDependency) return err;
-            try stack.append(allocator, .{ .task = current, .start = start });
+            try stack.append(allocator, .{ .task = current, .start = start, .choice = frame.choice });
             current = frame.pending.?;
             frame.pending = null;
             continue;
         };
         const completed = current.completed + 1;
-        const prior = stack.pop() orelse return value;
+        const prior = stack.pop() orelse return;
         frame.reopen(prior.start);
         current = prior.task;
         current.completed += completed;

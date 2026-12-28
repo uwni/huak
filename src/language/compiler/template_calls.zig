@@ -1,6 +1,7 @@
 //! Resolve template parameters for direct calls, target-typed function
 //! values, and partial application with .with(...).
 const std = @import("std");
+const TypeQuery = @import("TypeQuery.zig");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
@@ -28,7 +29,7 @@ pub const TemplateParams = struct {
     bind_params: arguments.Parameters,
 };
 
-fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: Span) !*const TemplateParams {
+pub fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: Span) anyerror!*const TemplateParams {
     if (template.parameters) |params| {
         if (params.script_use) |use| try self.visibility.check(self, use);
         try params.availability.reuse(self);
@@ -36,10 +37,14 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
     }
     const function = template.statement.value.function;
     if (template.resolving_parameters)
-        return self.fail(span, "cyclic type dependency in signature of '{s}'", .{function.name});
+        return (TypeQuery.Cycle{ .span = span, .kind = .signature, .name = function.name }).raise(self);
+    if (self.expression_depth != 0) {
+        try TypeQuery.run(self, null, .{ .parameters = .{ .template = template, .span = span } });
+        return template.parameters.?;
+    }
     template.resolving_parameters = true;
-    try @import("TypeQuery.zig").enter(self, .{ .parameters = template });
-    defer if (@import("TypeQuery.zig").leave(self)) {
+    try TypeQuery.enter(self, .{ .parameters = template });
+    defer if (TypeQuery.leave(self)) {
         template.resolving_parameters = false;
     };
     const syntax = self.build.syntax_allocator;

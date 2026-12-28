@@ -91,15 +91,20 @@ const Caller = struct {
     }
 };
 
-pub fn enterDeclaration(self: *Compiler, point: usize) Caller {
-    const saved: Caller = .{
+pub fn save(self: *Compiler) Caller {
+    return .{
         .depth = self.expression_depth,
-        .environment = self.enter(self.owner),
+        .environment = self.environment,
         .projection = self.projection,
         .point = self.declaration_point,
         .visibility = self.visibility,
         .dependency = self.dependency,
     };
+}
+
+pub fn enterDeclaration(self: *Compiler, point: usize) Caller {
+    const saved = self.save();
+    self.environment = self.owner;
     // A different declaration starts its own expression tree.
     self.expression_depth = 0;
     self.declaration_point = point;
@@ -205,6 +210,11 @@ fn baseTypeOf(self: *Compiler, context: ?*Context, annotation: ast.Annotation) a
 
 pub fn fmtType(self: *const Compiler, kind: Type) bc.TypeFormatter {
     return bc.fmtType(self.build.records.items, self.build.function_types.items, kind);
+}
+
+pub fn enterExpression(self: *Compiler, span: Span) !void {
+    if (self.expression_depth >= ast.max_depth) return self.fail(span, "expression tree exceeds compilation depth {d}", .{ast.max_depth});
+    self.expression_depth += 1;
 }
 
 pub fn require(self: *Compiler, expected: Type, actual: Type, span: Span) !void {

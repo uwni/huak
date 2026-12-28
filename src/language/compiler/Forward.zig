@@ -61,10 +61,11 @@ const Definition = struct {
     kind: ?Type,
 };
 
-const Result = TypeQuery.Result;
+const Result = struct { kind: Type, availability: symbols.Availability };
 
 pub const Statement = struct {
     source: *ast.Stmt,
+    first_position: u32,
     incoming: TypeEnv.Map,
     answers: std.AutoHashMapUnmanaged(u32, ?Result) = .{},
     uses: ?*ValueUses = null,
@@ -72,17 +73,17 @@ pub const Statement = struct {
     fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Type {
         const entry = try self.answers.getOrPut(owner.build.syntax_allocator, ordinal);
         const result = if (entry.found_existing)
-            entry.value_ptr.* orelse return owner.fail(self.source.span, "cyclic type dependency in assignment", .{})
+            entry.value_ptr.* orelse return (TypeQuery.Cycle{ .span = self.source.span, .kind = .assignment }).raise(owner)
         else blk: {
             entry.value_ptr.* = null;
-            const query: TypeQuery = .{ .job = .{ .output = .{ .statement = self, .ordinal = ordinal } } };
-            break :blk try query.run(owner, null);
+            try TypeQuery.run(owner, null, .{ .output = .{ .statement = self, .ordinal = ordinal } });
+            break :blk self.answers.get(ordinal).?.?;
         };
         try result.availability.reuse(owner);
         return result.kind;
     }
 
-    pub fn evaluate(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Result {
+    pub fn evaluate(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!void {
         const memory = owner.query.?.arena.allocator();
         const caller = owner.enterDeclaration(self.source.span.start);
         defer caller.restore(owner);
@@ -96,7 +97,7 @@ pub const Statement = struct {
             .statement = self,
             .requested_write = ordinal,
             .next_write = if (detached != null) ordinal else 0,
-            .needed = if (detached != null) null else if (self.uses) |uses| try uses.request(owner, ordinal, memory) else null,
+            .needed = if (detached != null) null else if (self.uses) |uses| try uses.request(ordinal, memory) else null,
         };
         owner.projection = &projection;
         var context = Context.init(owner, true, false, .unit);
@@ -106,10 +107,8 @@ pub const Statement = struct {
         try symbols.collectLocals(owner, &context, body);
         try statements.compileStatements(owner, &context, body);
         const kind = projection.write_type orelse return owner.fail(self.source.span, "unresolved assignment", .{});
-        const result: Result = .{ .kind = kind, .availability = inference.availability };
         // A nested request can have relocated the answer table.
-        self.answers.getPtr(ordinal).?.* = result;
-        return result;
+        self.answers.getPtr(ordinal).?.* = .{ .kind = kind, .availability = inference.availability };
     }
 
     fn definition(self: *Statement, owner: *Compiler, index: u32) anyerror!Type {
@@ -121,24 +120,7 @@ pub const Statement = struct {
 /// TypeEnv owns joins and kills. Preserve the provenance even after
 /// resolution, since another output may depend on a subset of the writes.
 pub const Proof = struct {
-    const Write = struct {
-        statement: *Statement,
-        index: u32,
-        ordinal: u32,
-        source: union(enum) { optional, write: u32, global, dynamic },
-
-        // The indexer can see a placeholder until the declaration is
-        // resolved. A subsequent assignment only supplies evidence for
-        // a binding whose actual type permits narrowing.
-        pub fn canNarrow(self: Write, compiler: *Compiler) anyerror!bool {
-            switch (self.source) {
-                .optional => return true,
-                .dynamic => return false,
-                .write => |id| return (try self.statement.resolve(compiler, id)).isOptional(),
-                .global => return (try globalType(compiler, .{ .index = self.index, .span = self.statement.source.span })).isOptional(),
-            }
-        }
-    };
+    const Input = struct { statement: *Statement, ordinal: u32 };
 
     /// A loop's back edge can depend on a declaration that has not been
     /// reached yet. Demand it only when a surviving fact is actually read.
@@ -149,7 +131,7 @@ pub const Proof = struct {
         return binding.symbol.kind;
     }
 
-    pub const Range = struct {
+    const Range = struct {
         head: ?*Proof,
         stop: ?*Proof = null,
 
@@ -165,13 +147,15 @@ pub const Proof = struct {
         effect: struct { previous: ?*Proof, condition: *Proof, depth: usize },
         since: struct { start: *Proof, value: ?*Proof },
         range: Range,
-        callback: struct { statement: *Statement, ordinal: u32 },
+        callback: Input,
         callback_global: symbols.Dependency,
         established: symbols.Availability,
-        write: Write,
+        write: Input,
         both: struct { left: *Proof, right: *Proof },
     },
-    known: ?struct { present: bool, availability: symbols.Availability } = null,
+    known: ?Verdict = null,
+
+    const Verdict = struct { present: bool, availability: symbols.Availability };
 
     pub fn create(allocator: std.mem.Allocator, origin: @FieldType(Proof, "origin")) !*Proof {
         const proof = try allocator.create(Proof);
@@ -179,7 +163,7 @@ pub const Proof = struct {
         return proof;
     }
 
-    pub fn range(self: *Proof) Range {
+    fn range(self: *Proof) Range {
         return if (self.origin == .range) self.origin.range else .{ .head = self };
     }
 
@@ -207,6 +191,24 @@ pub const Proof = struct {
         }
     };
 
+    fn testLeaf(node: *Proof, owner: *Compiler, conditional: bool) anyerror!bool {
+        const choice: TypeQuery.Condition = switch (node.origin) {
+            .callback, .write => |v| .{ .statement = v.statement, .ordinal = v.ordinal },
+            .callback_global => |v| .{ .statement = null, .ordinal = v.index },
+            else => unreachable,
+        };
+        if (owner.query) |q| if (q.waiting(choice)) return error.TypeCycle;
+        errdefer if (conditional and owner.query != null and owner.query.?.pending != null) {
+            owner.query.?.choice = choice;
+        };
+        return switch (node.origin) {
+            .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.statement.resolve(owner, arg.ordinal)),
+            .callback_global => |use| !@import("../builtin.zig").Callbacks.callable(try globalType(owner, use)),
+            .write => |write| TypeEnv.present(try write.statement.resolve(owner, write.ordinal)),
+            else => unreachable,
+        };
+    }
+
     fn evaluate(self: *Proof, owner: *Compiler) anyerror!void {
         var inference: symbols.Inference = .{};
         inference.begin(owner);
@@ -214,11 +216,12 @@ pub const Proof = struct {
         const memory = if (owner.query) |q| q.arena.allocator() else owner.build.syntax_allocator;
         var work: std.ArrayList(Pending) = .empty;
         defer work.deinit(memory);
+        var cycle: ?TypeQuery.Cycle = null;
         var node = self;
-        while (true) {
+        scan: while (true) {
             if (node.known == null) {
                 inference.availability = .{};
-                const present = switch (node.origin) {
+                const present: ?bool = switch (node.origin) {
                     .since => unreachable,
                     .both => |pair| {
                         try work.append(memory, .{ .parent = node, .rest = .{ .right = pair.right } });
@@ -232,28 +235,39 @@ pub const Proof = struct {
                         node = first;
                         continue;
                     },
-                    .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.statement.resolve(owner, arg.ordinal)),
-                    .callback_global => |use| !@import("../builtin.zig").Callbacks.callable(try globalType(owner, use)),
+                    .callback, .callback_global, .write => node.testLeaf(owner, work.items.len != 0) catch |err| blk: {
+                        const q = owner.query orelse return err;
+                        const blocked = q.cycle orelse return err;
+                        if (cycle == null) cycle = blocked;
+                        q.cycle = null;
+                        break :blk null;
+                    },
                     .established => |deps| blk: {
                         inference.availability = deps;
                         break :blk true;
                     },
-                    .write => |write| TypeEnv.present(try write.statement.resolve(owner, write.ordinal)),
                 };
-                node.known = .{ .present = present, .availability = inference.availability };
+                // A failed proof leaves the declared optional type intact.
+                // Only a successful narrowing borrows the source's type.
+                if (present) |fact| node.known = .{ .present = fact, .availability = if (fact) inference.availability else .{} };
             }
-            if (work.items.len == 0) return;
-            const result = node.known.?;
-            const step = &work.items[work.items.len - 1];
-            inference.availability = step.availability;
-            try result.availability.reuse(owner);
-            if (result.present) if (step.next()) |child| {
-                step.availability = inference.availability;
-                node = child;
-                continue;
+            if (node.known) |fact| if (!fact.present) {
+                for (work.items) |step| step.parent.known = fact;
+                return;
             };
-            node = work.pop().?.parent;
-            node.known = .{ .present = result.present, .availability = inference.availability };
+            while (work.items.len != 0) {
+                const step = &work.items[work.items.len - 1];
+                if (node.known) |fact| step.availability.merge(fact.availability);
+                if (step.next()) |child| {
+                    node = child;
+                    continue :scan;
+                }
+                const done = work.pop().?;
+                node = done.parent;
+                if (cycle == null) node.known = .{ .present = true, .availability = done.availability };
+            }
+            if (self.known == null) return cycle.?.raise(owner);
+            return;
         }
     }
 
@@ -327,8 +341,7 @@ fn advance(self: *Forward, point: usize) anyerror!void {
         self.uses.reset();
         self.updates.clearRetainingCapacity();
         self.reads.clearRetainingCapacity();
-        self.uses.prior_effects = self.entry.type_env.narrowed.get(TypeEnv.effects) orelse null;
-        if (self.uses.prior_effects) |guards| try self.reads.put(owner.build.syntax_allocator, TypeEnv.effects, guards);
+        if (self.entry.type_env.narrowed.get(TypeEnv.effects) orelse null) |guards| try self.reads.put(owner.build.syntax_allocator, TypeEnv.effects, guards);
         try statements.compileStatements(owner, &self.entry, &.{self.source});
         if (self.current) |stmt| {
             stmt.uses = try self.uses.finish();
@@ -351,7 +364,7 @@ pub fn before(owner: *Compiler, pending: *symbols.GlobalAnnotation) anyerror!Con
 fn statement(self: *Forward) !*Statement {
     if (self.current) |item| return item;
     const item = try self.owner.build.syntax_allocator.create(Statement);
-    item.* = .{ .source = self.source, .incoming = .{} };
+    item.* = .{ .source = self.source, .first_position = self.inferred.count(), .incoming = .{} };
     self.current = item;
     return item;
 }
@@ -361,21 +374,16 @@ pub fn callback(self: *Forward, ordinal: u32) !*Proof {
 }
 
 pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual: Type, ordinal: u32, closed: bool) !?*Proof {
-    if (!initial and (TypeEnv.present(actual) or actual.is(.none))) return null;
+    if (!initial and (actual.is(.none) or (closed and TypeEnv.present(actual)))) return null;
     const scratch = self.owner.build.syntax_allocator;
     const item = try self.statement();
     if (initial) {
         try self.inferred.put(scratch, binding.symbol.index, .{ .statement = item, .kind = if (closed) actual else null, .position = self.inferred.count(), .ordinal = ordinal });
         return null;
     }
-    return try Proof.create(scratch, .{ .write = .{
-        .statement = item,
-        .index = binding.symbol.index,
-        .ordinal = ordinal,
-        .source = if (binding.symbol.kind.isOptional()) .optional else if (self.uses.types.get(TypeEnv.keyOf(binding))) |id|
-            .{ .write = id }
-        else if (binding.local) .dynamic else .global,
-    } });
+    const proof = try Proof.create(scratch, .{ .write = .{ .statement = item, .ordinal = ordinal } });
+    self.uses.inputs.items[ordinal].proof = proof;
+    return proof;
 }
 
 /// A missing declaration and an established binding with an unresolved
