@@ -18,7 +18,7 @@ pub fn StackValue(comptime Boolean: type) type {
         scalar: expr.Id,
 
         pub fn literal(v: bc.Value) !Value {
-            return switch (v) {
+            return switch (v.canonicalScalar()) {
                 inline .int, .number, .boolean => |n, tag| if (Boolean != bool and tag == .boolean)
                     known(n)
                 else

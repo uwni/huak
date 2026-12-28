@@ -132,7 +132,8 @@ pub fn lengthResult(v: f64) !Value {
     return .{ .quantity = units.fromPoints(v) };
 }
 
-pub fn lengthPoints(v: Value) !f64 {
+pub fn lengthPoints(input: Value) !f64 {
+    const v = input.canonicalScalar();
     return if (v == .quantity) units.toPoints(v.quantity) else types.asNumber(v);
 }
 
@@ -144,7 +145,8 @@ pub fn lengths(allocator: std.mem.Allocator, values: types.List) ![]f64 {
     return result;
 }
 
-pub fn angular(v: Value) !f64 {
+pub fn angular(input: Value) !f64 {
+    const v = input.canonicalScalar();
     if (v == .quantity) {
         if (!v.quantity.dimension.eql(.rotation)) return error.DimensionMismatch;
         _ = try v.quantity.checked();
@@ -189,6 +191,13 @@ test "native geometry converts physical lengths while vector arithmetic retains 
     defer runtime.deinit();
     const cm: Value = .{ .quantity = try units.applyUnit(1, .cm) };
     const scalar: Value = .{ .quantity = .{ .value = 2.5 } };
+    try std.testing.expectEqual(@as(f64, 2.5), try lengthPoints(scalar));
+    try std.testing.expectEqual(@as(f64, 2.5), try angular(scalar));
+    try std.testing.expectError(error.DimensionMismatch, angular(cm));
+    try std.testing.expectError(error.DimensionMismatch, lengthPoints(.{ .quantity = try units.applyUnit(1, .rad) }));
+    const area: Value = .{ .quantity = .{ .value = 2, .dimension = .{ .length = 2 } } };
+    try std.testing.expectError(error.DimensionMismatch, lengthPoints(area));
+    try std.testing.expectError(error.DimensionMismatch, angular(area));
     try std.testing.expectEqual(2, (try builtin_calls.invoke(&runtime, a, .floor, &.{scalar})).number);
     try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, a, .floor, &.{cm}));
     const centre = try numeric_ops.makeVector(2, .{ cm, .{ .int = 0 } }, .unchecked);

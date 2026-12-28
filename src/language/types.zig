@@ -245,9 +245,14 @@ pub const Value = union(enum) {
         module: usize,
     };
 
+    /// Adapters interpreting a scalar use the same representation as
+    /// arithmetic results. The caller keeps its original tag and payload.
+    pub fn canonicalScalar(self: Value) Value {
+        return if (self == .quantity) fromQuantity(self.quantity) else self;
+    }
+
     pub fn typstInput(self: Value) ?TypstInput {
-        const value = if (self == .quantity) fromQuantity(self.quantity) else self;
-        return switch (value) {
+        return switch (self.canonicalScalar()) {
             .int => |n| .{ .int = n },
             .boolean => |b| .{ .boolean = b },
             .number => |n| if (std.math.isFinite(n)) .{ .number = n } else null,

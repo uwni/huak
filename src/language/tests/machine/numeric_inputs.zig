@@ -349,11 +349,13 @@ test "symbolic queries accept dimensionless quantities without changing the call
         \\import expr
         \\fn f(x:float)->float x end
         \\fn positive(x:float)->bool x > 0 end
+        \\fn aboveBound(lo:float,x:float)->bool x > lo end
         \\fn sample(lo:float, hi:float)->list
         \\    roots:=expr.roots(f,lo,hi)["intervals"]
         \\    above:=expr.solve(positive,lo,hi)["intervals"]
+        \\    bound:=expr.solve(aboveBound.with(lo),lo,hi)["intervals"]
         \\    pieces:=expr.partition(f,lo,hi,ymin:lo,ymax:hi)["pieces"]
-        \\    return [roots[0]["low"],above[0]["high"],pieces[0]["low"],-lo]
+        \\    return [roots[0]["low"],above[0]["high"],pieces[0]["low"],-lo,bound[0]["high"]]
         \\end
         \\probe:=sample
     ;
@@ -374,6 +376,7 @@ test "symbolic queries accept dimensionless quantities without changing the call
         try t.expectEqual(1, samples.get(1).number);
         try t.expectEqual(-1, samples.get(2).number);
         try t.expectEqual(units.Quantity{ .value = 1 }, samples.get(3).quantity);
+        try t.expectEqual(1, samples.get(4).number);
     }
 }
 

@@ -19,6 +19,15 @@ test "dimensionless quantity inputs normalize safely in ranges" {
     try std.testing.expectEqual(@as(f64, 0), normalized[0].number);
     try std.testing.expectEqual(@as(f64, 1), normalized[2].number);
     try std.testing.expectEqual(.number_up, (try iteration.classify(&machine, &normalized)).?);
+    const zero: Value = .{ .quantity = .{ .value = -0.0 } };
+    const step: Value = .{ .quantity = types.units.fromPoints(1) };
+    for ([_][3]Value{ .{ zero, step, step }, .{ step, zero, step }, .{ zero, zero, step } }) |args| {
+        const length = try iteration.initializeRange(&machine, args[0], args[1], args[2]);
+        for (length, args) |converted, original| {
+            try std.testing.expect(converted.quantity.dimension.eql(.distance));
+            try std.testing.expectEqual(@as(u64, @bitCast(original.quantity.value)), @as(u64, @bitCast(converted.quantity.value)));
+        }
+    }
 }
 
 test "range progression terminates after representable endpoints without overflow" {

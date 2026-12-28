@@ -187,7 +187,8 @@ pub fn Colors(comptime Analysis: type) type {
             return .{ .ink = try self.graph.append(self.arena, node, Interpreter.max_work) };
         }
 
-        pub fn literal(self: *Self, v: bc.Value) !Value {
+        pub fn literal(self: *Self, input: bc.Value) !Value {
+            const v = input.canonicalScalar();
             return switch (v) {
                 .int, .number, .boolean => .{ .number = try .literal(v) },
                 .handle => if (v.handle.kind == .gradient) .{ .captured = v } else self.add(.{ .fixed = try self.runtime.color(v) }),

@@ -141,7 +141,7 @@ fn sampleAtLength(measure: Measure, distance: Value) !Measure.Sample {
     const points = try lengthPoints(distance);
     // Compare in the caller's canonical units before converting to native
     // distance: a returned length must address its own endpoint exactly.
-    if (distance == .quantity and measure.length > 0)
+    if (distance.valueType().is(.length) and measure.length > 0)
         return measure.sampleNormalized(distance.quantity.value / units.fromPoints(measure.length).value);
     return measure.sample(points);
 }
@@ -200,7 +200,7 @@ test "path queries keep source geometry and release native scratch and caller re
 
             const by_length = try builtin_calls.invoke(&runtime, out, .sample_at_length, &.{ curve, .{ .number = 2 } });
             const by_fraction = try builtin_calls.invoke(&runtime, out, .sample_at_fraction, &.{ curve, .{ .number = 0.5 } });
-            const batch = try sequence(try builtin_calls.invoke(&runtime, out, .samples_at_length, &.{ curve, types.listView(&.{ .{ .number = 0 }, .{ .number = 2 } }) }));
+            const batch = try sequence(try builtin_calls.invoke(&runtime, out, .samples_at_length, &.{ curve, types.listView(&.{ .{ .number = 0 }, .{ .quantity = .{ .value = 2 } } }) }));
             try std.testing.expectEqual(@as(usize, 2), batch.len());
             for ([_]Value{ by_length, by_fraction, batch.get(1) }) |value| {
                 const row = try sequence(value);

@@ -86,8 +86,10 @@ fn item(vm: *Machine, kind: Status, state: *const [3]Value) Error!Value {
 
 pub fn initializeRange(self: *Machine, start: Value, stop: Value, step: Value) Error![3]Value {
     if (start == .quantity or stop == .quantity or step == .quantity) {
-        const dimension = if (start == .quantity) start.quantity.dimension else if (stop == .quantity) stop.quantity.dimension else step.quantity.dimension;
         var values = [_]Value{ start, stop, step };
+        const dimension = for (values) |v| {
+            if (v.canonicalScalar() == .quantity) break v.quantity.dimension;
+        } else types.units.Dimension.scalar;
         for (&values) |*value| {
             var quantity = types.asQuantity(value.*) catch return self.fail("range bounds and step must be numeric", .{});
             if (quantity.dimension.eql(.scalar) and quantity.value == 0) quantity.dimension = dimension;

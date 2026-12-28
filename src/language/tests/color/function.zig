@@ -24,6 +24,8 @@ const source =
     \\    return color.rgb(a,x,y,alpha)
     \\end
     \\paint:=surface.with(0.125,alpha:0.5)
+    \\fn bindSurface(a:float) -> function; return surface.with(a,alpha:0.5); end
+    \\binder:=bindSurface
     \\slice:=paint.with(0.5)
     \\fn safe(x:float,y:float)->color
     \\    unused:=x<y
@@ -63,6 +65,9 @@ fn checkSurface(_: void, rt: *Runtime, vm: *Machine) !void {
     try t.expectError(error.Unsupported, Field.bind(a, rt, vm, slice, square, &ip));
     try t.expectError(error.Unsupported, Curve.bind(a, rt, vm, paint.function, unit, &ip));
     const field = try Field.bind(a, rt, vm, paint.function, square, &ip);
+    const captured = try vm.invokeFunction(vm.getGlobal("binder").?, &.{.{ .quantity = .{ .value = 0.125 } }});
+    const same = try Field.bind(a, rt, vm, captured.function, square, &ip);
+    try t.expectEqual(try field.sample(.{ 0.25, 0.5 }), try same.sample(.{ 0.25, 0.5 }));
     const curve = try Curve.bind(a, rt, vm, slice, unit, &ip);
     try t.expectError(error.Subdivide, field.bounds(.{ full, full }));
     // x < y is false throughout the first rectangle, including the
