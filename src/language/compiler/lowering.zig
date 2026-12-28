@@ -32,6 +32,7 @@ pub const Build = struct {
     function_types: std.ArrayList(function_types.FunctionType) = .empty,
     templates: std.ArrayList(specialize.Template) = .empty,
     argument_bindings: std.ArrayList(bc.ArgumentBinding) = .empty,
+    bindings: std.ArrayList(bc.Binding) = .empty,
     argument_names: std.ArrayList([]const ?[]const u8) = .empty,
     parameters: std.ArrayList(bc.Parameter) = .empty,
     names: std.ArrayList([]const u8) = .empty,

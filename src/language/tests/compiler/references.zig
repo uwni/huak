@@ -171,19 +171,23 @@ test "expression references keep the evaluated left operand across a rebind and 
     ;
     const build = try lower(arena.allocator(), input);
     const code = build.functions.items[1].code;
-    // Receiver x stays in v0. Bound arguments occupy v1..v3, then the
-    // variadic suffix alone becomes a list. The stores run in slot order.
+    // Receiver x stays in v0. The ordered window v1..v3 binds to two
+    // fixed locals and one typed variadic list before the write to x.
     const operations = [_]bc.Op{
-        .load_local,     .constant,    .constant,    .constant,    .bind_arguments, .make_list,
-        .bind_arguments, .store_local, .store_local, .store_local, .constant,       .store_local,
+        .load_local, .constant, .constant, .constant, .bind_arguments, .bind_parameters, .constant, .store_local,
     };
-    const bases = [_]u32{ 0, 1, 2, 3, 1, 3, 1, 3, 2, 1, 1, 1 };
+    const bases = [_]u32{ 0, 1, 2, 3, 1, 1, 1, 1 };
     for (code[0..operations.len], operations, bases) |ins, op, base| {
         try equal(bc.Instruction.Mode.unallocated, ins.mode);
         try equal(op, ins.op);
         try equal(base, ins.dst);
     }
-    try equal(code[0].a, code[11].a);
+    const params = build.bindings.items[code[5].a];
+    try equal(3, code[5].b);
+    try equal(1, params.fixed.base);
+    try equal(2, params.fixed.len);
+    try equal(bc.Type.int, params.kind);
+    try equal(code[0].a, code[7].a);
     try equal(bc.Op.add, code[code.len - 2].op);
     try equal(0, code[code.len - 2].dst);
     try equal(bc.Op.return_value, code[code.len - 1].op);

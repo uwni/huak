@@ -52,6 +52,7 @@ fn usablePlan(program: *const bc.Program) bool {
         if (region.start >= region.end or region.end > function.code.len) return false;
         var writers: std.bit_set.Static(effects.limits.globals) = .empty;
         var next = region.start;
+        var minimum_steps: u32 = 0;
         for (region.tasks) |task| {
             if (task.function != region.function or task.start != next or task.end >= region.end or !task.valid(program)) return false;
             const kind = program.global_types[task.global];
@@ -65,6 +66,7 @@ fn usablePlan(program: *const bc.Program) bool {
             }
             for (function.code[task.start..task.end]) |ins| {
                 if (!ins.validAddress() or !work.consume(ins.address.steps())) return false;
+                minimum_steps += ins.baseCost();
                 var offset: u32 = 0;
                 while (ins.event(offset)) |event| : (offset += 1) {
                     if (!effects.allowedInTask(event.op)) return false;
@@ -72,9 +74,10 @@ fn usablePlan(program: *const bc.Program) bool {
                 }
             }
             if (!work.consume(1)) return false;
+            minimum_steps += 1;
             next = task.end + 1;
         }
-        if (next != region.end) return false;
+        if (next != region.end or region.minimumSteps(program) != minimum_steps) return false;
     }
     return true;
 }

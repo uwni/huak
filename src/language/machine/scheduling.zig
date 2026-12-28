@@ -26,7 +26,7 @@ pub fn offer(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, function: u3
     const region = &regions[i];
     if (region.start == ip) {
         const entry = code[ip];
-        if ((entry.mode == .tagged or entry.address.operationOffset() == 2) and
+        if (entry.op != .finish_result and (entry.mode == .tagged or entry.address.operationOffset() == 2) and
             try handoff(vm, tasks, index, region, code.len)) return null;
         i += 1;
     }
@@ -50,6 +50,7 @@ fn handoff(vm: *Machine, tasks: Machine.Host.Tasks, index: usize, region: *const
     if (accepted) expected.ip = region.end;
     const progress = if (accepted)
         region.end > region.start and region.end <= end and
+            (region.end == end or vm.program.functions[region.function].code[region.end].op != .finish_result) and
             vm.steps <= vm.limits.instructions and vm.steps -| paid >= region.minimumSteps(vm.program)
     else
         vm.steps == paid;

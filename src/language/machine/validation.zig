@@ -227,12 +227,16 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
     return coerce(self, value, expected);
 }
 
+pub inline fn verifiedInput(self: *Machine, value: Value) bool {
+    return switch (value) {
+        .int, .string, .boolean, .unit, .none => true,
+        .number, .quantity, .vec2, .vec3 => self.inputs == .finite,
+        else => ownsValidated(self, value),
+    };
+}
+
 pub inline fn checkInput(self: *Machine, value: Value) Error!void {
-    switch (value) {
-        .int, .string, .boolean, .unit, .none => return,
-        .number, .quantity, .vec2, .vec3 => if (self.inputs != .finite) try checkFiniteLeaf(self, value),
-        else => try checkFinite(self, value),
-    }
+    if (!verifiedInput(self, value)) try checkFinite(self, value);
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {

@@ -59,7 +59,7 @@ pub fn push(self: *Analysis, state: *State, value: Value) !void {
 pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction) !void {
     if (!self.budget.consume(1)) return self.invalid();
     switch (instruction_.op) {
-        inline .constant, .load_global, .load_local, .store_local, .store_global, .pop, .duplicate, .bind_arguments => |op| try values.variable(self, state, instruction_, op),
+        inline .constant, .load_global, .load_local, .store_local, .store_global, .pop, .duplicate, .bind_arguments, .bind_parameters, .finish_result => |op| try values.variable(self, state, instruction_, op),
         inline .add, .subtract, .multiply, .divide, .remainder, .power, .positive, .negate, .logical_not, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => |op| try values.operator(self, state, instruction_, op),
         inline .list_append, .list_append_items, .list_collect, .set_index, .set_field, .make_vec2, .make_vec3, .make_list, .make_dict, .make_record, .index, .slice, .field => |op| try values.aggregate(self, state, instruction_, op),
         inline .typst, .typst_module, .typst_metrics => |op| try values.typst(self, state, instruction_, op),

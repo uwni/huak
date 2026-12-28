@@ -276,6 +276,37 @@ inline fn bindSupplied(self: *Machine, slot: usize, arg: *const Value, expected:
     self.registers.put(slot, try bindArgument(self, arg.*, expected, external));
 }
 
+fn bindRest(self: *Machine, args: []const Value, tail: []Value, element: types.Type, source: enum { supplied, validated, prepared }) Error!Value {
+    for (args, tail) |arg, *out| out.* = switch (source) {
+        .prepared => try validation.coerceValidated(self, arg, element),
+        .supplied, .validated => try bindArgument(self, arg, element, source == .validated),
+    };
+    return lists.fromValidated(self, tail);
+}
+
+/// A variadic parameter group uses the caller's private operand window.
+/// Fetch pays for packing. Preserve the reversal and each store's tick,
+/// checking earlier parameters before converting any trailing element.
+pub fn bindParameters(frame: @import("RegisterFile.zig").View, f: *const bytecode.Function, ins: bytecode.Instruction) Error!void {
+    const self = frame.machine;
+    if (ins.a >= self.program.bindings.len) return frame.invalid();
+    const decl = self.program.bindings[ins.a];
+    if (!decl.valid(f.local_types, ins.b)) return frame.invalid();
+    const args = try frame.writableInputs(ins);
+    const fixed = decl.fixed;
+    // The original list construction materialized templates and checked
+    // borrowed graphs before the fixed stores. Only conversion remains.
+    const tail = args[fixed.len..];
+    try lists.prepareListItems(self, tail);
+    try self.charge(decl.reorder());
+    for (args[0..fixed.len], fixed.base..) |arg, i| {
+        try self.charge(1);
+        frame.put(@intCast(i), try validation.assign(self, .tagged, arg, f.local_types[i]));
+    }
+    try self.charge(1);
+    frame.put(fixed.base + fixed.len, try bindRest(self, tail, tail, decl.kind, .prepared));
+}
+
 fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []const Value, present: ?[]const @import("RegisterFile.zig").Status) Error!void {
     const fixed = f.fixedCount();
     // Only Machine.Callback supplies arguments to external entries. It has
@@ -297,8 +328,7 @@ fn bind(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, de
         // Even a hand-built caller can keep using its argument slots.
         // Stage conversions in the callee and hide that space after packing.
         const tail = self.registers.values.items[base + fixed ..][0..remaining.len];
-        for (remaining, tail) |arg, *out| out.* = try bindArgument(self, arg, element, external);
-        self.registers.put(base + fixed, try lists.fromValidated(self, tail));
+        self.registers.put(base + fixed, try bindRest(self, remaining, tail, element, if (external) .validated else .supplied));
         if (args.len > f.parameters.len) {
             @memset(self.registers.status.items[base + f.parameters.len .. base + args.len], .empty);
             self.registers.release(base + f.frame_len);

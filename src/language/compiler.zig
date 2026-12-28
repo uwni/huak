@@ -99,6 +99,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
                 .global_types = build.types.items,
                 .local_types = function.local_types,
                 .argument_bindings = build.argument_bindings.items,
+                .bindings = build.bindings.items,
                 .scratch_allocator = allocator,
                 .pool_index = &pool_index,
             });
@@ -130,6 +131,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
         .records = records,
         .function_types = function_types,
         .argument_bindings = argument_bindings,
+        .bindings = try build.bindings.toOwnedSlice(memory),
         .parameters = parameters,
         .exports = build.modules[0].exports,
         .outputs = build.outputs,

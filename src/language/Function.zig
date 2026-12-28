@@ -127,6 +127,8 @@ pub fn validSteps(self: *const Function) bool {
     var first: u32 = 0;
     for (self.code, 0..) |ins, ip| {
         if (!ins.validAddress()) return false;
+        if (ins.op == .finish_result and ip == 0) return false;
+        if (ins.op.info().flow.hasTarget() and ins.a <= ip and self.code[ins.a].op == .finish_result) return false;
         if (indexed) {
             if (self.firstStep(ip) != first) return false;
         } else if (ins.address.direct()) return false;
@@ -169,7 +171,15 @@ pub fn validateOperands(self: *const Function, program: *const bc.Program, ip: u
     const locals = self.local_types.len;
     if (ip >= self.code.len or locals > self.frame_len) return error.InvalidRegister;
     const ins = self.code[ip];
-    const regs = try ins.registers(self.frame_len);
+    var regs = try ins.registers(self.frame_len);
+    if (ins.op.immediate() == .binding) {
+        if (ins.a >= program.bindings.len) return error.InvalidBinding;
+        if (ins.op == .bind_parameters) {
+            const decl = program.bindings[ins.a];
+            if (!decl.valid(self.local_types, ins.b)) return error.InvalidBinding;
+            regs.updates = .{ .base = decl.fixed.base, .len = decl.fixed.len + 1 };
+        }
+    }
     if (regs.writable_inputs) |range| if (range.base < locals) return error.InvalidRegister;
     if (regs.writes.len != 0 and regs.writes.base < locals and ins.op != .store_local and ins.address.bind == .none)
         return error.InvalidRegister;

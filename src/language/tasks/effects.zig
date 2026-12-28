@@ -245,7 +245,7 @@ pub fn expressionBarrier(op: bc.Op) bool {
     const info = op.info();
     if (op == .pop or info.flow != .next) return true;
     return switch (info.effect) {
-        .write_global, .read_local, .write_local, .import_module, .typst, .mutate => true,
+        .write_global, .read_local, .write_local, .parameters, .import_module, .typst, .mutate => true,
         .construct => op == .make_dict or op == .make_record,
         else => false,
     };

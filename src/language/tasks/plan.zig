@@ -36,20 +36,23 @@ pub const Builder = struct {
         const boundary = layout.starts();
         const depths = layout.heights();
         var tasks: std.ArrayList(bc.Task) = .empty;
+        var region_steps: u32 = 0;
         var ip: usize = 0;
         while (ip < function.code.len) {
-            if (boundary[ip]) try flush(scratch, &self.regions, &tasks);
+            if (boundary[ip]) try flush(self, &tasks, &region_steps);
             if (depths[ip] != 0) {
-                try flush(scratch, &self.regions, &tasks);
+                try flush(self, &tasks, &region_steps);
                 ip += 1;
                 continue;
             }
             const start = ip;
             var end = ip;
+            var minimum_steps: u32 = 1; // include the terminal store
             while (end < function.code.len) : (end += 1) {
                 if (end != start and boundary[end]) break;
                 const op = function.code[end].op;
                 if (effects.expressionBarrier(op)) break;
+                minimum_steps += function.code[end].baseCost();
             }
             if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] == 1) {
                 const global = function.code[end].a;
@@ -68,18 +71,19 @@ pub const Builder = struct {
                         // Keep self-rebinding serial rather than creating a cycle.
                         if (std.mem.findScalar(u32, summary.reads, global) == null) {
                             if ((tasks.items.len != 0 and tasks.items[tasks.items.len - 1].end + 1 != start) or containsWrite(tasks.items, global))
-                                try flush(scratch, &self.regions, &tasks);
+                                try flush(self, &tasks, &region_steps);
                             try tasks.append(scratch, .{ .function = @intCast(index), .start = @intCast(start), .end = @intCast(end), .global = global, .reads = summary.reads, .uses_typst = summary.uses_typst });
+                            region_steps += minimum_steps;
                             ip = end + 1;
                             continue;
                         }
                     }
                 }
             }
-            try flush(scratch, &self.regions, &tasks);
+            try flush(self, &tasks, &region_steps);
             ip = if (end > start) end else start + 1;
         }
-        try flush(scratch, &self.regions, &tasks);
+        try flush(self, &tasks, &region_steps);
     }
 
     pub fn finish(self: *const Builder, allocator: Allocator) ![]const bc.TaskRegion {
@@ -112,13 +116,14 @@ fn containsWrite(tasks: []const bc.Task, global: u32) bool {
     return false;
 }
 
-fn flush(allocator: Allocator, regions: *std.ArrayList(bc.TaskRegion), tasks: *std.ArrayList(bc.Task)) !void {
+fn flush(builder: *Builder, tasks: *std.ArrayList(bc.Task), steps: *u32) !void {
     if (tasks.items.len >= 2) {
         const first = tasks.items[0];
         const last = tasks.items[tasks.items.len - 1];
-        try regions.append(allocator, .{ .function = first.function, .start = first.start, .end = last.end + 1, .tasks = try allocator.dupe(bc.Task, tasks.items) });
+        try builder.regions.append(builder.arena, .{ .function = first.function, .start = first.start, .end = last.end + 1, .tasks = try builder.arena.dupe(bc.Task, tasks.items), .minimum_steps = steps.* });
     }
     tasks.clearRetainingCapacity();
+    steps.* = 0;
 }
 
 fn boundaryPC(function: *const bc.Function, logical: u32) !u32 {

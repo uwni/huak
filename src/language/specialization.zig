@@ -86,7 +86,7 @@ pub const State = struct {
     pub fn select(self: *State, ins: *I, ip: u32, before: u32, n: I.Arity, boundary: bool) ?numeric.UnitPlan {
         const base = ins.dst;
         if (boundary) self.first = before;
-        if (boundary or ins.op.info().effect == .iteration) self.start = ip;
+        if (boundary or ins.op.info().effect == .iteration or ins.op == .bind_parameters) self.start = ip;
         const known = base >= self.first;
         self.first = @min(self.first, base);
         const contract = ins.op.contract();
@@ -97,7 +97,7 @@ pub const State = struct {
             return null;
         }
         if (n.produced == 0) {
-            if (n.consumed == 1 and contract.inputs == .declared) {
+            if (n.consumed == 1 and contract.inputs == .declared and ins.op != .bind_parameters) {
                 const target = contract.inputs.declared.resolve(self.program, self.function, ins.*, 0) orelse return null;
                 const input: Fact = if (known) self.facts[base] else .{};
                 ins.mode = input.conversion(target);

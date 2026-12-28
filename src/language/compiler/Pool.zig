@@ -20,6 +20,7 @@ pub const Item = union(enum) {
     literal: bc.Value,
     names: []const ?[]const u8,
     binding: []const u32,
+    declaration: bc.Binding,
     call: *Specialization,
     function: *Specialization,
     default: struct { callee: *Specialization, slot: u32 },
@@ -42,6 +43,11 @@ pub const Item = union(enum) {
             .names => |names| {
                 try compiler.build.argument_names.append(memory, try memory.dupe(?[]const u8, names));
                 return compiler.narrow(compiler.build.argument_names.items.len, span);
+            },
+            .declaration => |decl| {
+                const index = try compiler.narrow(compiler.build.bindings.items.len, span);
+                try compiler.build.bindings.append(memory, decl);
+                return index;
             },
             .binding => |slots| {
                 const index = try compiler.narrow(compiler.build.argument_bindings.items.len, span);

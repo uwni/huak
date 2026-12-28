@@ -103,6 +103,7 @@ pub const Task = struct {
         if (self.function >= program.functions.len or !program.isEntry(self.function)) return false;
         const f = &program.functions[self.function];
         if (f.parameters.len != 0 or self.start >= self.end or self.end >= f.code.len) return false;
+        if (f.code[self.start].op == .finish_result) return false;
         _ = f.code[self.start].registers(f.frame_len) catch return false;
         const store = f.code[self.end];
         _ = store.registers(f.frame_len) catch return false;
@@ -117,9 +118,13 @@ pub const TaskRegion = struct {
     start: u32,
     end: u32,
     tasks: []const Task,
+    /// Linked cost of the contiguous RHSs and stores, excluding callee work.
+    /// An omitted total denotes a hand-built one-step-per-event region.
+    minimum_steps: u32 = 0,
 
     /// The RHS and terminal store of every task run straight through.
     pub fn minimumSteps(self: TaskRegion, program: *const Program) usize {
+        if (self.minimum_steps != 0) return self.minimum_steps;
         const f = &program.functions[self.function];
         return f.firstStep(self.end) - f.firstStep(self.start);
     }
@@ -173,6 +178,28 @@ pub const ArgumentBinding = struct {
     }
 };
 
+/// A declared result or a variadic element type. In the latter case the
+/// preceding fixed parameters live in locals, followed by one list slot.
+pub const Binding = struct {
+    kind: Type,
+    fixed: Instruction.Window = .{ .base = 0, .len = 0 },
+
+    /// The fetch pays for packing. A non-empty prefix also needs the
+    /// original argument reversal, then each local has a store event.
+    pub fn extraSteps(self: Binding) u64 {
+        return @as(u64, self.fixed.len) + 1 + self.reorder();
+    }
+
+    pub fn reorder(self: Binding) u32 {
+        return @intFromBool(self.fixed.len != 0);
+    }
+
+    pub fn valid(self: Binding, locals: []const Type, supplied: u32) bool {
+        return locals.len != 0 and self.fixed.len <= supplied and self.fixed.fits(locals.len - 1) and
+            locals[self.fixed.base + self.fixed.len].is(.list);
+    }
+};
+
 pub const TypeFormatter = struct {
     records: []const Record,
     function_types: []const FunctionType = &.{},
@@ -206,6 +233,7 @@ pub const Program = struct {
     records: []const Record = &.{},
     function_types: []const FunctionType = &.{},
     argument_bindings: []const ArgumentBinding = &.{},
+    bindings: []const Binding = &.{},
     argument_names: []const []const ?[]const u8 = &.{},
     parameters: []const Parameter,
     exports: []const Export = &.{},

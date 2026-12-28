@@ -33,13 +33,14 @@ const Output = struct {
 
 /// Fold only immutable operations whose exact VM result is known. A failed
 /// operation remains in place so execution reports its original error/span.
-pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Location, pool_allocator: Allocator, constants: *std.ArrayList(Value), pool_index: *optimizer.PoolIndex) optimizer.Error![]const Instruction {
+pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Location, bindings: []const bc.Binding, pool_allocator: Allocator, constants: *std.ArrayList(Value), pool_index: *optimizer.PoolIndex) optimizer.Error![]const Instruction {
     if (code.len == 0) return allocator.dupe(Instruction, code);
     // Malformed bytecode remains the VM's responsibility. Avoid changing its
     // error merely because this pass also serves low-level embedding callers.
     for (code) |instruction| {
         if ((instruction.op.info().flow.hasTarget() and instruction.a >= code.len) or
-            (instruction.op == .constant and instruction.a >= constants.items.len))
+            (instruction.op == .constant and instruction.a >= constants.items.len) or
+            (instruction.op.immediate() == .binding and instruction.a >= bindings.len))
             return allocator.dupe(Instruction, code);
     }
     var temporary: std.heap.ArenaAllocator = .init(allocator);
@@ -79,6 +80,10 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
             const previous = rewritten.items[rewritten.items.len - 1];
             const value = constants.items[previous.a];
             if (!scalarValid(value)) break :fold;
+            if (instruction.op == .finish_result) {
+                if (@import("propagation.zig").preservedStore(bindings[instruction.a].kind, .{ .value = value }).value != null) continue;
+                break :fold;
+            }
             if (instruction.op == .pop) {
                 rewritten.drop(1);
                 continue;

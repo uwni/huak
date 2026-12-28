@@ -56,6 +56,7 @@ pub const Context = struct {
     global_types: []const bc.Type = &.{},
     local_types: []const bc.Type = &.{},
     argument_bindings: []const bc.ArgumentBinding = &.{},
+    bindings: []const bc.Binding = &.{},
     /// Backing allocator for per-round temporaries, separate from Program.
     scratch_allocator: ?Allocator = null,
     /// Optional index shared across functions using the same append-only pool.
@@ -95,9 +96,10 @@ pub fn optimize(allocator: Allocator, code: []const Instruction, constants: *std
             .global_types = context.global_types,
             .local_types = context.local_types,
             .argument_bindings = context.argument_bindings,
+            .declarations = context.bindings,
         });
         defer if (propagated) |replacement| backing.free(replacement);
-        const rewritten = try folding.fold(backing, propagated orelse current, context.locations, allocator, constants, pool_index);
+        const rewritten = try folding.fold(backing, propagated orelse current, context.locations, context.bindings, allocator, constants, pool_index);
         if (sameCode(current, rewritten)) {
             backing.free(rewritten);
             break;

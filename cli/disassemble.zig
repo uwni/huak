@@ -93,7 +93,7 @@ fn operands(writer: *std.Io.Writer, program: *const bc.Program, function: *const
             try window(writer, regs.updates);
         }
         if (ins.checksLocal()) try writer.writeAll(" check");
-        if (regs.writes.len != 0 and (ins.address.direct() or regs.reads == .pair or regs.reads.window.len != 0))
+        if ((regs.writes.len != 0 or regs.updates.len != 0) and (ins.address.direct() or regs.reads == .pair or regs.reads.window.len != 0))
             try writer.writeAll(" <-");
         if (ins.op.info().inputs == .ab) {
             try source(writer, ins.address.left, ins.a);
@@ -117,6 +117,12 @@ fn operands(writer: *std.Io.Writer, program: *const bc.Program, function: *const
         .target => try writer.print("  @{d}", .{ins.a}),
         .module => try writer.print("  module {d}", .{ins.a}),
         .arguments => try writer.print("  {d} argc={d}", .{ ins.a, ins.b }),
+        .binding => {
+            if (ins.a >= program.bindings.len) return error.InvalidBinding;
+            const binding = program.bindings[ins.a];
+            if (ins.op == .bind_parameters) try writer.print("  argc={d} fixed={d} rest", .{ ins.b, binding.fixed.len });
+            try writer.print("  {f}", .{program.fmtType(binding.kind)});
+        },
         .field => try writer.print("  k{d} hint={d}", .{ ins.a, ins.b }),
         .append => try writer.print("  count={d} rhs={d}", .{ ins.a, ins.b }),
         .cursor => if (ins.collectionCursor()) |cursor| try writer.print("  capacity from r{d}", .{cursor.base}),
@@ -190,4 +196,17 @@ test "disassembly distinguishes register reuse, direct sources, conversions and 
     try std.testing.expect(std.mem.find(u8, writer.buffered(), "00005 ") == null);
     f.first_steps = &.{};
     try std.testing.expectError(error.InvalidSourceMap, write(&program, &writer));
+}
+
+test "disassembly reports argument windows, binding slots and result contracts" {
+    const t = std.testing;
+    const input = "expand_block take(n:int, xs:float...)->float; ...; xs[n]; end; x:=take(0,3) do end";
+    var diagnostic: ?bc.source.Diagnostic = null;
+    var program = try @import("huak").language.compiler.compile(t.allocator, input, "rest.huak", .{ .optimize = false }, &diagnostic);
+    defer program.deinit();
+    var buffer: [2048]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    try write(&program, &writer);
+    for ([_][]const u8{ "bind_parameters", "+ r0..r1 <- r2..r3  argc=2 fixed=1 rest  number", "finish_result", "r2 <- r2  number" }) |text|
+        try t.expect(std.mem.find(u8, writer.buffered(), text) != null);
 }

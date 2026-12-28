@@ -50,12 +50,12 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
             else if (boundary) |task| @min(code.len, @as(usize, task.end) +| 1) else code.len;
             const frame = View.init(self, base, function);
             var limit = fetchLimit(self, ip, stop_ip);
-            while (ip < limit) {
+            while (ip < limit or (ip < stop_ip and code[ip].fetchCost() == 0)) {
                 const ins = code[ip];
                 self.selectInstruction(ip);
                 ip += 1;
-                self.steps += 1;
-                self.observeInstruction(.dispatch);
+                self.observeInstruction(.dispatch, self.steps);
+                self.steps += ins.fetchCost();
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
                         try scalars.execute(frame, function, ins, &power);
@@ -187,6 +187,15 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         continue :dispatch;
                     },
                     .bind_arguments => try function_calls.bindArguments(self, ins.a, try frame.writableInputs(ins)),
+                    .bind_parameters => {
+                        try function_calls.bindParameters(frame, function, ins);
+                        limit = fetchLimit(self, ip, stop_ip);
+                    },
+                    .finish_result => {
+                        if (ins.a >= self.program.bindings.len) return frame.invalid();
+                        try frame.write(ins.dst, try validation.assign(self, .tagged, try frame.read(ins.b), self.program.bindings[ins.a].kind));
+                        limit = fetchLimit(self, ip, stop_ip);
+                    },
                     .return_value => {
                         if (boundary != null) return self.fail("invalid task return", .{});
                         const result = try @call(.always_inline, validation.assign, .{ self, ins.mode, try frame.read(ins.b), function.result });
@@ -287,7 +296,7 @@ inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.
     const vm = frame.machine;
     vm.selectInstruction(ip.*);
     if (within_limit) vm.steps += 1 else try vm.charge(1);
-    vm.observeInstruction(.follow);
+    vm.observeInstruction(.follow, vm.steps - 1);
     ip.* += 1;
     switch (ins.hints.follow) {
         .branch => if (!frame.values[ins.dst].boolean) {

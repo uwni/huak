@@ -1,6 +1,6 @@
 # Logical work and diagnostics in the register VM
 
-Each dispatched PC pays for its first event on entry. A direct
+An ordinary PC pays for its first event on entry. A direct
 instruction can cover a left read, a right read, the operation and a
 local binding. It pays for each present event before its checks and
 effects. Equality comparisons also pay for each visited pair,
@@ -9,6 +9,18 @@ edges](vm-registers.md#iteration-and-branches) account for multiple
 logical operations sharing an origin. A followed branch or binding pays
 at its own PC. These rules describe one compiled program. Constant
 folding can still change how much work a different compilation executes.
+
+An expanded block with a variadic parameter uses one `bind_parameters`
+PC. Its fetch pays for preparing the list. A nonempty fixed prefix costs
+one reorder step. Each fixed parameter and the final list pay one store
+step apiece. All these effects share the invocation site. The
+[declaration](../src/language/bytecode.zig) supplies the fixed count.
+
+The `finish_result` PC completes an already paid expression. Its
+conversion has a source location and can fail even when that expression
+used the last step. It costs zero and cannot be a function entry, a task
+entry or a backward jump target. A profiler records the paid prefix
+before every dispatch, including a completion.
 
 ## Checking a straight-line prefix
 
@@ -20,7 +32,8 @@ at its actual target, even in hand-built code. A conditional jump that
 falls through keeps its bound. There is no length hint, preliminary
 code scan or per-PC allocation.
 
-Each fetched instruction increments the actual count. The VM never
+At the budget bound a pending completion can still execute. It refreshes
+the bound for its successor, including another completion. The VM never
 reserves steps beyond the current PC. A numeric operation that pays
 only its fetch step can dispatch a matching local store inside the same
 bound. The store increments the count again at its own PC. Direct
@@ -61,7 +74,9 @@ Frame changes and re-entry require a fresh register view. A worker
 uses the same VM with a private frame
 and instruction counter. Its outer depth includes the coordinator's
 ancestors. The [executor](../src/language/tasks/Executor.zig) installs
-only a structurally consistent plan for the canonical runtime. It relies
+only a structurally consistent plan for the canonical runtime. It checks
+the linked lower bound for the entire region by summing base charges
+including terminal stores. Locations and charges can differ. It relies
 on compiler proofs of transitive effects for immutable linked programs.
 Hand-built programs leave the plan empty. Successful publication moves
 the coordinator past the last charged store. On a budget fallback the

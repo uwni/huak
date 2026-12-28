@@ -164,12 +164,15 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     context.demand = .effects;
     var bound = try order.compile(context, definition.name, invocation.args, null, span);
     context.demand = demand;
-    if (layout.rest != null) {
-        const rest = bound.suffix(try self.narrow(fixed, span));
-        bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));
-    }
-    // Reverse the window so slot zero is checked and assigned first.
-    if (params.len > 1) {
+    if (order.binding.params.variadic) |element| {
+        const declaration: bc.Binding = .{
+            .kind = element,
+            .fixed = .{ .base = try self.narrow(context.local_types.items.len, span), .len = try self.narrow(fixed, span) },
+        };
+        const index = try context.immediate(context.code.len, .{ .declaration = declaration }, span);
+        _ = try context.effect(.{ .op = .bind_parameters, .a = index, .b = bound.len }, bound, span);
+    } else if (params.len > 1) {
+        // Reverse the window so slot zero is checked and assigned first.
         const slots = try scratch.alloc(u32, params.len);
         for (slots, 0..) |*slot, i| slot.* = @intCast(params.len - 1 - i);
         const index = try context.argumentBinding(slots, span);
@@ -181,9 +184,11 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
         const param = layout.at(slot);
         try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
         const local = context.locals.get(param.span.start).?;
-        const store = try context.effect(.{ .op = .store_local, .a = local.index }, bound.suffix(bound.len - 1), span);
+        if (layout.rest == null) {
+            const store = try context.effect(.{ .op = .store_local, .a = local.index }, bound.suffix(bound.len - 1), span);
+            if (!context.type_only) context.code.items(.location)[store].module = caller.module_index;
+        }
         try context.establish(if (writes) |items| items[slot] else .value, .{ .local = true, .symbol = local }, local.kind);
-        if (!context.type_only) context.code.items(.location)[store].module = caller.module_index;
     }
     const declared_result: ?Type = if (definition.result) |annotation| try self.typeOfInContext(context, annotation) else null;
     try symbols.collectLocals(self, context, definition.body);
@@ -191,5 +196,20 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     expansion.open(context, saved, invocation, span);
     const result = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);
     if (declared_result) |res| try self.require(res, result.kind, definition.result.?.span);
-    return if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) result.as(.any) else result;
+    if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) return result.as(.any);
+    const kind = declared_result orelse return result;
+    // A matching static type alone does not prove a completed assignment.
+    // Joins can retain an int in a float and a load can borrow a host value.
+    if (result.origin) |origin| if (kind.eql(result.kind)) {
+        if (origin == .constant) return result;
+        if (origin == .register) {
+            const op = context.code.items(.instruction)[origin.register].op;
+            if (op == .call or op == .finish_result) return result;
+        }
+    };
+    self.environment = caller;
+    const index = try context.immediate(context.code.len, .{ .declaration = .{ .kind = kind } }, span);
+    var checked = try context.define(.{ .op = .finish_result, .a = index }, result.window(), kind, span);
+    checked.facts = result.facts;
+    return checked;
 }

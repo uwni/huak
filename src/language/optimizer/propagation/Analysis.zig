@@ -109,6 +109,22 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             try self.push(fact);
         },
         .bind_arguments => try self.bindArguments(instruction),
+        .bind_parameters => {
+            const decl = self.bindings.declarations[instruction.a];
+            if (instruction.b > self.stack.items.len or !self.charge(@intCast(decl.extraSteps()))) {
+                self.invalid = true;
+                return null;
+            }
+            const fixed = decl.fixed;
+            self.stack.items.len -= instruction.b - fixed.len;
+            const locals = self.bindings.global_types.len;
+            self.current[locals + fixed.base + fixed.len] = .{ .may_handle = false };
+            for (0..fixed.len) |i| {
+                const dst = fixed.base + fixed.len - i - 1;
+                self.store(locals + dst, self.bindings.local_types[dst]);
+            }
+        },
+        .finish_result => try self.push(propagation.preservedStore(self.bindings.declarations[instruction.a].kind, self.pop())),
         .positive, .negate, .logical_not => {
             const operand = self.pop();
             if (instruction.op.info().effect == .operator and operand.may_handle) self.forgetBindings();

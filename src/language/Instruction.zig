@@ -309,8 +309,7 @@ pub const Registers = struct {
     /// Input slots that may be rewritten in place. Even an empty window
     /// must start outside the binding prefix.
     writable_inputs: ?Window = null,
-    /// In addition to the expression result, iteration initializes three
-    /// locals or updates the current one on the continuing edge.
+    /// Iterator state, or parameter locals resolved by Function.validateOperands.
     updates: Window = .{ .base = 0, .len = 0 },
     /// Registers made undefined at this PC, excluding the result.
     discard: Window = .{ .base = 0, .len = 0 },
@@ -318,7 +317,7 @@ pub const Registers = struct {
 
 pub fn writableInputs(self: Instruction) error{InvalidRegister}!?Window {
     return switch (self.op) {
-        .bind_arguments => .{ .base = self.dst, .len = self.b },
+        .bind_arguments, .bind_parameters => .{ .base = self.dst, .len = self.b },
         .list_append_items => .{
             .base = std.math.add(u32, self.dst, 1) catch return error.InvalidRegister,
             .len = self.a,
@@ -361,10 +360,31 @@ pub const Cost = union(enum) {
     }
 };
 
+/// A declaration check finishes an already paid expression. All other
+/// instructions must pay before checking their inputs.
+pub inline fn fetchCost(self: Instruction) u32 {
+    return @intFromBool(self.op != .finish_result);
+}
+
+pub fn baseCost(self: Instruction) u32 {
+    return self.address.steps() - 1 + self.fetchCost();
+}
+
 pub fn cost(self: Instruction, pc: usize, next_pc: ?usize) ?Cost {
-    const events = self.address.steps();
+    return self.linkedCost(null, pc, next_pc);
+}
+
+pub fn linkedCost(self: Instruction, program: ?*const @import("bytecode.zig").Program, pc: usize, next_pc: ?usize) ?Cost {
+    const events = self.baseCost();
     return switch (self.op.info().extra) {
         .none => .{ .exact = events },
+        .parameters => blk: {
+            const p = program orelse break :blk .{ .minimum = 2 };
+            if (self.a >= p.bindings.len) return null;
+            const decl = p.bindings[self.a];
+            if (decl.fixed.len > self.b) return null;
+            break :blk .{ .exact = std.math.cast(u32, events + decl.extraSteps()) orelse return null };
+        },
         .slice => .{ .minimum = events },
         .equality => if (self.mode.inputs() != null) .{ .exact = events + 1 } else .{ .minimum = events + 1 },
         .iteration => switch (self.op) {

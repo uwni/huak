@@ -52,6 +52,21 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
             try self.push(state, value);
         },
         .bind_arguments => try bindArguments(self, state, instruction_),
+        .bind_parameters => {
+            if (instruction_.a >= self.program.bindings.len) return self.invalid();
+            const decl = self.program.bindings[instruction_.a];
+            if (!decl.valid(self.local_types, instruction_.b) or instruction_.b > state.stack.items.len) return self.invalid();
+            const fixed = decl.fixed;
+            for (fixed.len..instruction_.b) |_| self.observe(state.pop(self));
+            state.locals[fixed.base + fixed.len] = Value.ordinary(.list);
+            for (0..fixed.len) |i| storeLocal(self, state, fixed.base + fixed.len - i - 1);
+        },
+        .finish_result => {
+            var result = state.pop(self);
+            const kind = op.contract().outputs.declared.resolve(self.program, null, instruction_, 0) orelse return self.invalid();
+            if (!kind.is(.any)) result.kind = kind;
+            try self.push(state, result);
+        },
         .store_global => {
             _ = state.pop(self);
             self.safe = false;

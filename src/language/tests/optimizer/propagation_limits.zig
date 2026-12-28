@@ -108,3 +108,27 @@ test "invalid argument descriptors leave propagation and the constant pool uncha
     defer t.allocator.free(result);
     try testing.expectInt(result, constants.items, 5, 7);
 }
+
+test "binding groups propagate only checked fixed slots and reject malformed declarations" {
+    var constants = try testing.pool(t.allocator, &.{.{ .int = 7 }});
+    defer constants.deinit(t.allocator);
+    const code = [_]bc.Instruction{
+        testing.ins(.constant, 0),   testing.ins(.constant, 0), .{ .op = .bind_parameters, .b = 2 },
+        testing.ins(.load_local, 0), testing.ins(.pop, 0),      testing.ins(.halt, 0),
+    };
+    for ([_][]const bc.Binding{
+        &.{},
+        &.{.{ .kind = .number }},
+        &.{.{ .kind = .number, .fixed = .{ .base = 1, .len = 1 } }},
+        &.{.{ .kind = .number, .fixed = .{ .base = std.math.maxInt(u32), .len = 3 } }},
+    }) |decls| {
+        try t.expect((try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{ .local_types = &.{ .int, .list }, .declarations = decls })) == null);
+        try t.expectEqual(1, constants.items.len);
+    }
+    const result = (try propagation.rewrite(t.allocator, &code, t.allocator, &constants, .{
+        .local_types = &.{ .int, .list },
+        .declarations = &.{.{ .kind = .number, .fixed = .{ .base = 0, .len = 1 } }},
+    })).?;
+    defer t.allocator.free(result);
+    try testing.expectInt(result, constants.items, 3, 7);
+}

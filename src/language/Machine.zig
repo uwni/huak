@@ -383,13 +383,12 @@ pub inline fn nextEvent(self: *Machine) Error!void {
     try self.charge(1);
 }
 
-/// A successful fetch owns its first step. Report the cumulative budget
-/// before that step so the next fetch delimits any extra charges.
-pub inline fn observeInstruction(self: *Machine, kind: InstructionProbe.Kind) void {
+/// Report the prefix before this fetch, including a zero-cost completion.
+pub inline fn observeInstruction(self: *Machine, kind: InstructionProbe.Kind, before: u64) void {
     if (profile_vm) {
         if (self.instruction_probe) |probe| {
             const address = self.cursor.instruction;
-            probe.vtable.visit(probe.ptr, address.function, address.ip, kind, self.steps - 1);
+            probe.vtable.visit(probe.ptr, address.function, address.ip, kind, before);
         }
     }
 }

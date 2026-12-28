@@ -26,10 +26,20 @@ depth, signature metadata and frame bounds at the charged call site.
 In a transfer, the first argument is already at local zero. The
 [register file](../src/language/machine/RegisterFile.zig) keeps the
 supplied prefix and clears all other initialization flags in the new
-frame. Exact scalar arguments stay in place after checking finite
-payloads. Other values go through ordinary materialization and coercion.
+frame. Exact scalar arguments stay in place. The VM reuses a finite
+input proof when available and checks untrusted inputs. Other values
+go through ordinary materialization and coercion.
 A variadic tail uses callee storage until its freshly owned list exists.
 No tail element can initialize a temporary.
+
+An [expanded block](../src/language/compiler/blocks.zig) runs in its
+caller's frame. With a variadic declaration it prepares the tail in the
+argument window, assigns the fixed prefix in declaration order and
+converts the prepared elements before publishing the list. An explicit
+result type requires a completed assignment. The compiler can reuse a
+matching direct return or a nested block's checked result. A dynamic
+result still needs a check at the invocation, including after resuming
+from a call. See the [budget rules](vm-budget.md).
 
 The return continuation records the old end of the caller in place of
 the result index, since the callee base is the destination. A shorter

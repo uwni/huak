@@ -22,6 +22,7 @@ pub const Bindings = struct {
     global_types: []const bc.Type = &.{},
     local_types: []const bc.Type = &.{},
     argument_bindings: []const bc.ArgumentBinding = &.{},
+    declarations: []const bc.Binding = &.{},
 };
 
 /// These are optimizer proof limits, not script restrictions. Basic-block
@@ -106,12 +107,20 @@ fn candidate(code: []const bc.Instruction, constants: []const Value, bindings: B
         if (info.pool == .string and constants[instruction.a] != .string) return false;
         has_literal = has_literal or instruction.op == .constant;
         effects.insert(info.effect);
+        if (instruction.op.immediate() == .binding and instruction.a >= bindings.declarations.len) return false;
         switch (info.effect) {
             .read_global, .write_global => if (instruction.a >= bindings.global_types.len) return false,
             .read_local, .write_local => if (instruction.a >= bindings.local_types.len) return false,
-            .iteration => {
-                if (!instruction.iterator().fits(bindings.local_types.len)) return false;
-                const extra = bc.Instruction.Iteration.cost(instruction.op) - 1;
+            .iteration, .parameters => {
+                const extra = if (info.effect == .parameters) group: {
+                    const decl = bindings.declarations[instruction.a];
+                    if (!decl.valid(bindings.local_types, instruction.b)) return false;
+                    effects.insert(.write_local);
+                    break :group @as(usize, @intCast(decl.extraSteps()));
+                } else loop: {
+                    if (!instruction.iterator().fits(bindings.local_types.len)) return false;
+                    break :loop bc.Instruction.Iteration.cost(instruction.op) - 1;
+                };
                 if (extra > limits.instructions - size or extra > remaining) return false;
                 size += extra;
                 remaining -= extra;

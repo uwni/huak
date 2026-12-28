@@ -246,3 +246,136 @@ test "native argument conversions keep later caller operands intact" {
         try t.expectEqual(3, vm.getGlobal("preserved").?.int);
     }
 }
+
+test "binding groups publish each fixed slot at its charged prefix and reject invalid windows" {
+    var code = [_]I{
+        .{ .op = .constant, .mode = .tagged, .dst = 3 },
+        .{ .op = .constant, .mode = .tagged, .dst = 4 },
+        .{ .op = .load_global, .mode = .tagged, .dst = 5 },
+        .{ .op = .bind_parameters, .mode = .tagged, .dst = 3, .b = 3 },
+        halt,
+    };
+    var f = script(&code, 6);
+    f.local_types = &.{ .int, .number, .list };
+    var program = try testing.registerProgram((&f)[0..1], &.{.{ .int = 7 }}, &.{"z"}, &.{.any});
+    defer program.deinit();
+    program.bindings = &.{.{ .kind = .number, .fixed = .{ .base = 0, .len = 2 } }};
+    const regs = try f.validateOperands(&program, 3);
+    try t.expectEqual(5, code[3].linkedCost(&program, 3, 4).?.exact);
+    try t.expectEqual(I.Window{ .base = 0, .len = 3 }, regs.updates);
+    try t.expectEqual(I.Window{ .base = 3, .len = 3 }, regs.writable_inputs.?);
+    for ([_]bool{ false, true }) |invalid| for (3..9) |limit| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+        defer vm.deinit();
+        vm.initialized[0] = true;
+        vm.globals[0] = if (invalid) .{ .number = std.math.inf(f64) } else .{ .string = "bad" };
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        const step = if (invalid) @min(limit, 4) else limit;
+        try t.expectEqual(step, vm.steps);
+        try t.expectEqual(3, vm.cursor.instruction.ip);
+        try t.expectEqual(step >= 6, vm.registers.status.items[0] == .value);
+        try t.expectEqual(step >= 7, vm.registers.status.items[1] == .value);
+        if (step >= 7) try t.expectEqual(7.0, vm.registers.values.items[1].number);
+        try t.expectEqual(.empty, vm.registers.status.items[2]);
+        if (invalid and step == 4)
+            try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text())
+        else if (step == 8)
+            try t.expectEqualStrings("expected number, received string", vm.failure.?.text())
+        else
+            try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+    };
+    code[3].dst = 2;
+    try t.expectError(error.InvalidRegister, f.validateOperands(&program, 3));
+    code[3].dst = 3;
+    code[3].b = 1;
+    try t.expectError(error.InvalidBinding, f.validateOperands(&program, 3));
+    code[3].a = 1;
+    try t.expectError(error.InvalidBinding, f.validateOperands(&program, 3));
+}
+
+test "result checks complete paid branches and returns at the exact limit" {
+    const bodies = [_][]const u8{ "if flag then z else 1 end", "if not flag then 1 else z end", "read()", "as_float() do z end" };
+    for (bodies) |body| for ([_]bool{ false, true }) |optimize| {
+        const input = try std.mem.concat(t.allocator, u8, &.{
+            "expand_block as_float()->float; ...; end; fn read()->any; z; end; z:any:=\"bad\"; flag:=true; ",
+            "answer:=as_float() do ",
+            body,
+            " end",
+        });
+        defer t.allocator.free(input);
+        var diagnostic: ?bc.source.Diagnostic = null;
+        var program = try @import("../../compiler.zig").compile(t.allocator, input, "completion.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("expected number, received string", vm.failure.?.text());
+        const site = vm.failure.?.diagnostic.span;
+        try t.expect(std.mem.startsWith(u8, input[site.start..site.end], "as_float()"));
+        var limited = try Machine.init(t.allocator, &program, .{}, .{ .instructions = vm.steps });
+        defer limited.deinit();
+        try t.expectError(error.RuntimeFailed, limited.execute(&.{}));
+        try t.expectEqual(vm.steps, limited.steps);
+        try t.expectEqual(site, limited.failure.?.diagnostic.span);
+        try t.expectEqualStrings(vm.failure.?.text(), limited.failure.?.text());
+    };
+}
+
+test "result checks cannot enter frames, task regions or backward branches" {
+    const finish: I = .{ .op = .finish_result, .mode = .tagged };
+    try t.expectEqual(0, finish.cost(1, 2).?.exact);
+    const load: I = .{ .op = .constant, .mode = .tagged };
+    const store: I = .{ .op = .store_global, .mode = .tagged };
+    const entry = script(&.{ finish, halt }, 1);
+    try t.expect(!entry.validSteps());
+    const loop = script(&.{ load, finish, .{ .op = .jump, .mode = .tagged, .a = 1 } }, 1);
+    try t.expect(!loop.validSteps());
+    const f = script(&.{ load, finish, store, halt }, 1);
+    var program = try testing.registerProgram(&.{f}, &.{.{ .int = 3 }}, &.{"x"}, &.{.number});
+    defer program.deinit();
+    program.bindings = &.{.{ .kind = .number }};
+    const task: bc.Task = .{ .function = 0, .start = 1, .end = 2, .global = 0, .reads = &.{} };
+    try t.expect(!task.valid(&program));
+}
+
+test "result checks validate discarded borrowed graphs even with matching annotations" {
+    for ([_][]const u8{ "any", "list" }) |kind| for ([_]bool{ false, true }) |optimize| {
+        const source = try std.fmt.allocPrint(t.allocator, "expand_block take()->{s}; ...; end; take() do z end; z:{s}:=[]", .{ kind, kind });
+        defer t.allocator.free(source);
+        var diagnostic: ?bc.source.Diagnostic = null;
+        var program = try @import("../../compiler.zig").compile(t.allocator, source, "borrowed.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        vm.globals[0] = bc.types.listView(&.{.{ .number = std.math.inf(f64) }});
+        vm.initialized[0] = true;
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+        const span = vm.failure.?.diagnostic.span;
+        try t.expectEqualStrings("take() do z end", source[span.start..span.end]);
+    };
+}
+
+test "result checks retain the budget of folded scalar values and the cost of task entries" {
+    const source =
+        \\expand_block checked()->float; ...; end
+        \\expand_block picture_value()->object; ...; end
+        \\fn make(x:int)->picture; picture(x*1pt,2pt); end
+        \\n:=checked() do 1.0 + 2.0 end + 2.0
+        \\a:=picture_value() do make(1) end
+        \\b:=picture_value() do make(2) end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?bc.source.Diagnostic = null;
+        var program = try @import("../../compiler.zig").compile(t.allocator, source, "pictures.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        try t.expectEqual(1, program.task_regions.len);
+        const region = program.task_regions[0];
+        const function = program.functions[region.function];
+        var prefix: u32 = 0;
+        for (function.code[0..region.start]) |ins| prefix += ins.baseCost();
+        try t.expectEqual(if (optimize) @as(u32, 2) else 6, prefix);
+        try t.expectEqual(6, region.minimumSteps(&program));
+        for (region.tasks) |task| try t.expect(task.valid(&program));
+    }
+}

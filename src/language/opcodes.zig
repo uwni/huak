@@ -58,6 +58,10 @@ pub const Op = enum {
     make_record,
     /// Reorder already evaluated arguments. a=descriptor, b=source count.
     bind_arguments,
+    /// a=declared binding, b=ordered argument count including the tail.
+    bind_parameters,
+    /// Complete the preceding expression in its declared type.
+    finish_result,
     list_append,
     /// target, a literal items -> no result. b=RHS span start; span=append.
     /// Materializes and validates the items before checking the target.
@@ -113,6 +117,7 @@ pub const Op = enum {
         target,
         module,
         arguments,
+        binding,
         field,
         append,
         cursor,
@@ -121,6 +126,7 @@ pub const Op = enum {
         typst,
     } {
         const shape = self.info();
+        if (self == .bind_parameters or self == .finish_result) return .binding;
         if (shape.flow.hasTarget()) return .target;
         switch (shape.effect) {
             .read_global, .write_global => return .global,
@@ -185,6 +191,8 @@ pub const Op = enum {
             .make_dict => define(.entries, .{ .fixed = .dict }, .{ .inputs = .{ .b = .entries }, .effect = .construct }),
             .make_record => define(.{ .declared = .field }, .{ .declared = .record }, .{ .inputs = .{ .dst = .arguments }, .effect = .construct }),
             .bind_arguments => define(.any, .permutation, .{ .inputs = .{ .dst = .arguments }, .outputs = .arguments }),
+            .bind_parameters => define(.{ .declared = .binding }, .none, .{ .inputs = .{ .dst = .arguments }, .outputs = .none, .effect = .parameters, .extra = .parameters }),
+            .finish_result => define(.{ .declared = .binding }, .{ .declared = .binding }, .{ .inputs = .{ .b = .one } }),
             .list_append => define(.list_items, .none, .{ .inputs = .ab, .outputs = .none, .effect = .mutate }),
             .list_append_items => define(.list_items, .none, .{ .inputs = .{ .dst = .target_items }, .outputs = .none, .effect = .mutate, .failure = .literal_then_target }),
             .list_collect => define(.list_items, .none, .{ .inputs = .ab, .outputs = .none, .effect = .mutate }),
@@ -234,6 +242,7 @@ pub const Effect = enum {
     write_global,
     read_local,
     write_local,
+    parameters,
     iteration,
     operator,
     construct,
@@ -266,7 +275,7 @@ pub const Info = struct {
     failure: enum { structural, checked, literal_then_target } = .checked,
     /// Additional ticks at this PC, including the root pair for equality.
     /// Re-entered code (calls and module initializers) pays at its own PCs.
-    extra: enum { none, equality, slice, iteration } = .none,
+    extra: enum { none, equality, slice, iteration, parameters } = .none,
 
     pub fn binaryNumeric(self: Info) bool {
         return self.numeric != .unsupported and self.inputs == .ab;

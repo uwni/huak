@@ -45,8 +45,12 @@ pub fn fromValidated(self: *Machine, items: []const Value) Error!Value {
 pub fn prepareListItems(self: *Machine, items: []Value) Error!void {
     // A later materialization failure must still precede validation of an
     // earlier item.
-    for (items) |*item| item.* = try templates.materialize(self, item.*);
-    try checkFiniteItems(self, items);
+    var checked = true;
+    for (items) |*item| {
+        item.* = try templates.materialize(self, item.*);
+        checked = checked and validation.verifiedInput(self, item.*);
+    }
+    if (!checked) try checkFiniteItems(self, items);
 }
 
 /// A make_list source window need not alias its destination. Keep any

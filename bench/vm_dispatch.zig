@@ -37,7 +37,7 @@ const Profile = struct {
     previous: ?Event = null,
     failure: ?anyerror = null,
 
-    fn init(arena: std.mem.Allocator, program: *const Program) !Profile {
+    pub fn init(arena: std.mem.Allocator, program: *const Program) !Profile {
         const loop = try Loop.find(program.name, program.source_text, &program.functions[program.entry]);
         if (loop != null and program.functions.len != 1) return error.ExpectedSingleFunctionLoop;
         const functions = try arena.alloc(Function, program.functions.len);
@@ -63,7 +63,7 @@ const Profile = struct {
         return .{ .arena = arena, .program = program, .functions = functions, .loop = loop };
     }
 
-    fn visit(ptr: *anyopaque, function: u32, pc: usize, kind: Probe.Kind, before: u64) void {
+    pub fn visit(ptr: *anyopaque, function: u32, pc: usize, kind: Probe.Kind, before: u64) void {
         const self: *Profile = @ptrCast(@alignCast(ptr));
         if (self.failure != null) return;
         self.advance(.{ .function = function, .pc = pc, .kind = kind, .before = before }) catch |err| {
@@ -107,9 +107,9 @@ const Profile = struct {
 
     // Settle the preceding PC only after checking the edge to its successor.
     fn account(self: *Profile, event: Event, after: u64, next_pc: ?usize) !void {
-        if (after <= event.before) return error.MissingCharge;
+        if (after < event.before) return error.MissingCharge;
         const ins = self.program.functions[event.function].code[event.pc];
-        const cost = ins.cost(event.pc, next_pc) orelse return error.UnexpectedCharge;
+        const cost = ins.linkedCost(self.program, event.pc, next_pc) orelse return error.UnexpectedCharge;
         if (!cost.accepts(after - event.before)) return error.UnexpectedCharge;
         const work: Counts = .{
             .dispatches = @intFromBool(event.kind == .dispatch),
@@ -120,7 +120,7 @@ const Profile = struct {
         if (self.loop) |*loop| try loop.visit(event.pc, next_pc, work);
     }
 
-    fn finish(self: *Profile, vm: *const l.Machine, n: usize) !Counts {
+    pub fn finish(self: *Profile, vm: *const l.Machine, n: usize) !Counts {
         if (self.failure) |err| return err;
         const last = self.previous orelse return error.IncompleteExecution;
         if (vm.failure != null or self.returns.items.len != 0 or last.function != self.program.entry or
@@ -209,6 +209,10 @@ fn probeProgram(functions: []const l.bytecode.Function) Program {
         .global_names = &.{},
         .readonly_globals = &.{},
     };
+}
+
+test "binding and completion charges" {
+    try @import("vm/bindings.zig").check(Profile);
 }
 
 test "coincident targets cannot hide an invalid charge split" {

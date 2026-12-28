@@ -64,6 +64,7 @@ pub const Declaration = enum {
     result,
     parameter,
     callee_result,
+    binding,
     builtin_parameter,
     builtin_result,
     field,
@@ -91,6 +92,14 @@ pub const Declaration = enum {
             },
             .global => return if (index < program.global_types.len) program.global_types[index] else null,
             .result => return (function orelse return null).result,
+            .binding => {
+                if (index >= program.bindings.len) return null;
+                const decl = program.bindings[index];
+                if (ins.op == .finish_result) return decl.kind;
+                const locals = (function orelse return null).local_types;
+                if (!decl.valid(locals, ins.b) or slot >= ins.b) return null;
+                return if (slot < decl.fixed.len) locals[decl.fixed.base + slot] else decl.kind;
+            },
             .parameter, .callee_result => {
                 if (index >= program.functions.len) return null;
                 const target = &program.functions[index];
