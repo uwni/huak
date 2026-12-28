@@ -84,8 +84,12 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     var syntax_arena: std.heap.ArenaAllocator = .init(allocator);
     defer syntax_arena.deinit();
     const syntax = syntax_arena.allocator();
-    const graph = try parseModules(memory, syntax, input, name, options, diagnostic);
-    var build = try lowerGraph(&graph, memory, syntax);
+    var build = lowered: {
+        var parser: std.heap.ArenaAllocator = .init(allocator);
+        defer parser.deinit();
+        const graph = try parseModules(memory, parser.allocator(), input, name, options, diagnostic);
+        break :lowered try lowerGraph(&graph, memory, syntax);
+    };
     if (options.optimize) {
         {
             var pool_index = optimizer.PoolIndex.init(allocator);
@@ -111,9 +115,9 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     const records = try build.records.toOwnedSlice(memory);
     const function_types = try build.function_types.toOwnedSlice(memory);
     const argument_bindings = try build.argument_bindings.toOwnedSlice(memory);
-    const global_names = try build.names.toOwnedSlice(memory);
-    const global_types = try build.types.toOwnedSlice(memory);
-    const readonly = try build.readonly.toOwnedSlice(memory);
+    const global_names = try memory.dupe([]const u8, build.names.items);
+    const global_types = try memory.dupe(bc.Type, build.types.items);
+    const readonly = try memory.dupe(bool, build.readonly.items);
     // Planning borrows the compacted constants from syntax. Allocate code
     // and source maps first so the pools do not split those large columns
     // across additional arena blocks that would live as long as the program.

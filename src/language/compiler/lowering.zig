@@ -79,11 +79,15 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     try declarations.resolve(&compiler);
     try declarations.finish(&compiler);
 
-    for (compiler.global_names.items) |local_name| {
-        try build.names.append(memory, if (module_index == 0) local_name else try memory.print("{s}::{s}", .{ unit.name, local_name }));
+    const globals = compiler.owner.globals;
+    const published = try build.names.addManyAsSlice(build.syntax_allocator, globals.count());
+    const types = try build.types.addManyAsSlice(build.syntax_allocator, globals.count());
+    const flags = try build.readonly.addManyAsSlice(build.syntax_allocator, globals.count());
+    for (globals.keys(), globals.values(), published, types, flags) |local_name, symbol, *name, *kind, *readonly| {
+        name.* = if (module_index == 0) local_name else try memory.print("{s}::{s}", .{ unit.name, local_name });
+        kind.* = symbol.kind;
+        readonly.* = symbol.readonly;
     }
-    try build.types.appendSlice(memory, compiler.global_types.items);
-    try build.readonly.appendSlice(memory, compiler.readonly_globals.items);
     try build.functions.appendSlice(build.syntax_allocator, compiler.output.items);
     try build.locations.appendSlice(build.syntax_allocator, compiler.output_locations.items);
     try build.constants.appendSlice(build.syntax_allocator, compiler.constants.items);

@@ -143,8 +143,7 @@ pub const Proof = struct {
     /// A loop's back edge can depend on a declaration that has not been
     /// reached yet. Demand it only when a surviving fact is actually read.
     fn globalType(owner: *Compiler, use: symbols.Dependency) anyerror!Type {
-        const name = owner.global_names.items[use.index - owner.global_base];
-        const symbol = owner.owner.globals.get(name).?;
+        const symbol = owner.owner.globals.values()[use.index - owner.global_base];
         var context = Context.init(owner, true, false, .unit);
         const binding = try context.resolveBinding(.{ .symbol = symbol, .local = false }, use.span, .read);
         return binding.symbol.kind;

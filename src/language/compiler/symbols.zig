@@ -51,12 +51,11 @@ pub const Dependency = struct {
             if (compiler.global_annotations.contains(self.index)) return true;
             if (compiler.forward == .active and compiler.forward.active.availableAfter(self.index) <= point) return true;
         }
-        const name = compiler.global_names.items[self.index - compiler.global_base];
-        return !compiler.owner.globals.get(name).?.inferable;
+        return !compiler.owner.globals.values()[self.index - compiler.global_base].inferable;
     }
 
     pub fn unknown(self: Dependency, compiler: *Compiler) error{LanguageError} {
-        const name = compiler.global_names.items[self.index - compiler.global_base];
+        const name = compiler.owner.globals.keys()[self.index - compiler.global_base];
         const previous = compiler.enter(compiler.owner);
         defer compiler.environment = previous;
         return compiler.fail(self.span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
@@ -143,8 +142,6 @@ pub const Inference = struct {
     }
 };
 
-const Names = std.StringHashMapUnmanaged(Symbol);
-
 pub const Binding = struct {
     symbol: Symbol,
     local: bool,
@@ -154,7 +151,7 @@ pub const Binding = struct {
 };
 
 pub const Environment = struct {
-    globals: Names = .{},
+    globals: std.array_hash_map.String(Symbol) = .empty,
     functions: std.StringHashMapUnmanaged(u32) = .{},
     templates: std.StringHashMapUnmanaged(u32) = .{},
     records: std.StringHashMapUnmanaged(u32) = .{},
@@ -170,18 +167,16 @@ pub const GlobalAnnotation = struct {
 };
 
 pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {
-    if (self.environment.globals.contains(name)) return self.fail(span, "duplicate declaration '{s}'", .{name});
-    const index = try self.narrow(self.global_names.items.len + self.global_base, span);
-    const scratch = self.build.syntax_allocator;
-    try self.environment.globals.put(scratch, name, .{ .index = index, .kind = kind, .readonly = readonly, .inferable = inferable });
-    try self.global_names.append(scratch, name);
-    try self.global_types.append(scratch, kind);
-    try self.readonly_globals.append(scratch, readonly);
+    const globals = &self.environment.globals;
+    const index = try self.narrow(globals.count() + self.global_base, span);
+    const entry = try globals.getOrPutValue(self.build.syntax_allocator, name, .{ .index = index, .kind = kind, .readonly = readonly, .inferable = inferable });
+    if (entry.found_existing) return self.fail(span, "duplicate declaration '{s}'", .{name});
 }
 
 pub fn collectGlobals(self: *Compiler, statements: []const *ast.Stmt) !void {
     // Only top-level statements can introduce globals. Reserve all their
     // slots before evaluating type(expr) in a parameter or a signature.
+    try self.owner.globals.ensureTotalCapacity(self.build.syntax_allocator, self.owner.unit.headers.scopes[0].ordinary_names.count());
     for (statements) |statement| switch (statement.value) {
         .assignment => |a| if (a.declaration) try global(self, a.name, a.annotation, false, statement.span),
         .exported => |e| if (e.value != null) try global(self, e.names[0].name, e.annotation, false, statement.span),
@@ -210,7 +205,7 @@ pub fn entryContext(self: *Compiler) !Context {
     try collectLocals(self, &entry, self.owner.unit.script.statements);
     if (!entry.type_only) for (self.parameters.items) |*param| {
         _ = try resolveGlobal(self, null, param.global, param.span);
-        param.kind = self.global_types.items[param.global - self.global_base];
+        param.kind = self.owner.globals.values()[param.global - self.global_base].kind;
     };
     return entry;
 }
@@ -235,14 +230,13 @@ pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
     const symbol = self.environment.globals.getPtr(name).?;
     symbol.kind = kind;
     symbol.inferable = false;
-    self.global_types.items[symbol.index - self.global_base] = kind;
 }
 
 /// Resolve an annotation once, in the assignment's flow environment. Forward
 /// uses share the same result, including repeated edges in a dependency DAG.
 pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span) anyerror!?Type {
     const pending = self.global_annotations.getPtr(index) orelse return null;
-    const name = self.global_names.items[index - self.global_base];
+    const name = self.owner.globals.keys()[index - self.global_base];
     if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
     pending.resolving = true;
     const query: TypeQuery = .{ .job = .{ .annotation = index } };
@@ -251,8 +245,8 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
 
 pub fn annotationType(self: *Compiler, context: ?*Context, index: u32) anyerror!Type {
     const pending = self.global_annotations.getPtr(index).?;
-    const name = self.global_names.items[index - self.global_base];
-    const readonly = self.owner.globals.get(name).?.readonly;
+    const name = self.owner.globals.keys()[index - self.global_base];
+    const readonly = self.owner.globals.values()[index - self.global_base].readonly;
     const caller = self.enterDeclaration(if (readonly) 0 else pending.start);
     defer caller.restore(self);
     var site: Context = undefined;
