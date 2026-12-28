@@ -1,7 +1,8 @@
 //! One fixed-width instruction per PC. Unallocated expressions and their
 //! assigned frame-relative registers share the same instruction format.
 //! A PC has one operation. Its direct inputs and local binding retain their
-//! own logical events. Each event pays before its checks and visible writes.
+//! own logical events. Each charge precedes the checks and writes it covers.
+//! A finish_result completes the expression that already paid for it.
 const std = @import("std");
 const opcodes = @import("opcodes.zig");
 const Instruction = @This();
