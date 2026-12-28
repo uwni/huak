@@ -68,6 +68,13 @@ exponent before use. Unresolved dimensions and stale hints use the same
 dynamic rule as folding. Errors remain at their original events. The
 column counts toward bytecode bytes and adds no dispatches.
 
+The machine puts its cursor, step count and limits first and aligns this
+prefix to the target's cache line. This keeps their relative line offsets
+stable across callers. Frame storage has its ordinary alignment. To test
+placement, vary the incoming stack position for the same linked code
+separately from changes to code addresses. Use equal-length launch paths
+when comparing executables, and record the build mode when measuring size.
+
 [Scalar dispatch](../src/language/machine/scalars.zig) checks register
 bounds and tags in source order. Equality charges the root pair before
 comparing. Producers validate results. Immutable scalar and vector constants are

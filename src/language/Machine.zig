@@ -103,9 +103,10 @@ pub const InstructionProbe = struct {
     };
 };
 
-// A dispatch publishes both its site and paid prefix before any
-// fallible operation. Keep them together, away from the diagnostic.
-cursor: Cursor = .initial,
+// Dispatch updates the site and paid prefix together. Align the hot
+// prefix once per machine so its placement within a cache line is
+// independent of the caller's stack. Individual frames stay compact.
+cursor: Cursor align(std.atomic.cache_line) = .initial,
 steps: u64 = 0,
 limits: Limits,
 program: *const bytecode.Program,
