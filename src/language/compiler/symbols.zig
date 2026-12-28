@@ -147,7 +147,7 @@ pub const Binding = struct {
         if (compiler.forward != .scanning or !kind.is(.any)) return false;
         if (self.symbol.inferable) return true;
         const flow = compiler.forward.scanning;
-        return if (self.local) flow.locals.contains(self.declaration) else flow.inferred.contains(self.symbol.index);
+        return !self.local and flow.inferred.contains(self.symbol.index);
     }
 };
 
@@ -238,10 +238,7 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
     if (self.forward == .scanning) {
         // Capture the declaration environment once. Even at the declaration
         // the annotation can refer to another, independent later signature.
-        if (context) |entry| {
-            if (self.forward.scanning.owner.global_annotations.getPtr(index)) |real|
-                real.scope = try entry.type_env.globals(self.build.syntax_allocator);
-        }
+        if (context) |entry| pending.scope = try entry.type_env.globals(self.build.syntax_allocator);
         return null;
     }
     const name = self.global_names.items[index - self.global_base];

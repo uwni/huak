@@ -64,6 +64,7 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         try modules.exportName(&compiler, name, span, span, .value);
     }
     try statements.compileStatements(&compiler, &entry, unit.script.statements);
+    try @import("Forward.zig").finish(&compiler);
     try typst.checkTypstReads(&compiler, &entry);
     const finish = Span{ .start = unit.source_text.len, .end = unit.source_text.len };
     if (module_index == 0) {

@@ -70,7 +70,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try context.type_env.invalidateLoop(context, while_loop.body);
             const loop = try newLoop(self, context);
             const head = context.code.len;
-            const condition = try expressions.compileExpression(self, context, while_loop.condition);
+            const condition = try expressions.compileForEffects(self, context, while_loop.condition);
             try self.require(condition_type, condition.kind, while_loop.condition.span);
             const cond_facts = try TypeEnv.extractFacts(self, context, while_loop.condition);
             const exit = try context.effect(.{ .op = .jump_if_false }, condition.window(), span);
@@ -111,7 +111,7 @@ pub fn compileConditional(
     for (conditional.branches) |branch| {
         context.next_slot = entry;
         context.type_env.restore(try fallthrough.clone(alloc));
-        const test_value = try expressions.compileExpression(self, context, branch.condition);
+        const test_value = try expressions.compileForEffects(self, context, branch.condition);
         try self.require(condition_type, test_value.kind, branch.condition.span);
         const cond_facts = try TypeEnv.extractFacts(self, context, branch.condition);
         const skip = try context.effect(.{ .op = .jump_if_false }, test_value.window(), branch.condition.span);
@@ -186,6 +186,9 @@ const IterationState = struct {
 
     fn begin(self: *Compiler, context: *Context, name_span: Span, iterable: ast.Iterable, span: Span) anyerror!IterationState {
         const binding: Binding = .{ .symbol = context.locals.get(name_span.start).?, .local = true, .declaration = name_span.start };
+        const demand = context.demand;
+        context.demand = try context.writeDemand(binding);
+        defer context.demand = demand;
         const mode: bc.Instruction.IterationSource = switch (iterable) {
             .range => .range,
             .collection => .list,
@@ -303,7 +306,7 @@ fn compileComprehensionClauses(
             context.type_env.restore(before_body);
         },
         .if_clause => |condition| {
-            const test_value = try expressions.compileExpression(self, context, condition);
+            const test_value = try expressions.compileForEffects(self, context, condition);
             try self.require(condition_type, test_value.kind, condition.span);
             const cond_facts = try TypeEnv.extractFacts(self, context, condition);
             const skip = try context.effect(.{ .op = .jump_if_false }, test_value.window(), condition.span);

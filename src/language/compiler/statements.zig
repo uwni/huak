@@ -7,6 +7,7 @@ const Span = source.Span;
 const typst = @import("typst.zig");
 const expressions = @import("expressions.zig");
 const blocks = @import("blocks.zig");
+const assignments = @import("assignments.zig");
 const modules = @import("modules.zig");
 const control = @import("control.zig");
 const symbols = @import("symbols.zig");
@@ -18,7 +19,10 @@ const ungroup = ast.ungroup;
 pub fn compileStatements(self: *Compiler, context: *Context, statements_: []const *ast.Stmt) anyerror!void {
     context.block_depth += 1;
     defer context.block_depth -= 1;
-    for (statements_) |statement| try compileStatement(self, context, statement);
+    for (statements_) |statement| {
+        if (context.entry and context.block_depth == 1) context.statement_end = statement.span.end;
+        try compileStatement(self, context, statement);
+    }
 }
 
 pub fn isValueStatement(stmt: *const ast.Stmt) bool {
@@ -46,60 +50,6 @@ pub fn compileBodyValue(self: *Compiler, context: *Context, body: []const *ast.S
     return context.constant(.unit, span);
 }
 
-fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding, name: []const u8, kind: bc.Type) void {
-    binding.symbol.kind = kind;
-    binding.symbol.inferable = false;
-    if (binding.local) {
-        const entry = context.locals.getPtr(binding.declaration).?;
-        entry.kind = kind;
-        entry.inferable = false;
-        context.local_types.items[binding.symbol.index] = kind;
-    } else if (!context.type_only or context.entry) {
-        symbols.setGlobalType(self, name, kind);
-    }
-}
-
-fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, span: Span) !void {
-    var binding = try context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
-    if (!declaration and binding.local and span.start < binding.symbol.available_after)
-        return self.fail(span, "local variable assigned before its declaration", .{});
-    if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
-    const initial_write = context.entry and !binding.local and !binding.symbol.header_visible and binding.symbol.inferable;
-    // A fixed local type is already portable, except function signatures
-    // interned in the scan's private table.
-    const local_source = declaration and binding.local and (binding.symbol.inferable or binding.symbol.kind.unwrap().functionIndex() != null);
-    const track = self.forward == .scanning and context.entry and
-        (initial_write or local_source or (!declaration and binding.mayNarrow(self)));
-    var capture: @import("Forward.zig").Capture = .{ .parent = context.capture, .position = span.start };
-    if (track) context.capture = &capture;
-    defer context.capture = capture.parent;
-    if (binding.symbol.inferable) {
-        if (binding.local and declaration and annotation != null) {
-            setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
-        } else if (!binding.local and declaration and annotation != null) {
-            _ = try symbols.resolveGlobal(self, context, binding.symbol.index, span);
-            binding.symbol = self.environment.globals.get(name).?;
-        }
-    }
-    const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
-    // A module assigned to a name is named after it, like a file.
-    const actual = if (value.value == .typst_module)
-        try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
-    else
-        try expressions.compileExpressionWithExpected(self, context, value, expected);
-    // The first script write establishes an unannotated global's type.
-    // Function bodies and defaults never define their module's bindings.
-    if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
-        setBindingType(self, context, &binding, name, actual.kind);
-    } else try self.require(binding.symbol.kind, actual.kind, value.span);
-    try context.store(binding, actual, span);
-    const proof = if (track)
-        try self.forward.scanning.remember(capture, binding, value, annotation, span.end, declaration or initial_write, actual.kind)
-    else
-        null;
-    try context.type_env.onAssign(self, binding, actual.kind, declaration, proof);
-}
-
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
@@ -107,17 +57,17 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
             if (expression.value == .conditional) {
                 try control.compileConditional(self, context, expression.value.conditional, null, .statement, span);
             } else {
-                const discarded = try expressions.compileExpression(self, context, expression);
+                const discarded = try expressions.compileForEffects(self, context, expression);
                 _ = try context.effect(.{ .op = .pop }, discarded.window(), span);
             }
         },
         .expand_block, .default_output, .exported, .parameter, .function, .structure, .precedence_group => try compileDeclaration(self, context, statement_),
         .insertion => try blocks.compileInsertion(self, context, null, false, span),
-        .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, span),
+        .assignment => |assignment| try assignments.compile(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, span),
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
         .imported => |imp| {
             if (modules.importInitializer(self, span)) |module| _ = try context.effect(.{ .op = .import_module, .a = module }, context.window(), span);
-            if (imp.exported) {
+            if (imp.exported and !context.type_only) {
                 if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
                 switch (imp.form) {
                     .namespace => |alias| try modules.exportNameAt(self, alias, span, span, span.end, null),
@@ -215,13 +165,17 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             }{};
             try ast_walk.walkStatements(&check, definition.body);
             if (check.found) |ret_span| return self.fail(ret_span, "return is not allowed in an expand_block definition; use a tail expression instead", .{});
-            if (definition.exported) try modules.exportName(self, definition.name, span, span, .block);
+            if (definition.exported and !context.type_only) try modules.exportName(self, definition.name, span, span, .block);
         },
         .default_output => |value| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "default output must be at script top level", .{});
-            if (self.default_output != null) return self.fail(span, "duplicate default output", .{});
+            if (!context.type_only and self.default_output != null) return self.fail(span, "duplicate default output", .{});
             const picture = try expressions.compileExpression(self, context, value);
             try self.require(.picture, picture.kind, value.span);
+            if (context.type_only) {
+                _ = try context.effect(.{ .op = .pop }, picture.window(), span);
+                return;
+            }
             try symbols.declareGlobal(self, "<default>", .picture, false, false, span);
             const slot = self.environment.globals.get("<default>").?.index;
             self.default_output = .{ .name = bc.Output.default_name, .global = slot, .span = span };
@@ -229,7 +183,8 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .exported => |exported| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
-            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, exported.annotation, value, true, span);
+            if (exported.value) |value| try assignments.compile(self, context, exported.names[0].name, exported.annotation, value, true, span);
+            if (context.type_only) return;
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {
@@ -246,15 +201,15 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .function => |function| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "functions must be declared at script top level", .{});
-            if (function.exported) try modules.exportName(self, function.name, span, span, .function);
+            if (function.exported and !context.type_only) try modules.exportName(self, function.name, span, span, .function);
         },
         .structure => |structure| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "struct declarations must be at script top level", .{});
-            if (structure.exported) try modules.exportName(self, structure.name, span, span, .record);
+            if (structure.exported and !context.type_only) try modules.exportName(self, structure.name, span, span, .record);
         },
         .precedence_group => |group| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "precedence declarations must be at script top level", .{});
-            if (group.exported) try modules.exportName(self, group.name, span, span, null);
+            if (group.exported and !context.type_only) try modules.exportName(self, group.name, span, span, null);
         },
         else => unreachable,
     }

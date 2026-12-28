@@ -110,6 +110,11 @@ pub fn emitMissingAndPermute(
 }
 
 fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
+    if (context.effectsOnly() and (target == .function or target == .template)) {
+        var inputs = context.window();
+        for (call.args[skip..]) |argument| inputs.append(try expressions.compileExpression(self, context, argument));
+        return context.define(.{ .op = .call, .b = inputs.len }, inputs, .any, span);
+    }
     switch (target) {
         .template => |template_id| return template_calls.compileTemplateCall(self, context, template_id, call, skip, span),
         inline .function, .builtin => |index, kind| {

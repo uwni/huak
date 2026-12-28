@@ -25,6 +25,7 @@ pub const Function = struct {
 pub const Record = struct {
     statement: *ast.Stmt,
     state: union(enum) { pending, resolving, complete: symbols.Availability } = .pending,
+    scan_fields: ?[]const bc.RecordField = null,
 };
 
 /// Register a complete signature before following any body edges. Recursive
@@ -115,6 +116,24 @@ pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
     if (index < base) return records[index];
     const decl = &self.records.items[index - base];
     const structure = decl.statement.value.structure;
+    if (self.forward == .scanning) {
+        // The indexer only needs the field layout and which omissions
+        // cause calls. No executable default slot exists at this point.
+        if (decl.state == .complete) return records[index];
+        var shape = records[index];
+        shape.fields = decl.scan_fields orelse fields: {
+            const layout = try self.build.syntax_allocator.alloc(bc.RecordField, structure.fields.len);
+            for (structure.fields, layout) |field, *destination| destination.* = .{
+                .name = field.name,
+                .kind = .any,
+                .span = field.span,
+                .default_function = if (field.default != null) 0 else null,
+            };
+            decl.scan_fields = layout;
+            break :fields layout;
+        };
+        return shape;
+    }
     switch (decl.state) {
         .complete => |availability| {
             try availability.reuse(self);

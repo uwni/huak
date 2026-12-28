@@ -32,6 +32,7 @@ global_types: std.ArrayList(Type) = .empty,
 readonly_globals: std.ArrayList(bool) = .empty,
 global_annotations: std.AutoHashMapUnmanaged(u32, symbols.GlobalAnnotation) = .{},
 forward: @import("Forward.zig").State = .idle,
+unfinished: std.AutoHashMapUnmanaged(u32, @import("Forward.zig").Pending) = .{},
 first_flow: usize = std.math.maxInt(usize),
 functions: std.ArrayList(declarations.Function) = .empty,
 records: std.ArrayList(declarations.Record) = .empty,
@@ -120,11 +121,12 @@ pub fn typeOfInContext(self: *Compiler, context: ?*Context, annotation: ast.Anno
     if (self.forward == .scanning and annotation.value == .type_of) {
         // A scan records lexical inputs and control flow only. Optionality
         // and type validity belong to the query at the declaration point.
-        if (context) |ctx| if (ctx.capture != null) {
-            _ = try specialize.evalTypeOf(self, ctx, annotation.value.type_of, null);
+        if (context) |ctx| if (ctx.uses != null) {
+            _ = try specialize.evalTypeOf(self, ctx, annotation.value.type_of);
         };
         return .any;
     }
+    if (context) |ctx| if (self.forward != .scanning and ctx.effectsOnly()) return .any;
     const base = try baseTypeOf(self, context, annotation);
     if (!annotation.optional) return base;
     if (base.optionalOf()) |opt| return opt;
@@ -135,7 +137,7 @@ pub fn typeOfInContext(self: *Compiler, context: ?*Context, annotation: ast.Anno
 fn baseTypeOf(self: *Compiler, context: ?*Context, annotation: ast.Annotation) anyerror!Type {
     switch (annotation.value) {
         .inferred => return self.fail(annotation.span, "'_' is only valid as an inferred function return type", .{}),
-        .type_of => |expr| return specialize.evalTypeOf(self, context, expr, null),
+        .type_of => |expr| return specialize.evalTypeOf(self, context, expr),
         .function => |sig_ann| {
             const syntax = self.build.syntax_allocator;
             var fixed_count: usize = 0;
@@ -161,6 +163,7 @@ fn baseTypeOf(self: *Compiler, context: ?*Context, annotation: ast.Annotation) a
                 next += 1;
             }
             const result = if (sig_ann.result) |res| try typeOfInContext(self, context, res.*) else Type.unit;
+            if (self.forward == .scanning) return .function;
             const id = try self.internFunctionType(.{
                 .params = params,
                 .positional_count = pos_count,

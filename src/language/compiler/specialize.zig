@@ -74,7 +74,7 @@ pub const Template = struct {
 
 /// Evaluate the static type of `expr` without emitting bytecode. A nested
 /// specialization can finish inference here and wait for a real caller.
-pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr, expected: ?Type) anyerror!Type {
+pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror!Type {
     var query: symbols.Inference = .{};
     query.begin(self);
     defer query.end(self, .dependent);
@@ -83,14 +83,16 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr, expected
     scratch.block_depth = 1;
     if (context) |ctx| {
         scratch.expansion = ctx.expansion;
-        scratch.capture = ctx.capture;
+        scratch.uses = ctx.uses;
+        scratch.shared_locals = @min(ctx.shared_locals, ctx.local_types.items.len);
+        scratch.demand = ctx.demand;
         scratch.locals = try ctx.locals.clone(self.build.syntax_allocator);
         try scratch.local_types.appendSlice(self.build.syntax_allocator, ctx.local_types.items);
         scratch.type_env.restore(try ctx.type_env.snapshot(self.build.syntax_allocator));
     }
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
-    const value = try expressions.compileExpressionWithExpected(self, &scratch, expr, expected);
+    const value = try expressions.compileExpression(self, &scratch, expr);
     // A provisional result can stay inside a body which will be retried.
     // Never intern it as the type of a permanent declaration.
     if (query.parent == null or self.visibility == .header) {

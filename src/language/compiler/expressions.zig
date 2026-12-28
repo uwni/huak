@@ -26,6 +26,15 @@ pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.E
     return compileExpressionWithExpected(self, context, expression_, null);
 }
 
+/// No binding derives its type from a predicate or discarded expression.
+/// Its writes, calls and branch effects still participate in control flow.
+pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) anyerror!Context.Ref {
+    const demand = context.demand;
+    context.demand = .effects;
+    defer context.demand = demand;
+    return compileExpression(self, context, expr);
+}
+
 pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     self.expression_depth += 1;
     defer self.expression_depth -= 1;

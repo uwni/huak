@@ -19,6 +19,7 @@ const TypstRead = typst.TypstRead;
 const Binding = symbols.Binding;
 const Instruction = bc.Instruction;
 const Pool = @import("Pool.zig");
+const ValueUses = @import("ValueUses.zig");
 
 compiler: *Compiler,
 code: std.MultiArrayList(struct { instruction: bc.Instruction, location: bc.Location }) = .empty,
@@ -33,7 +34,17 @@ result: Type,
 infer_result: bool = false,
 inferred_result: ?Type = null,
 type_only: bool = false,
-capture: ?*@import("Forward.zig").Capture = null,
+probe: ?*@import("Forward.zig").Statement = null,
+statement_end: usize = 0,
+/// Only a type demand can be blocked by the result of another expression.
+/// A discarded expression still contributes stores and call effects.
+uses: ?*ValueUses = null,
+/// type(expr) borrows a prefix of the caller's local table. Later slots
+/// belong to that query alone, including those of nested expansions.
+shared_locals: usize = std.math.maxInt(usize),
+demand: ValueUses.Demand = .value,
+write_ordinal: usize = 0,
+
 pending: ?*Pool = null,
 require_known_globals: bool = false,
 block_depth: usize = 0,
@@ -48,6 +59,22 @@ typst_reads: std.ArrayList(TypstRead) = .empty,
 
 pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) Context {
     return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result, .type_only = compiler.forward == .scanning };
+}
+
+pub fn effectsOnly(self: *const Context) bool {
+    return self.compiler.forward == .scanning or (self.probe != null and self.demand == .effects);
+}
+
+/// Associate each definition, including an iteration variable, with
+/// the expression supplying its type. Scratch queries only borrow reads.
+pub fn writeDemand(self: *Context, binding: Binding) !ValueUses.Demand {
+    if (!self.entry) return self.demand;
+    if (self.uses) |uses| return uses.define(TypeEnv.keyOf(binding));
+    if (self.probe) |stmt| if (stmt.uses) |inputs| {
+        defer self.write_ordinal += 1;
+        return inputs.demand(self.write_ordinal);
+    };
+    return .value;
 }
 
 /// The slot holds the value observed at this definition, even if a later
@@ -141,7 +168,10 @@ pub fn emit(self: *Context, operation: Instruction, inputs: Window, span: Span) 
     self.next_slot = std.math.add(u32, inputs.base, arity.produced) catch
         return self.compiler.fail(span, "program exceeds bytecode index capacity", .{});
     switch (instruction.op.info().effect) {
-        .call, .import_module => self.type_env.invalidateGlobals(),
+        .call, .import_module => {
+            self.type_env.invalidateGlobals();
+            if (self.entry and self.compiler.forward == .scanning) self.compiler.forward.scanning.invalidated = true;
+        },
         else => {},
     }
     const index = try self.compiler.narrow(self.code.len, span);
@@ -261,14 +291,44 @@ pub fn stringLiteral(self: *Context, text: []const u8, span: Span) !Ref {
 /// same declaration. Re-entering an inferred body only inherits which
 /// globals were declared, never the caller's narrowed view of those globals.
 pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
-    var binding = self.lookup(name, span) orelse return null;
-    if (self.capture) |capture| try capture.bind(self, binding);
+    const binding = self.lookup(name, span) orelse return null;
+    return try self.resolveBinding(binding, span);
+}
+
+pub fn resolveBinding(self: *Context, target: Binding, span: Span) anyerror!Binding {
+    var binding = target;
     const compiler = self.compiler;
-    if (binding.local or compiler.forward == .scanning) return binding;
+    if (binding.local) return binding;
+    if (compiler.forward == .scanning) {
+        const flow = compiler.forward.scanning;
+        if (self.entry) try flow.use(binding);
+        // Index first writes in script order, even if real lowering has
+        // already reached a later statement.
+        if (!binding.symbol.header_visible and binding.symbol.index >= compiler.global_base) {
+            binding.symbol.kind = .any;
+            binding.symbol.inferable = !flow.inferred.contains(binding.symbol.index);
+        }
+        return binding;
+    }
+    if (self.effectsOnly()) return binding;
     const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
-    if (self.type_only and !binding.symbol.header_visible) try compiler.visibility.check(compiler, use);
+    if (self.probe) |stmt| {
+        if (compiler.forward.active.inferred.get(use.index) == stmt) {
+            const kind = stmt.definitions.get(use.index);
+            binding.symbol.kind = kind orelse .any;
+            binding.symbol.inferable = kind == null;
+            return binding;
+        }
+    }
+    const required = (self.type_only and !self.entry) or self.require_known_globals;
+    if (self.type_only and !self.entry and !binding.symbol.header_visible) try compiler.visibility.check(compiler, use);
+    if (compiler.unfinished.get(use.index)) |pending| {
+        if (pending.dependency.ready(compiler)) {
+            binding.symbol.kind = try @import("Forward.zig").revisit(compiler, pending, use.index, required);
+        } else if (required) return pending.dependency.unknown(compiler) else pending.dependency.observe(compiler);
+        return binding;
+    }
     if (!binding.symbol.inferable) return binding;
-    const required = self.type_only or self.require_known_globals;
     if (required or compiler.declaration_point != null) {
         const kind = if (binding.symbol.header_visible)
             try symbols.resolveGlobal(compiler, null, use.index, span)
@@ -283,7 +343,7 @@ pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
         }
         if (required) return use.unknown(compiler);
     }
-    use.observe(compiler);
+    if (!self.entry) use.observe(compiler);
     return binding;
 }
 
@@ -343,6 +403,8 @@ pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
     return index;
 }
 pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
+    if (self.uses) |uses| if (!binding.local or binding.symbol.index < self.shared_locals)
+        try uses.read(self.demand, TypeEnv.keyOf(binding));
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);

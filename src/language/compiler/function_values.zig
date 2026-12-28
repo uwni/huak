@@ -18,7 +18,7 @@ const CallTarget = modules.CallTarget;
 pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, expected: ?Type, span: Span) anyerror!Context.Ref {
     // Taking a function value has no effects. A flow scan cannot choose a
     // specialization until its target signature is resolved by the query.
-    if (self.forward == .scanning) return context.read(.constant, 0, .any, span);
+    if (context.effectsOnly()) return context.read(.constant, 0, .any, span);
     switch (target) {
         .function => |index| {
             const function = try declarations.function(self, index, span);
@@ -97,6 +97,7 @@ fn matchFunctionTypeArgs(
 }
 
 pub fn callFunctionValue(self: *Compiler, context: *Context, callee: Context.Ref, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
+    if (context.effectsOnly()) return dynamicCall(self, context, callee, call, skip, .call_value, span);
     const sig_id = callee.kind.functionIndex() orelse return dynamicCall(self, context, callee, call, skip, .call_value, span);
     const sig = self.build.function_types.items[sig_id];
     const args = call.args[skip..];
@@ -123,10 +124,11 @@ pub fn callFunctionValue(self: *Compiler, context: *Context, callee: Context.Ref
 }
 
 pub fn compileWithCall(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), span: Span) anyerror!Context.Ref {
-    if (try template_calls.resolveTemplateReceiver(self, context, call.args[0])) |template_id| {
+    if (!context.effectsOnly()) if (try template_calls.resolveTemplateReceiver(self, context, call.args[0])) |template_id| {
         return template_calls.compileTemplateWith(self, context, template_id, call, span);
-    }
+    };
     const callee = try expressions.compileExpression(self, context, call.args[0]);
+    if (context.effectsOnly()) return dynamicCall(self, context, callee, call, 1, .bind_function, span);
     try self.require(bc.Op.bind_function.fixedInput(0), callee.kind, call.args[0].span);
     const args = call.args[1..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[1..];

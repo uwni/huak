@@ -1,6 +1,7 @@
-//! A header can request the type of a later script declaration. Advance an
-//! isolated, type-only entry context to that declaration, keeping only the
-//! flow facts needed to resolve annotations in the actual module.
+//! A declaration can depend on the script state before a later statement.
+//! Index writes by their owning script statement. Type that statement in
+//! the real compiler, so bindings, expansions, loops and signatures use the
+//! same lexical and type identities as ordinary lowering.
 const std = @import("std");
 const ast = @import("../ast.zig");
 const ast_walk = @import("../ast_walk.zig");
@@ -8,106 +9,98 @@ const Type = @import("../bytecode.zig").Type;
 const TypeEnv = @import("TypeEnv.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
-const declarations = @import("declarations.zig");
-const lowering = @import("lowering.zig");
 const symbols = @import("symbols.zig");
 const statements = @import("statements.zig");
+const ValueUses = @import("ValueUses.zig");
 const Forward = @This();
 
 pub const State = union(enum) { idle, scanning: *Forward, active: *Forward };
 
 owner: *Compiler,
-build: lowering.Build,
-compiler: Compiler,
 entry: Context,
 next: usize = 0,
-inferred: std.AutoHashMapUnmanaged(u32, *Write) = .{},
-locals: std.AutoHashMapUnmanaged(usize, *Write) = .{},
+inferred: std.AutoHashMapUnmanaged(u32, *Statement) = .{},
+current: ?*Statement = null,
+source: *ast.Stmt = undefined,
+prior: TypeEnv.Map = .{},
+reads: TypeEnv.Map = .{},
+updates: std.AutoHashMapUnmanaged(TypeEnv.Key, void) = .{},
+invalidated: bool = false,
+uses: ValueUses,
 
-/// Accumulate only the lexical bindings used by a pending expression.
-/// A nested expression owns its declarations. Its enclosing writes only
-/// need facts about names defined before their own source ranges.
-pub const Capture = struct {
-    parent: ?*Capture,
-    position: usize,
-    inputs: Inputs = .{},
-
-    const Inputs = std.AutoHashMapUnmanaged(TypeEnv.Key, struct {
-        declaration: usize,
-        kind: Type,
-        source: ?*Write,
-        narrowing: ??*Proof,
-    });
-
-    pub fn bind(self: *Capture, context: *Context, binding: symbols.Binding) !void {
-        const key = TypeEnv.keyOf(binding);
-        const fact = context.type_env.narrowed.get(key);
-        if (!binding.local and fact == null) return;
-        const flow = context.compiler.forward.scanning;
-        var current: ?*Capture = self;
-        while (current) |scope| : (current = scope.parent) {
-            if (binding.local and binding.declaration >= scope.position) continue;
-            const slot = try scope.inputs.getOrPut(flow.build.syntax_allocator, key);
-            if (!slot.found_existing) slot.value_ptr.* = .{
-                .declaration = binding.declaration,
-                .kind = binding.symbol.kind,
-                .source = if (binding.local) flow.locals.get(binding.declaration) else null,
-                .narrowing = fact,
-            };
-        }
-    }
-};
-
-/// The query may reach a second, independent forward declaration. Keep
-/// the defining expression and scope, never a provisional type or a
-/// function signature index from the isolated compilation.
-const Write = struct {
-    value: *ast.Expr,
-    annotation: ?ast.Annotation,
+pub const Pending = struct {
     after: usize,
-    inputs: Capture.Inputs,
-    state: union(enum) { pending, resolving, resolved: Type } = .pending,
+    dependency: symbols.Dependency,
+};
 
-    fn resolve(self: *Write, owner: *Compiler, expected: ?Type) anyerror!Type {
-        switch (self.state) {
-            .pending => self.state = .resolving,
-            .resolving => return owner.fail(self.value.span, "cyclic type dependency in assignment", .{}),
-            .resolved => |kind| return kind,
-        }
-        const caller = owner.enterDeclaration(self.value.span.start);
-        defer caller.restore(owner);
-        const scratch = owner.build.syntax_allocator;
-        var context = Context.init(owner, true, false, .unit);
-        var inputs = self.inputs.iterator();
-        while (inputs.next()) |item| {
-            var key = item.key_ptr.*;
-            const input = item.value_ptr;
-            if (key.local) {
-                const kind = if (input.source) |write| try write.resolve(owner, null) else input.kind;
-                key.index = try context.temporary(kind, self.value.span);
-                try context.locals.put(scratch, input.declaration, .{ .kind = kind, .index = key.index });
+/// A probe is an entry body. All of its locals, nested expansion frames
+/// and first writes are private. Resolved results use the owner's types.
+pub const Statement = struct {
+    source: *ast.Stmt,
+    incoming: TypeEnv.Map,
+    state: enum { pending, resolving, complete } = .pending,
+    definitions: std.AutoHashMapUnmanaged(u32, Type) = .{},
+    outgoing: TypeEnv = .{},
+    waiting: ?symbols.Dependency = null,
+    availability: symbols.Availability = .{},
+    uses: ?*ValueUses = null,
+
+    fn resolve(self: *Statement, owner: *Compiler, index: u32) anyerror!void {
+        if (self.state == .resolving) return owner.fail(self.source.span, "cyclic type dependency in assignment", .{});
+        const additional = if (self.uses) |uses| try uses.request(index) else false;
+        if (self.state == .complete) {
+            if (!additional) {
+                const dep = self.waiting orelse return;
+                if (!dep.ready(owner)) return;
             }
-            if (input.narrowing) |proof| try context.type_env.narrowed.put(scratch, key, proof);
+            self.definitions.clearRetainingCapacity();
         }
-        const kind = if (self.annotation) |annotation|
-            try owner.typeOfInContext(&context, annotation)
-        else
-            try @import("specialize.zig").evalTypeOf(owner, &context, self.value, expected);
-        self.state = .{ .resolved = kind };
-        return kind;
+        self.state = .resolving;
+        const caller = owner.enterDeclaration(owner.declaration_point orelse self.source.span.start);
+        defer caller.restore(owner);
+        var inference: symbols.Inference = .{};
+        inference.begin(owner);
+        defer inference.end(owner, .independent);
+        var context = Context.init(owner, true, false, .unit);
+        context.type_only = true;
+        context.probe = self;
+        context.type_env.restore(try self.incoming.clone(owner.build.syntax_allocator));
+        const body = &[_]*ast.Stmt{self.source};
+        try symbols.collectLocals(owner, &context, body);
+        try statements.compileStatements(owner, &context, body);
+        self.outgoing = context.type_env;
+        self.waiting = inference.waiting;
+        self.availability = inference.availability;
+        self.state = .complete;
+    }
+
+    fn definition(self: *Statement, owner: *Compiler, index: u32, mandatory: bool) anyerror!Type {
+        try self.resolve(owner, index);
+        if (self.waiting) |dep| {
+            if (mandatory) return dep.unknown(owner);
+            dep.observe(owner);
+        }
+        try self.availability.reuse(owner);
+        return self.definitions.get(index) orelse return owner.fail(self.source.span, "unresolved assignment", .{});
     }
 };
 
-/// After a branch every surviving path must prove the value is present.
+/// Every surviving path must establish presence. A deferred proof names
+/// the binding at the exit of its statement, independent of its syntax.
 pub const Proof = union(enum) {
-    write: *Write,
+    write: struct { statement: *Statement, index: u32 },
     both: struct { left: *Proof, right: *Proof },
     known: bool,
 
     pub fn resolve(self: *Proof, owner: *Compiler, target: Type) anyerror!bool {
         const present = switch (self.*) {
             .known => |ok| return ok,
-            .write => |write| TypeEnv.present(try write.resolve(owner, target)),
+            .write => |write| blk: {
+                try write.statement.resolve(owner, write.index);
+                if (write.statement.waiting) |dep| return dep.unknown(owner);
+                const binding: symbols.Binding = .{ .local = false, .symbol = .{ .kind = target, .index = write.index } };
+                break :blk TypeEnv.present(try write.statement.outgoing.typeOf(owner, binding));
+            },
             .both => |pair| try pair.left.resolve(owner, target) and try pair.right.resolve(owner, target),
         };
         self.* = .{ .known = present };
@@ -131,80 +124,133 @@ pub fn observe(compiler: *Compiler, node: ast_walk.Node) void {
     compiler.first_flow = @min(compiler.first_flow, position);
 }
 
-/// Imported bytecode and the linked syntax are immutable. Local declaration
-/// slots, signature interning and template caches belong to this query only.
+/// The indexer borrows the module's declarations. Its entry context has a
+/// private flow environment and never publishes types, exports or code.
 fn start(owner: *Compiler) !*Forward {
     const scratch = owner.build.syntax_allocator;
     const flow = try scratch.create(Forward);
-    flow.* = .{ .owner = owner, .build = owner.build.*, .compiler = undefined, .entry = undefined };
-    const build = &flow.build;
-    build.allocator = scratch;
-    build.environments = try scratch.dupe(*symbols.Environment, build.environments);
-    build.function_types = try build.function_types.clone(scratch);
-    build.argument_names = .empty;
-    build.argument_bindings = .empty;
-    build.records = .empty;
-    const records = owner.build.records.items;
-    try build.records.appendSlice(scratch, records[0 .. records.len - owner.records.items.len]);
-    build.templates = .empty;
-    const templates = owner.build.templates.items;
-    for (templates[0 .. templates.len - owner.owner.templates.count()]) |template| {
-        try build.templates.append(scratch, .{ .module = template.module, .statement = template.statement });
-    }
-    const env = owner.owner;
-    const compiler = &flow.compiler;
-    compiler.* = try .init(scratch, owner.diagnostic, env.unit, env.module_index, build);
-    compiler.forward = .{ .scanning = flow };
-    compiler.owner.group_names = env.group_names;
-    try declarations.collect(compiler);
-    try symbols.collectGlobals(compiler, env.unit.script.statements);
-    flow.entry = try symbols.entryContext(compiler);
+    flow.* = .{ .owner = owner, .entry = undefined, .uses = .{ .allocator = scratch } };
     owner.forward = .{ .active = flow };
     return flow;
 }
 
-pub fn before(owner: *Compiler, pending: *symbols.GlobalAnnotation) anyerror!Context {
-    const flow = switch (owner.forward) {
+fn ensure(owner: *Compiler) !*Forward {
+    return switch (owner.forward) {
         .idle => try start(owner),
         .active => |flow| flow,
         .scanning => unreachable,
     };
+}
+
+/// A statement needs only incoming facts for globals it actually uses.
+/// Preserve the preceding state separately until all branches have joined.
+pub fn use(self: *Forward, binding: symbols.Binding) !void {
+    const key = TypeEnv.keyOf(binding);
+    const scratch = self.owner.build.syntax_allocator;
+    try self.updates.put(scratch, key, {});
+    if (self.prior.get(key)) |proof| try self.reads.put(scratch, key, proof);
+}
+
+fn advance(self: *Forward, point: usize) anyerror!void {
+    const owner = self.owner;
+    const scratch = owner.build.syntax_allocator;
     const script = owner.owner.unit.script.statements;
-    while (pending.scope == null and flow.next < script.len and script[flow.next].span.start < pending.start) {
-        const statement = script[flow.next];
-        flow.next += 1;
-        try statements.compileStatements(&flow.compiler, &flow.entry, &.{statement});
+    const caller = owner.enterDeclaration(point);
+    defer caller.restore(owner);
+    owner.forward = .{ .scanning = self };
+    defer owner.forward = .{ .active = self };
+    if (self.next == 0) {
+        self.entry = try symbols.entryContext(owner);
+        self.entry.uses = &self.uses;
     }
+    while (self.next < script.len and script[self.next].span.start < point) {
+        self.source = script[self.next];
+        self.next += 1;
+        self.current = null;
+        self.uses.reset();
+        self.invalidated = false;
+        self.updates.clearRetainingCapacity();
+        self.reads.clearRetainingCapacity();
+        try statements.compileStatements(owner, &self.entry, &.{self.source});
+        if (self.current) |stmt| {
+            stmt.uses = try self.uses.finish();
+            stmt.incoming = self.reads;
+            self.reads = .{};
+        }
+        if (self.invalidated) {
+            self.prior = try self.entry.type_env.globals(scratch);
+        } else {
+            var changes = self.updates.keyIterator();
+            while (changes.next()) |key| {
+                if (self.entry.type_env.narrowed.get(key.*)) |proof|
+                    try self.prior.put(scratch, key.*, proof)
+                else
+                    _ = self.prior.remove(key.*);
+            }
+        }
+    }
+}
+
+pub fn before(owner: *Compiler, pending: *symbols.GlobalAnnotation) anyerror!Context {
+    const flow = try ensure(owner);
+    if (pending.scope == null) try flow.advance(pending.start);
     var context = Context.init(owner, true, false, .unit);
-    context.type_env.restore(pending.scope orelse try flow.entry.type_env.globals(flow.build.syntax_allocator));
+    context.type_env.restore(pending.scope orelse try flow.entry.type_env.globals(owner.build.syntax_allocator));
     return context;
 }
 
-pub fn remember(self: *Forward, capture: Capture, binding: symbols.Binding, value: *ast.Expr, annotation: ?ast.Annotation, after: usize, initial: bool, actual: Type) !?*Proof {
+pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual: Type) !?*Proof {
     if (!initial and (TypeEnv.present(actual) or actual.is(.none))) return null;
-    const scratch = self.build.syntax_allocator;
-    const write = try scratch.create(Write);
-    write.* = .{ .value = value, .annotation = annotation, .after = after, .inputs = capture.inputs };
+    const scratch = self.owner.build.syntax_allocator;
+    if (self.current == null) {
+        const item = try scratch.create(Statement);
+        item.* = .{ .source = self.source, .incoming = .{} };
+        self.current = item;
+    }
     if (initial) {
-        if (binding.local)
-            try self.locals.put(scratch, binding.declaration, write)
-        else
-            try self.inferred.put(scratch, binding.symbol.index, write);
+        try self.inferred.put(scratch, binding.symbol.index, self.current.?);
         return null;
     }
     const proof = try scratch.create(Proof);
-    proof.* = .{ .write = write };
+    proof.* = .{ .write = .{ .statement = self.current.?, .index = binding.symbol.index } };
     return proof;
 }
 
 pub fn availableAfter(self: *Forward, index: u32) usize {
     const init = self.inferred.get(index) orelse return std.math.maxInt(usize);
-    return init.after;
+    return init.source.span.end;
 }
 
-pub fn inferredBefore(self: *Forward, use: symbols.Dependency, point: usize, mandatory: bool) anyerror!?Type {
-    const init = self.inferred.get(use.index) orelse return null;
-    if (init.after > point) return null;
-    if (self.owner.dependency) |scope| try scope.availability.record(self.build.syntax_allocator, use, init.after, mandatory);
-    return try init.resolve(self.owner, null);
+pub fn inferredBefore(self: *Forward, ref: symbols.Dependency, point: usize, mandatory: bool) anyerror!?Type {
+    const init = self.inferred.get(ref.index) orelse return null;
+    if (init.source.span.end > point) return null;
+    if (self.owner.dependency) |scope| try scope.availability.record(self.owner.build.syntax_allocator, ref, init.source.span.end, mandatory);
+    return try init.definition(self.owner, ref.index, mandatory);
+}
+
+pub fn revisit(owner: *Compiler, pending: Pending, index: u32, mandatory: bool) anyerror!Type {
+    const flow = try ensure(owner);
+    try flow.advance(pending.after);
+    const init = flow.inferred.get(index) orelse return pending.dependency.unknown(owner);
+    const kind = try init.definition(owner, index, mandatory);
+    if (init.waiting) |dep| {
+        owner.unfinished.getPtr(index).?.dependency = dep;
+    } else if (owner.declaration_point == null) {
+        // A future query can use the result before real lowering reaches
+        // its final dependency. Keep the original constraint until then.
+        const caller = owner.enter(owner.owner);
+        defer owner.environment = caller;
+        symbols.setGlobalType(owner, owner.global_names.items[index - owner.global_base], kind);
+        _ = owner.unfinished.remove(index);
+    }
+    return kind;
+}
+
+pub fn finish(owner: *Compiler) !void {
+    if (owner.unfinished.count() == 0) return;
+    for (0..owner.global_names.items.len) |i| {
+        const index = owner.global_base + @as(u32, @intCast(i));
+        const pending = owner.unfinished.get(index) orelse continue;
+        _ = try revisit(owner, pending, index, true);
+    }
 }
