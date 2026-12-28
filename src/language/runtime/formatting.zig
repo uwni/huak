@@ -7,7 +7,7 @@ const Type = types.Type;
 const Runtime = @import("../Runtime.zig");
 const conversions = @import("conversions.zig");
 const number = conversions.number;
-const numeric = conversions.numeric;
+const numeric = types.asNumber;
 
 /// Printing and the conversions int, float and str.
 pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {

@@ -81,7 +81,7 @@ fn invoke(self: *Machine, id: builtin.Id, args: []const Value, expected: types.T
     const core = try coreBuiltin(self, id, args);
     const value = core orelse host: {
         if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{builtin.signature(id).name});
-        break :host try failures.nativeValue(self, self.host.callBuiltin(self.arena.allocator(), id, args, self));
+        break :host try failures.nativeValue(self, self.native().callBuiltin(self.arena.allocator(), id, args, self));
     };
     if (validation.matchesScalar(&value, expected)) {
         try validation.checkScalar(self, value);

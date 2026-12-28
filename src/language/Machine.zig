@@ -252,10 +252,17 @@ pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
 fn runFrames(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     // Tasks and native callbacks may enter without preparing parameters.
     try validation.checkProgram(self);
-    const saved = self.inputs;
-    if (saved == .internal) self.inputs = .external;
-    defer self.inputs = saved;
+    const raw = self.inputs == .internal;
+    if (raw) self.inputs = .external;
+    defer if (raw) {
+        self.inputs = .internal;
+    };
     return interpreter.run(self, task);
+}
+
+pub fn native(self: *Machine) Host {
+    self.host.vtable.globals.expose(self);
+    return self.host;
 }
 
 /// Borrow the function and optional final argument for one synchronous
@@ -352,8 +359,7 @@ fn readParameters(self: *Machine, overrides: []const Override) Error!void {
             supplied = override.value;
             break;
         };
-        const value = if (supplied) |text| try validation.parseParameter(self, parameter.*, text) else parameter.default orelse return self.fail("required parameter '{s}' is missing", .{parameter.name});
-        self.globals[parameter.global] = try validation.coerceExternal(self, value, parameter.kind);
+        self.globals[parameter.global] = try validation.parameterValue(self, parameter.*, supplied);
         self.initialized[parameter.global] = true;
     }
     self.parameters_prepared = true;

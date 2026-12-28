@@ -54,12 +54,16 @@ pub fn errorMessage(self: Host) []const u8 {
 /// when the signature does not receive a Machine. A VM-only implementation
 /// publishes through checked stores, including during synchronous re-entry.
 /// Both kinds of host must return fully valid values to the VM.
-pub const GlobalAccess = enum { direct, vm };
+pub const GlobalAccess = enum {
+    direct,
+    vm,
 
-pub fn globalAccess(self: Host) GlobalAccess {
-    if (self.tasks) |tasks| if (tasks.vtable.globals == .direct) return .direct;
-    return self.vtable.globals;
-}
+    /// A registered callback has no effects before its first invocation.
+    /// Revoke the proof before a writer can re-enter the interpreter.
+    pub fn expose(access: GlobalAccess, machine: *Machine) void {
+        if (access == .direct) machine.inputs = .external;
+    }
+};
 
 pub const VTable = struct {
     globals: GlobalAccess = .direct,
@@ -92,6 +96,7 @@ pub const Tasks = struct {
     vtable: *const Tasks.VTable,
 
     pub inline fn dispatch(self: Tasks, machine: *Machine, region: *const bytecode.TaskRegion) Error!bool {
+        self.vtable.globals.expose(machine);
         return self.vtable.dispatch(self.ptr, machine, region);
     }
 

@@ -24,13 +24,16 @@ fn endpoint(value: f64) Value {
 
 pub fn analyze(self: *Machine, comptime id: builtin.Id, args: builtin.Arguments(id)) Machine.Error!Value {
     const name = if (id == .expr_solve) "expr.solve" else if (id == .expr_roots) "expr.roots" else "expr.partition";
-    const low = args.low.number;
-    const high = args.high.number;
+    const low = types.asNumber(args.low) catch unreachable;
+    const high = types.asNumber(args.high) catch unreachable;
     if (low > high) return self.fail(name ++ " requires low <= high", .{});
     const query: analysis.Query = if (id == .expr_solve) .solve else if (id == .expr_roots) .roots else blk: {
         if (args.ymin == null and args.ymax == null) break :blk .{ .partition = null };
-        if (args.ymin == null or args.ymax == null or args.ymin.?.number > args.ymax.?.number) return self.fail("expr.partition requires both ymin and ymax with ymin <= ymax", .{});
-        break :blk .{ .partition = .{ .low = args.ymin.?.number, .high = args.ymax.?.number } };
+        const message = "expr.partition requires both ymin and ymax with ymin <= ymax";
+        const min = types.asNumber(args.ymin orelse return self.fail(message, .{})) catch unreachable;
+        const max = types.asNumber(args.ymax orelse return self.fail(message, .{})) catch unreachable;
+        if (min > max) return self.fail(message, .{});
+        break :blk .{ .partition = .{ .low = min, .high = max } };
     };
     const func = args.f.function;
     const target = func.target();

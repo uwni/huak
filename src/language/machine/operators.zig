@@ -71,7 +71,7 @@ fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Erro
     if (self.host.vtable.binary == null) return self.fail("operator {s} requires a host for these operands", .{@tagName(op)});
     try validation.checkInput(self, left);
     try validation.checkInput(self, right);
-    return Result.fromHost(self, self.host.binary(self.arena.allocator(), op, left, right));
+    return Result.fromHost(self, self.native().binary(self.arena.allocator(), op, left, right));
 }
 
 pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {

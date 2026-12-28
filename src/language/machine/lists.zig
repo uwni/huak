@@ -63,7 +63,7 @@ pub fn literal(self: *Machine, items: []const Value) Error!Value {
 }
 
 fn checkFiniteItems(self: *Machine, items: []const Value) Error!void {
-    for (items) |item| try validation.checkFinite(self, item);
+    for (items) |item| try validation.checkInput(self, item);
 }
 
 /// Graph construction has no owner until every cyclic node has

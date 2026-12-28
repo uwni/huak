@@ -311,6 +311,14 @@ pub fn ownedList(arena: std.mem.Allocator, comptime tag: ?std.meta.Tag(Value), i
 pub fn fromQuantity(quantity: units.Quantity) Value {
     return if (quantity.dimension.eql(.scalar)) .{ .number = quantity.value } else .{ .quantity = quantity };
 }
+/// A native consumer needs the magnitude. The original tag is observable
+/// through script operators and callbacks and must survive in its slot.
+pub fn asNumber(value: Value) error{TypeMismatch}!f64 {
+    const q = try asQuantity(value);
+    if (!q.dimension.eql(.scalar)) return error.TypeMismatch;
+    return q.value;
+}
+
 pub fn asQuantity(value: Value) error{TypeMismatch}!units.Quantity {
     return switch (value) {
         inline .int, .number, .quantity => |v| scalarQuantity(v),

@@ -75,8 +75,9 @@ checked once at entry. A nonfinite constant still fails only if reached,
 at the charged load. Host results, external arguments and public equality
 operands receive full validation.
 
-Host and task callbacks default to direct global access. Consumers then
-check inputs even on matching ownership. A table may declare `globals = .vm`
+Host and task callbacks default to direct global access. At the first
+such invocation the VM revokes its input proofs before any re-entry.
+Consumers then check inputs even on matching ownership. A table may declare `globals = .vm`
 only if every write uses VM stores, including during re-entry. With finite
 inputs such executions reuse producer checks on copies and conversions.
 With preloaded graphs they instead check borrowed values on use. Prepared

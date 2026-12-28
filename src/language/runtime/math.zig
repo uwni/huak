@@ -10,7 +10,7 @@ const Value = types.Value;
 const conversions = @import("conversions.zig");
 const angular = conversions.angular;
 const number = conversions.number;
-const numeric = conversions.numeric;
+const numeric = types.asNumber;
 
 /// The math namespace and vectors.
 pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {

@@ -26,7 +26,6 @@ pub const Inputs = enum {
     external,
 
     pub fn entry(self: *Machine) Error!Inputs {
-        if (self.host.globalAccess() == .direct) return .external;
         var inputs: Inputs = .finite;
         for (self.initialized, self.globals) |present, value| {
             if (!present) continue;
@@ -73,7 +72,13 @@ pub fn checkProgram(self: *Machine) Error!void {
     self.program_state = if (verified) .verified else .check_on_use;
 }
 
-pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []const u8) Error!Value {
+pub fn parameterValue(self: *Machine, parameter: bytecode.Parameter, supplied: ?[]const u8) Error!Value {
+    if (supplied) |text| return coerceValidated(self, try parseParameter(self, parameter, text), parameter.kind);
+    const value = parameter.default orelse return self.fail("required parameter '{s}' is missing", .{parameter.name});
+    return coerceExternal(self, value, parameter.kind);
+}
+
+fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []const u8) Error!Value {
     if (!parameter.kind.isCliParameter()) return self.fail("parameter '{s}' has an unsupported CLI type", .{parameter.name});
     return switch (parameter.kind.builtinKind().?) {
         .int => .{ .int = std.fmt.parseInt(i64, text, 10) catch return self.fail("parameter '{s}' must be int", .{parameter.name}) },
@@ -140,7 +145,7 @@ pub fn convert(self: *Machine, value: Value, mode: bytecode.Instruction.Mode) Er
         .to_length, .to_angle => blk: {
             // The conversion rule accepts a unitless value. A host can
             // represent that value using a quantity with no dimensions.
-            const x = if (value == .quantity) value.quantity.value else try magnitude(self, value);
+            const x = try magnitude(self, value);
             break :blk .{ .quantity = if (mode == .to_length) units.fromPoints(x) else .{ .value = x, .dimension = .rotation } };
         },
         else => unreachable,
@@ -384,16 +389,12 @@ pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
 }
 
 fn magnitude(self: *Machine, value: Value) Error!f64 {
-    return switch (value) {
-        .int => |integer| @as(f64, @floatFromInt(integer)),
-        .number => |float| float,
-        else => return self.fail("expected a number, received {f}", .{self.program.fmtType(value.valueType())}),
-    };
+    return types.asNumber(value) catch self.fail("expected a number, received {f}", .{self.program.fmtType(value.valueType())});
 }
 
 pub fn number(self: *Machine, value: Value) Error!f64 {
     const result = try magnitude(self, value);
-    if (!std.math.isFinite(result)) return self.fail("number must be finite", .{});
+    if (self.inputs != .finite and !std.math.isFinite(result)) return self.fail("number must be finite", .{});
     return result;
 }
 

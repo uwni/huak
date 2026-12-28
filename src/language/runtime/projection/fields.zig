@@ -138,7 +138,7 @@ pub const ScriptField = struct {
     fn at(self: *ScriptField, p: shading.Vec3, n: shading.Vec3) !f64 {
         const args = [_]Value{ .{ .vec3 = try types.Vec3.fromPoints(p, units.Dimension.distance) }, .{ .vec3 = .{ .x = n[0], .y = n[1], .z = n[2] } } };
         const result = try self.callback.invoke(&args);
-        const number = convert.numeric(result) catch return error.FieldMustReturnNumber;
+        const number = types.asNumber(result) catch return error.FieldMustReturnNumber;
         if (!std.math.isFinite(number)) return error.NonFinite;
         return number;
     }

@@ -23,7 +23,7 @@ pub const Parametric = struct {
     argument: Machine.Callback,
 
     pub fn parameter(self: Parametric, input: geometry.Point) !f64 {
-        return @import("conversions.zig").numeric(try self.argument.invoke(&.{.{ .vec2 = types.Vec2.fromPoint(input) }}));
+        return types.asNumber(try self.argument.invoke(&.{.{ .vec2 = types.Vec2.fromPoint(input) }}));
     }
 
     pub fn point(self: Parametric, t: f64) !geometry.Point {

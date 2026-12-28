@@ -92,20 +92,22 @@ pub fn initializeRange(self: *Machine, start: Value, stop: Value, step: Value) E
             var quantity = types.asQuantity(value.*) catch return self.fail("range bounds and step must be numeric", .{});
             if (quantity.dimension.eql(.scalar) and quantity.value == 0) quantity.dimension = dimension;
             if (!quantity.dimension.eql(dimension)) return self.fail("range bounds and step require compatible dimensions", .{});
-            _ = quantity.checked() catch |err| return failures.numericFailure(self, err);
+            if (self.inputs != .finite) _ = quantity.checked() catch |err| return failures.numericFailure(self, err);
             value.* = types.fromQuantity(quantity);
         }
         if ((types.asQuantity(values[2]) catch unreachable).value == 0) return self.fail("range step must not be zero", .{});
         return values;
     }
     // Validate even an empty range before its first comparison or body.
-    _ = try validation.number(self, start);
-    _ = try validation.number(self, stop);
-    if (try validation.number(self, step) == 0) return self.fail("range step must not be zero", .{});
-    if (start == .number or stop == .number or step == .number) {
-        return .{ try validation.coerce(self, start, .number), try validation.coerce(self, stop, .number), try validation.coerce(self, step, .number) };
+    if (start == .int and stop == .int and step == .int) {
+        if (step.int == 0) return self.fail("range step must not be zero", .{});
+        return .{ start, stop, step };
     }
-    return .{ start, stop, step };
+    const low = try validation.number(self, start);
+    const high = try validation.number(self, stop);
+    const stride = try validation.number(self, step);
+    if (stride == 0) return self.fail("range step must not be zero", .{});
+    return .{ .{ .number = low }, .{ .number = high }, .{ .number = stride } };
 }
 
 /// A hint may ignore a changed length. Only entry and advance diagnose it.

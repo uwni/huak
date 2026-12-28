@@ -22,7 +22,7 @@ pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Valu
     if (object.vectorField(name)) |component| return .{ .local = component };
     if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
     try validation.checkInput(self, object);
-    return Result.fromHost(self, self.host.field(self.arena.allocator(), object, name));
+    return Result.fromHost(self, self.native().field(self.arena.allocator(), object, name));
 }
 
 /// Writes a field of a record this execution owns.

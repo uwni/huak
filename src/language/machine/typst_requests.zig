@@ -89,7 +89,7 @@ fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const
     const operands = instruction.typstCaptures();
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
-    return failures.nativeValue(self, self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }));
+    return failures.nativeValue(self, self.native().typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }));
 }
 
 /// The font metrics of the text style that typ content starts in under the
@@ -99,7 +99,7 @@ fn textMetrics(self: *Machine, args: []const Value) Error!Value {
     const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
     if (captured.bindings.len != 0) return self.fail("invalid Typst capture operands", .{});
-    return failures.nativeValue(self, self.host.typstMetrics(self.arena.allocator(), captured.shows));
+    return failures.nativeValue(self, self.native().typstMetrics(self.arena.allocator(), captured.shows));
 }
 
 /// Makes a typ.module value from its code and captured bindings.
@@ -114,7 +114,7 @@ fn createModule(self: *Machine, instruction: bytecode.Instruction, args: []const
     if (captured.shows.len != 0) return self.fail("invalid Typst capture operands", .{});
     const location = self.cursor.location(self.program);
     const origin = typstOrigin(self, location.module, location.span.start);
-    return failures.nativeValue(self, self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }));
+    return failures.nativeValue(self, self.native().typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }));
 }
 
 const TextAssignment = struct {
@@ -244,7 +244,7 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Fu
     var completed = count;
     var failed_index = count;
     var cause: ?anyerror = null;
-    if (self.host.typesetBatch(self.arena.allocator(), requests[0..count], values[0..count], &diagnostic)) {
+    if (self.native().typesetBatch(self.arena.allocator(), requests[0..count], values[0..count], &diagnostic)) {
         // A success that hid a failed callback supplies no reliable prefix.
         try self.checkFailure();
     } else |err| {

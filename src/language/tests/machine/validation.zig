@@ -135,7 +135,7 @@ test "a preloaded graph does not make length queries on a growing local column r
     const calls = @import("../../machine/builtin_calls.zig");
     var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{"input"}, &.{.list});
     defer program.deinit();
-    var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    var vm = try Machine.init(std.testing.allocator, &program, .{ .vtable = &.{} }, .{});
     defer vm.deinit();
     const supplied = try lists.makeList(&vm, &.{.{ .number = 2 }});
     vm.globals[0] = supplied;

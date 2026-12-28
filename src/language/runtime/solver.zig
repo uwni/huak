@@ -8,7 +8,7 @@ const Runtime = @import("../Runtime.zig");
 const conversions = @import("conversions.zig");
 const checkedIndex = conversions.checkedIndex;
 const number = conversions.number;
-const numeric = conversions.numeric;
+const numeric = types.asNumber;
 
 pub const Linear = struct { owner: ?usize, expression: constraints.LinearExpr };
 

@@ -101,6 +101,34 @@ test "host writes to globals invalidate scalar proofs in script and nested callb
     }
 }
 
+test "a direct callback can replace a global with a graph carrying the current identity" {
+    const compiler = @import("../../compiler.zig");
+    const builtin = @import("../../builtin.zig");
+    const Host = struct {
+        fn replace(_: ?*anyopaque, _: std.mem.Allocator, id: builtin.Id, _: []const Value, vm: ?*Machine) !Value {
+            if (id != .print) return error.UnexpectedBuiltin;
+            const machine = vm.?;
+            const arena = machine.arena.allocator();
+            const values = try arena.dupe(f64, &.{std.math.nan(f64)});
+            const column = try bc.types.ownedList(arena, .number, values);
+            column.list.owned.owner = machine.identity;
+            machine.globals[0] = column;
+            return .unit;
+        }
+    };
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        const source = "xs:=[1.0]; print(\"change\"); size:=len(xs)";
+        var program = try compiler.compile(t.allocator, source, "replace.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{ .vtable = &.{ .callBuiltin = Host.replace } }, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+        try t.expect(vm.getGlobal("size") == null);
+    }
+}
+
 test "all ordered numeric modes read both payloads before overwriting the right register" {
     const Form = struct {
         kind: I.Scalar,
@@ -230,6 +258,40 @@ test "a fabricated unit result cannot change arithmetic in supplied bytecode" {
     defer vm.deinit();
     _ = try vm.execute(&.{});
     try t.expectEqual(units.Quantity{ .value = 16, .dimension = .{ .length = 2 } }, vm.getGlobal("out").?.quantity);
+}
+
+test "symbolic queries accept dimensionless quantities without changing the caller's tag" {
+    const compiler = @import("../../compiler.zig");
+    const source =
+        \\import expr
+        \\fn f(x:float)->float x end
+        \\fn positive(x:float)->bool x > 0 end
+        \\fn sample(lo:float, hi:float)->list
+        \\    roots:=expr.roots(f,lo,hi)["intervals"]
+        \\    above:=expr.solve(positive,lo,hi)["intervals"]
+        \\    pieces:=expr.partition(f,lo,hi,ymin:lo,ymax:hi)["pieces"]
+        \\    return [roots[0]["low"],above[0]["high"],pieces[0]["low"],-lo]
+        \\end
+        \\probe:=sample
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = compiler.compile(t.allocator, source, "bounds.huak", .{ .optimize = optimize }, &diagnostic) catch |err| {
+            if (diagnostic) |d| std.debug.print("{s}\n", .{d.text()});
+            return err;
+        };
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        const samples = (try vm.invokeFunction(vm.getGlobal("probe").?, &.{
+            .{ .quantity = .{ .value = -1 } }, .{ .quantity = .{ .value = 1 } },
+        })).list;
+        try t.expectEqual(0, samples.get(0).number);
+        try t.expectEqual(1, samples.get(1).number);
+        try t.expectEqual(-1, samples.get(2).number);
+        try t.expectEqual(units.Quantity{ .value = 1 }, samples.get(3).quantity);
+    }
 }
 
 test "unit specialization checks stale hints and matches dynamic arithmetic" {

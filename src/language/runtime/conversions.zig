@@ -122,14 +122,6 @@ pub fn checkedIndex(v: Value, kind: types.Builtin, count: usize) !usize {
     return v.handle.index;
 }
 
-pub fn numeric(v: Value) !f64 {
-    return switch (v) {
-        .int => |x| @floatFromInt(x),
-        .number => |x| x,
-        else => error.TypeMismatch,
-    };
-}
-
 pub fn number(v: f64) !Value {
     if (!std.math.isFinite(v)) return error.NonFinite;
     return .{ .number = v };
@@ -141,7 +133,7 @@ pub fn lengthResult(v: f64) !Value {
 }
 
 pub fn lengthPoints(v: Value) !f64 {
-    return if (v == .quantity) units.toPoints(v.quantity) else numeric(v);
+    return if (v == .quantity) units.toPoints(v.quantity) else types.asNumber(v);
 }
 
 /// Native points for a list of lengths, in one allocation owned by the caller.
@@ -158,7 +150,7 @@ pub fn angular(v: Value) !f64 {
         _ = try v.quantity.checked();
         return v.quantity.value;
     }
-    return numeric(v);
+    return types.asNumber(v);
 }
 
 pub fn vector(v: Value) !types.Vec2 {
@@ -196,6 +188,9 @@ test "native geometry converts physical lengths while vector arithmetic retains 
     var runtime = try Runtime.init(a, a, &unused_library, .{});
     defer runtime.deinit();
     const cm: Value = .{ .quantity = try units.applyUnit(1, .cm) };
+    const scalar: Value = .{ .quantity = .{ .value = 2.5 } };
+    try std.testing.expectEqual(2, (try builtin_calls.invoke(&runtime, a, .floor, &.{scalar})).number);
+    try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, a, .floor, &.{cm}));
     const centre = try numeric_ops.makeVec2(cm, .{ .int = 0 });
     const canvas = try builtin_calls.invoke(&runtime, a, .picture, &.{ cm, cm });
     try std.testing.expectApproxEqAbs(@as(f64, 720.0 / 25.4), (try testOwner(canvas).scene.settings(canvas.object.index)).size.?.x, 1e-12);
