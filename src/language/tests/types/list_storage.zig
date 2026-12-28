@@ -106,6 +106,39 @@ test "list storage preserves preallocated capacity and promotes across view temp
     try std.testing.expectEqual(@as(f64, 4.5), prealloc.get(3).number);
 }
 
+test "mixed batches use the known size and keep tags across promotion and relocation" {
+    const t = std.testing;
+    var counter = t.FailingAllocator.init(t.allocator, .{ .resize_fail_index = 0 });
+    const a = counter.allocator();
+    const items = [_]Value{ .{ .int = std.math.maxInt(i64) }, .{ .number = -0.0 } };
+    var owned: List.Owned = .{};
+    defer owned.values.deinit(a);
+    try owned.values.appendList(a, .{ .view = &items });
+    try t.expectEqual(items.len, owned.values.column.mixed.capacity);
+
+    var clone: Storage = .{};
+    defer clone.deinit(a);
+    const alias: List = .{ .owned = &owned };
+    try clone.appendList(a, alias);
+    try t.expectEqual(items.len, clone.column.mixed.capacity);
+    const before = counter.allocations;
+    try owned.values.appendList(a, alias);
+    try t.expectEqual(before + 1, counter.allocations);
+    try t.expectEqual(4, alias.len());
+    try t.expectEqual(std.math.maxInt(i64), alias.get(2).int);
+    try t.expect(std.math.signbit(alias.get(3).number));
+    try t.expectEqual(items.len, clone.len());
+
+    var typed: Storage = .{};
+    defer typed.deinit(a);
+    try typed.append(a, .{ .boolean = true });
+    try typed.appendList(a, alias);
+    try t.expectEqual(5, typed.column.mixed.capacity);
+    try t.expect(typed.get(0).boolean);
+    try t.expectEqual(items[0].int, typed.get(1).int);
+    try t.expect(std.math.signbit(typed.get(4).number));
+}
+
 test "list storage OOM leaves original homogeneous and mixed contents intact" {
     const a = std.testing.allocator;
 

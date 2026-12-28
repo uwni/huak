@@ -128,17 +128,21 @@ pub fn sliceCopy(self: *const Storage, a: Allocator, selection: Selection) Alloc
     }
 }
 
+fn appendBoxed(self: *const Storage, values: *std.ArrayList(Value)) void {
+    switch (self.column) {
+        .mixed => |items| values.appendSliceAssumeCapacity(items.items),
+        inline else => |items, kind| for (items.items) |item| {
+            values.appendAssumeCapacity(@unionInit(Value, @tagName(kind), item));
+        },
+    }
+}
+
 /// Reserve the complete result before replacing the old column. Appending a
 /// different tag or storing it by index can fail only before publication.
 fn promote(self: *Storage, a: Allocator, extra: usize) Allocator.Error!void {
     const count = std.math.add(usize, self.len(), extra) catch return error.OutOfMemory;
     var values = try std.ArrayList(Value).initCapacity(a, count);
-    switch (self.column) {
-        .mixed => unreachable,
-        inline else => |items, kind| for (items.items) |item| {
-            values.appendAssumeCapacity(@unionInit(Value, @tagName(kind), item));
-        },
-    }
+    self.appendBoxed(&values);
     self.deinit(a);
     self.* = .{ .column = .{ .mixed = values } };
 }
@@ -209,29 +213,6 @@ pub fn growAppend(self: *Storage, a: Allocator, value: Value, remaining: ?usize)
     }
 }
 
-fn appendListAssumeCapacity(self: *Storage, input: List, incoming: Kind) void {
-    switch (self.column) {
-        inline else => |*items, kind| {
-            if (input.storage()) |src| {
-                if (incoming == kind) {
-                    items.appendSliceAssumeCapacity(@field(src.column, @tagName(kind)).items);
-                } else if (kind == .mixed) {
-                    switch (src.column) {
-                        .mixed => unreachable,
-                        inline else => |src_items, src_kind| for (src_items.items) |item| {
-                            items.appendAssumeCapacity(@unionInit(Value, @tagName(src_kind), item));
-                        },
-                    }
-                } else unreachable;
-            } else if (kind == .mixed) {
-                items.appendSliceAssumeCapacity(input.view);
-            } else {
-                for (input.view) |value| items.appendAssumeCapacity(@field(value, @tagName(kind)));
-            }
-        },
-    }
-}
-
 /// List inputs keep a reference to the shared header. Reacquire their
 /// payload *after* reserving space so self-append survives relocation.
 pub fn appendList(self: *Storage, a: Allocator, input: List) Allocator.Error!void {
@@ -243,19 +224,34 @@ pub fn appendList(self: *Storage, a: Allocator, input: List) Allocator.Error!voi
         if (self.len() == 0) return self.growAppend(a, item, 1);
         return self.append(a, item);
     }
-    const incoming = inputKind(input);
-    if (self.len() == 0 and self.column != incoming) {
-        var next = try initCapacity(a, incoming, n);
-        next.appendListAssumeCapacity(input, incoming);
-        self.deinit(a);
-        self.* = next;
-        return;
-    }
-    if (self.column != .mixed and self.column != incoming) try self.promote(a, n);
-    switch (self.column) {
+    if (self.len() == 0) {
+        // A fresh mixed column has the same tag as the empty default.
+        // The batch already determines its size, just as for a typed column.
+        const incoming = inputKind(input);
+        const capacity = switch (self.column) {
+            inline else => |items| items.capacity,
+        };
+        if (self.column != incoming or capacity < n) {
+            const next = try initCapacity(a, incoming, n);
+            self.deinit(a);
+            self.* = next;
+        }
+    } else if (self.column != .mixed and self.column != inputKind(input)) {
+        try self.promote(a, n);
+    } else switch (self.column) {
         inline else => |*items| try items.ensureUnusedCapacity(a, n),
     }
-    self.appendListAssumeCapacity(input, incoming);
+    switch (self.column) {
+        .mixed => |*items| if (input.storage()) |src|
+            src.appendBoxed(items)
+        else
+            items.appendSliceAssumeCapacity(input.view),
+        inline else => |*items, kind| if (input.storage()) |src| {
+            items.appendSliceAssumeCapacity(@field(src.column, @tagName(kind)).items);
+        } else {
+            for (input.view) |value| items.appendAssumeCapacity(@field(value, @tagName(kind)));
+        },
+    }
 }
 
 test {

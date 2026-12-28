@@ -19,6 +19,12 @@ contents. Integer precision, signed zero and dimensional payloads
 survive either representation. Reading a template still materializes
 it before it can become a mutable child.
 
+`List.storage()` lets a consumer borrow the current column, as in
+[list equality](../src/language/machine/operators.zig). After checking the
+column tag, it can read `column.int.items` or `column.number.items` directly.
+An alias can replace the column even without changing its length. A reader
+must reacquire it after a possible mutation or host callback.
+
 ## Comprehensions and allocation
 
 Each element has one `list_collect` instruction at the element's source
@@ -56,12 +62,19 @@ buffer. The actual first value chooses the payload type. The first
 append with a different tag reserves exactly `n + 1` mixed slots
 before publishing the new column. This promotion happens at most once.
 
+A complete first batch has a known length. Fresh lists allocate that many
+slots even when a mixed input matches the default empty column's tag.
+Further appends to a mixed column skip the input tag scan. Promotion and
+appending a typed column to a mixed list share one boxing loop. Self-append
+reads through the shared header after reserving the destination.
+
 ## Copies and external values
 
-Flat immutable templates acquire fresh mutable columns at the script
-boundary. A shallow copy can reuse that fresh node when it cannot
-contain a reference back to itself. Nested graphs and ownerless host
-allocations keep the separate shallow-copy step. A selected slice uses
+A shallow copy of a read-only list with no template children needs one
+fresh outer node. This includes mixed lists and lists that already hold
+runtime references. Nested templates may refer back to their materialized
+root, and ownerless host nodes can be claimed in place. Both cases keep
+the separate shallow-copy step. A selected slice uses
 the same checked sequence of indices for foreign validation and copying.
 A single selected element needs no stride conversion. This matters
 on wasm32, where either sign of an i64 stride can exceed usize.
@@ -71,6 +84,11 @@ The VM still checks the actual descriptor, field count, slot and name
 for external programs and pooled strings. Initial fields and later
 assignments follow the same scalar and dynamic coercions as local
 stores. Host results always pass external validation.
+
+Binding a validated node owned by this execution to its exact type or
+`any` keeps the original reference. Other bindings still check for
+templates and conversions. A direct host writer invalidates the ownership
+proof even for a node carrying the current execution's identity.
 
 Dictionary updates use one `getOrPut` operation. A new entry owns a
 copy of its key bytes. Failure to allocate those bytes undoes the
@@ -89,7 +107,17 @@ See the [collection tests](../src/language/tests/machine/collections.zig),
 [slice tests](../src/language/tests/machine/slices.zig) and
 [formatting tests](../src/language/runtime/formatting.zig).
 
-## Measurements
+## Work after the call changes
+
+The dispatch probe at `a8edbcb` counted 100,000 `list_collect` operations,
+100,000 indexed reads and 100,000 indexed writes in [list](vm/list.huak).
+In [record](vm/record.huak) it counted 50,000 constructions, 200,000 field
+reads and 50,000 field writes, all field operations using declared slots.
+Repeated execution samples showed both bindings of each record reaching
+the general conversion path. The ownership check above covers these two
+bindings while retaining the descriptor and field checks at access time.
+
+## Earlier measurements at `8db3a46`
 
 Sampling a ReleaseFast build at `52da3d7` pointed to two different
 costs. Reading the current list element repeatedly switched on its
@@ -99,7 +127,7 @@ the active path only for aggregates. Record construction and field
 writes use the same scalar checks as local stores. A matching scalar
 no longer needs a stack frame large enough to materialize a graph.
 
-The [benchmark](vm.md) compared `1b06e09` with this change using Zig
+The [benchmark](vm.md) compared `1b06e09` with `8db3a46` using Zig
 0.17.1 ReleaseFast on aarch64 macOS with bytecode optimization enabled.
 For each input, four runs per build in separate processes yielded 28
 timed samples per build after warmup. The table gives sample medians.

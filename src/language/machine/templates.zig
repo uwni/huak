@@ -27,29 +27,34 @@ pub fn materialize(self: *Machine, value: Value) Error!Value {
 /// Read-only `.view` lists are cloned into execution storage; freshly built
 /// ownerless `List.Owned` nodes (allocated on `self.arena`) are claimed in place.
 pub fn materializeValidated(self: *Machine, value: Value) Error!Value {
+    if (value == .list) return materializeList(self, value.list, .bind);
     if (!isTemplate(value)) return value;
-    if (value == .list) {
-        const items = value.list;
-        const may_nest = if (items.storage()) |stored| stored.mayContainTemplate() else true;
-        var nested = false;
-        if (may_nest) {
-            for (0..items.len()) |i| if (isTemplate(items.get(i))) {
-                nested = true;
-                break;
-            };
-        }
-        if (!nested) switch (value.list) {
-            .view, .template => {
-                const copy = try lists.allocateList(self, items);
-                copy.list.owned.owner = self.identity;
-                return copy;
-            },
-            .owned => |storage| {
-                storage.owner = self.identity;
-                return value;
-            },
-        };
+    return materializeRoot(self, value);
+}
+
+fn hasTemplateChildren(list: types.List) bool {
+    if (list.storage()) |stored| if (!stored.mayContainTemplate()) return false;
+    for (0..list.len()) |i| if (isTemplate(list.get(i))) return true;
+    return false;
+}
+
+/// A validated view with no template children needs just one fresh node,
+/// even for copy(). A nested graph may refer back to its materialized root,
+/// so a shallow copy must keep that root separate.
+pub fn materializeList(self: *Machine, list: types.List, mode: enum { bind, copy }) Error!Value {
+    var value: Value = .{ .list = list };
+    if (isTemplate(value)) {
+        if (hasTemplateChildren(list)) {
+            value = try materializeRoot(self, value);
+        } else if (list == .owned) list.owned.owner = self.identity;
     }
+    if (mode == .bind and value.list == .owned) return value;
+    const result = try lists.allocateList(self, value.list);
+    result.list.owned.owner = self.identity;
+    return result;
+}
+
+fn materializeRoot(self: *Machine, value: Value) Error!Value {
     var seen: std.AutoHashMapUnmanaged(SequenceKey, Value) = .empty;
     defer seen.deinit(self.gpa);
     const result = try materializeGraph(self, value, &seen, 0);

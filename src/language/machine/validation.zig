@@ -1,4 +1,4 @@
-//! Checking values against declared types: finite and ownership validation of graphs, coercion, typed reads and parameter text.
+//! Graph validation, coercion, typed reads and parameter text.
 const std = @import("std");
 const units = @import("drawing").units;
 const bytecode = @import("../bytecode.zig");
@@ -15,10 +15,8 @@ const SequenceKey = templates.SequenceKey;
 
 pub const ProgramState = enum { unchecked, verified, check_on_use };
 
-/// Internal helpers accept VM-owned graphs, but may receive unchecked
-/// numeric arguments. Running code either has a closed set of producers or
-/// can see raw host writes. Check the latter at the consuming instruction
-/// so copying, indexing or dropping a value cannot move a diagnostic.
+/// Internal helpers may receive unchecked numbers. Check raw host writes
+/// at the consuming instruction so copies and reads cannot move a diagnostic.
 pub const Inputs = enum {
     internal,
     finite,
@@ -181,6 +179,9 @@ noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: 
 }
 
 pub fn bind(self: *Machine, value: Value, expected: Type) Error!Value {
+    // A validated runtime node is already materialized. Binding its exact
+    // type or any preserves both the representation and the shared identity.
+    if (ownsValidated(self, value) and (expected.is(.any) or expected.eql(value.valueType()))) return value;
     if (templates.isTemplate(value)) return coerceValidated(self, try templates.materialize(self, value), expected);
     return coerce(self, value, expected);
 }

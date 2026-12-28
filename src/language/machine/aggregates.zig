@@ -45,17 +45,9 @@ pub fn writeField(self: *Machine, instruction: bytecode.Instruction, object: Val
 /// The builtin adapter checked the graph. A new outer container
 /// retains its children's runtime identities.
 pub fn copyValidated(self: *Machine, input: Value) Error!Value {
+    if (input == .list) return templates.materializeList(self, input.list, .copy);
     const value = try templates.materializeValidated(self, input);
     switch (value) {
-        .list => |list| {
-            // A flat immutable template just acquired a fresh outer node.
-            // Nested graphs might point back at that node, and owned hosts
-            // can be claimed in place. Those still need a shallow copy.
-            if (input.list != .owned and !list.owned.values.mayContainTemplate()) return value;
-            const result = try lists.allocateList(self, list);
-            result.list.owned.owner = self.identity;
-            return result;
-        },
         .dict => |dict| {
             const result = try allocateDict(self, dict.entries.count());
             for (dict.entries.keys(), dict.entries.values()) |key, item| {

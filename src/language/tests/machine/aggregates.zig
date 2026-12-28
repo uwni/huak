@@ -134,7 +134,8 @@ test "aggregate VM nominal struct field typing and static slots" {
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 9), machine.getGlobal("result").?.int);
     const state = machine.getGlobal("state").?;
-    const alias = state;
+    const alias = try validation.assign(&machine, .tagged, state, Type.record(0));
+    try std.testing.expectEqual(alias.record, (try validation.bind(&machine, state, .any)).record);
     alias.record.fields[0] = .{ .int = 12 };
     try std.testing.expectEqual(@as(i64, 12), state.record.fields[0].int);
     const copy = try builtin_calls.callBuiltin(&machine, .copy, &.{state});
@@ -142,11 +143,28 @@ test "aggregate VM nominal struct field typing and static slots" {
     try std.testing.expect(!(try builtin_calls.callBuiltin(&machine, .same_ref, &.{ state, copy })).boolean);
     copy.record.fields[0] = .{ .int = 13 };
     try std.testing.expectEqual(@as(i64, 12), state.record.fields[0].int);
-    try std.testing.expectError(error.RuntimeFailed, validation.coerce(&machine, state, Type.record(1)));
+    try std.testing.expectError(error.RuntimeFailed, validation.bind(&machine, state, Type.record(1)));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "expected Other, received State") != null);
     var wrong = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer wrong.deinit();
     try std.testing.expectError(error.RuntimeFailed, aggregates.makeRecord(&wrong, 0, &.{.{ .string = "wrong" }}));
+}
+
+test "a host writer invalidates exact aggregate bindings even for the current owner" {
+    const t = std.testing;
+    var program = try testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    for ([_]Type{ .list, .any }) |expected| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        const list = try lists.makeList(&vm, &.{.{ .number = 1 }});
+        const alias = try validation.bind(&vm, list, expected);
+        try t.expectEqual(list.list.owned, alias.list.owned);
+        vm.inputs = .external;
+        alias.list.owned.values.column.number.items[0] = std.math.nan(f64);
+        try t.expectError(error.RuntimeFailed, validation.bind(&vm, list, expected));
+        try t.expect(std.mem.find(u8, vm.failure.?.text(), "non-finite") != null);
+    }
 }
 
 test "aggregate VM owner checks reject foreign dictionaries lists and structs" {
