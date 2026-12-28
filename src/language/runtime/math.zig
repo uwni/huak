@@ -98,7 +98,7 @@ test "real reductions respect replacement builtins, budget and domain errors" {
     var replaced = host.vtable.*;
     replaced.callBuiltin = Override.call;
     for ([_][]const u8{ "math.sin(x)*math.cos(x)", "math.sqrt(0.95-x)" }, 0..) |term, i| {
-        const text = try std.fmt.allocPrint(t.allocator, "s:=0.0\nfor j in 1:17 do\n x:=j/17\n s=s+({s})\nend\nresult:=s\n", .{term});
+        const text = try t.allocator.print("s:=0.0\nfor j in 1:17 do\n x:=j/17\n s=s+({s})\nend\nresult:=s\n", .{term});
         defer t.allocator.free(text);
         var diagnostic: ?compiler.Diagnostic = null;
         var p = try compiler.compile(t.allocator, text, "unary.huak", .{}, &diagnostic);

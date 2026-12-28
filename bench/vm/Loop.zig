@@ -54,6 +54,17 @@ const goals = std.EnumArray(Target, Goal).init(.{
 
 pub const target_count = std.enums.values(Target).len;
 
+/// Both unary calls in the frozen sum execute normally on the last trip.
+pub fn checkTrig(pcs: anytype, n: usize) !void {
+    var calls: usize = 0;
+    for (pcs) |row| {
+        if (row.op != .call_builtin) continue;
+        if (row.work.dispatches != 1 or row.work.absorbed != n - 1) return error.MissingReductionOrTail;
+        calls += 1;
+    }
+    if (calls != 2) return error.MissingBuiltin;
+}
+
 target: Target,
 first: usize,
 last: usize,
