@@ -168,6 +168,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         .expand_block => |definition| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "expand_block declarations must be at script top level", .{});
             var check = struct {
+                allocator: @import("std").mem.Allocator,
                 found: ?Span = null,
                 pub fn enter(visitor: *@This(), node: ast_walk.Node) !bool {
                     if (visitor.found != null) return false;
@@ -181,7 +182,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                     };
                     return true;
                 }
-            }{};
+            }{ .allocator = context.localAllocator() };
             try ast_walk.walkStatements(&check, definition.body);
             if (check.found) |ret_span| return self.fail(ret_span, "return is not allowed in an expand_block definition; use a tail expression instead", .{});
             if (definition.exported and !context.type_only) try modules.exportName(self, definition.name, span, span, .block);

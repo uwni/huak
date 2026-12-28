@@ -247,7 +247,7 @@ pub fn invalidateRepeated(self: *TypeEnv, context: *Context, repeated: Repeated)
     const previous = context.compiler.diagnostic;
     context.compiler.diagnostic = &ignored;
     defer context.compiler.diagnostic = previous;
-    var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
+    var visitor: InvalidationVisitor = .{ .env = self, .ctx = context, .allocator = context.localAllocator() };
     switch (repeated) {
         .loop => |loop| {
             if (loop.condition) |test_| try ast_walk.walk(&visitor, .{ .expression = test_ });
@@ -263,6 +263,7 @@ pub fn invalidateRepeated(self: *TypeEnv, context: *Context, repeated: Repeated)
 const InvalidationVisitor = struct {
     env: *TypeEnv,
     ctx: *Context,
+    allocator: std.mem.Allocator,
 
     pub fn enter(v: *@This(), node: ast_walk.Node) !bool {
         if (v.env.narrowed.count() == 0) return false;

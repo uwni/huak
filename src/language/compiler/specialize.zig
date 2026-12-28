@@ -98,7 +98,7 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
         scratch.type_env = ctx.type_env.borrow();
         scratch.local_limits = ctx.local_limits;
     }
-    var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
+    var decls: symbols.Declarations = .init(self, &scratch);
     try ast_walk.walk(&decls, .{ .expression = expr });
     const value = try expressions.compileExpression(self, &scratch, expr);
     try typst.checkShows(&scratch, context);
@@ -122,7 +122,7 @@ pub fn compileDefaultBody(
     context.pending = pool;
     inference.candidate = kind != null and pool != null;
     context.default_state = if (kind == null) .inferred else if (inference.candidate) .candidate else .none;
-    var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
+    var decls: symbols.Declarations = .init(self, &context);
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
     if (kind) |expected| try self.requireValue(expected, actual, expression.span);

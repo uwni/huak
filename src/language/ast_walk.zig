@@ -1,7 +1,9 @@
 //! Generic source-order AST traversal shared by compiler analyses and editor tools.
 //! Visitors implement `enter(*Visitor, Node) !bool`; returning `false` skips a subtree.
+//! The visitor's `allocator` supplies spill storage for long operand chains.
 //! Declare `pub const walk_annotations = true;` on a visitor to also descend into
 //! expressions inside `type(...)` annotations.
+const std = @import("std");
 const ast = @import("ast.zig");
 
 pub const Node = union(enum) { statement: *ast.Stmt, expression: *ast.Expr };
@@ -92,7 +94,7 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
             else => {},
         },
         .expression => |expression| switch (expression.value) {
-            inline .quantity, .unary => |value| try walk(visitor, .{ .expression = value.operand }),
+            .unary => |value| try walk(visitor, .{ .expression = value.operand }),
             .grouped => |value| try walk(visitor, .{ .expression = value }),
             .list => |values| for (values) |value| {
                 try walk(visitor, .{ .expression = value });
@@ -109,24 +111,7 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
                 try walk(visitor, .{ .expression = value.y });
                 if (value.z) |z| try walk(visitor, .{ .expression = z });
             },
-            inline .binary, .path_join, .path_literal => |value| {
-                try walk(visitor, .{ .expression = value.left });
-                try walk(visitor, .{ .expression = value.right });
-            },
-            inline .call, .mixfix_call => |value| for (value.args) |argument| {
-                try walk(visitor, .{ .expression = argument });
-            },
-            .index => |value| {
-                try walk(visitor, .{ .expression = value.object });
-                try walk(visitor, .{ .expression = value.index });
-            },
-            .slice => |value| {
-                try walk(visitor, .{ .expression = value.object });
-                try walk(visitor, .{ .expression = value.range.start });
-                if (value.range.step) |expr| try walk(visitor, .{ .expression = expr });
-                if (value.range.stop) |expr| try walk(visitor, .{ .expression = expr });
-            },
-            .member => |value| try walk(visitor, .{ .expression = value.object }),
+            .binary, .path_join, .path_literal, .call, .mixfix_call, .index, .slice, .member, .quantity => try walkChain(visitor, expression),
             .block => |body| try walkStatements(visitor, body),
             .conditional => |value| {
                 for (value.branches) |branch| {
@@ -142,4 +127,45 @@ pub fn walkChildren(visitor: anytype, node: Node) anyerror!void {
             else => {},
         },
     }
+}
+
+/// The parser extends the left operand in a loop. Its depth is unbounded
+/// until lowering. Keep the first 64 parents on the stack and spill only
+/// the excess. A skipped first child still leaves its siblings to visit.
+fn walkChain(visitor: anytype, root: *ast.Expr) anyerror!void {
+    var storage: [64]*ast.Expr = undefined;
+    var pending = std.ArrayList(*ast.Expr).initBuffer(&storage);
+    var spill: std.ArrayList(*ast.Expr) = .empty;
+    const allocator = visitor.allocator;
+    defer spill.deinit(allocator);
+    var current = root;
+    while (true) {
+        const first = switch (current.value) {
+            inline .binary, .path_join, .path_literal => |value| value.left,
+            inline .index, .slice, .member => |value| value.object,
+            .quantity => |value| value.operand,
+            inline .call, .mixfix_call => |value| if (value.args.len != 0) value.args[0] else break,
+            else => {
+                try walkChildren(visitor, .{ .expression = current });
+                break;
+            },
+        };
+        if (current.value != .member and current.value != .quantity)
+            pending.appendBounded(current) catch try spill.append(allocator, current);
+        if (!try visitor.enter(.{ .expression = first })) break;
+        current = first;
+    }
+    while (spill.pop() orelse pending.pop()) |parent| switch (parent.value) {
+        inline .binary, .path_join, .path_literal => |value| try walk(visitor, .{ .expression = value.right }),
+        inline .call, .mixfix_call => |value| for (value.args[1..]) |argument| {
+            try walk(visitor, .{ .expression = argument });
+        },
+        .index => |value| try walk(visitor, .{ .expression = value.index }),
+        .slice => |value| {
+            try walk(visitor, .{ .expression = value.range.start });
+            if (value.range.step) |expr| try walk(visitor, .{ .expression = expr });
+            if (value.range.stop) |expr| try walk(visitor, .{ .expression = expr });
+        },
+        else => unreachable,
+    };
 }

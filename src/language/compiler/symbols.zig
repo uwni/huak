@@ -274,13 +274,18 @@ pub fn annotationType(self: *Compiler, context: ?*Context, index: u32) anyerror!
 }
 
 pub fn collectLocals(self: *Compiler, context: *Context, statements: []const *ast.Stmt) !void {
-    var visitor: Declarations = .{ .compiler = self, .context = context };
+    var visitor: Declarations = .init(self, context);
     try ast_walk.walkStatements(&visitor, statements);
 }
 
 pub const Declarations = struct {
     compiler: *Compiler,
     context: *Context,
+    allocator: std.mem.Allocator,
+
+    pub fn init(compiler: *Compiler, context: *Context) Declarations {
+        return .{ .compiler = compiler, .context = context, .allocator = context.localAllocator() };
+    }
 
     fn declare(self: *Declarations, name: []const u8, annotation: ?ast.Annotation, span: Span) !void {
         if (self.context.entry and self.compiler.environment.unit.scopeAt(span.start) == 0) return;

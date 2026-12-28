@@ -206,7 +206,7 @@ pub const Graph = struct {
             p.next_write = p.requested_write;
             if (slot.head) |first| try stmt.uses.?.prepare(ctx, first, stmt.source.span);
         } else ctx.type_env.narrowed = try stmt.incoming.clone(ctx.localAllocator());
-        var decls: symbols.Declarations = .{ .compiler = owner, .context = ctx };
+        var decls: symbols.Declarations = .init(owner, ctx);
         if (slot.source != .assignment) ctx.demand = p.demand();
         p.write_type = switch (slot.source) {
             .assignment => |a| {

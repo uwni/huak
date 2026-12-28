@@ -137,7 +137,7 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
 }
 
 pub fn defaultLiteral(self: *Compiler, storage: std.mem.Allocator, expression: *ast.Expr, parameters: []const ast.Parameter) !?Value {
-    var references: DefaultReferences = .{ .compiler = self, .parameters = parameters };
+    var references: DefaultReferences = .{ .compiler = self, .parameters = parameters, .allocator = self.build.syntax_allocator };
     try ast_walk.walk(&references, .{ .expression = expression });
     if (references.dynamic) return null;
     return try constantValue(self, storage, expression, parameters);
@@ -145,6 +145,7 @@ pub fn defaultLiteral(self: *Compiler, storage: std.mem.Allocator, expression: *
 
 const DefaultReferences = struct {
     pub const walk_annotations = true;
+    allocator: std.mem.Allocator,
     compiler: *Compiler,
     parameters: []const ast.Parameter,
     dynamic: bool = false,
