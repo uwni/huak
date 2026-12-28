@@ -31,19 +31,22 @@ For a straight-line run of fixed-cost instructions, five steps per PC
 cover two direct reads, the operation, a scalar equality root and either
 a binding or a branch. Given the first PC `p`, the exclusive code or
 scheduling boundary `e` and the remaining work `r`, the
-[budget check](../src/language/machine/budget.zig) covers PCs up to
-`p + min(e - p, floor(r / 5))` exclusive. The distance is clipped before
-adding it to a machine-sized PC, including on 32-bit targets. The VM
-charges only executed events. It needs no preliminary scan or per-PC
-budget table. A cheaper prefix leaves credit for another run.
+[budget check](../src/language/machine/budget.zig) covers the entire
+span when `r >= 5 * (e - p)`. Otherwise it covers one PC when at least
+five steps remain. The VM charges only executed events before renewing
+the proof. No preliminary scan or per-PC budget table is needed.
 
 Direct addressing and fallthrough keep this bound. A followed store
 inside the run pays at its own PC. At the end of the run it can still
 execute after a separate budget check, provided there is no scheduling
 boundary. A taken jump restarts at its actual target. Tagged equality,
 iteration, slicing and variadic binding check their additional work
-and restart the calculation with the actual count. Calls and host
-re-entry also refresh the register view.
+and restart the calculation with the actual count. On a numeric
+back edge the cursor value is the next item. Once the advance succeeds,
+the VM can charge the remaining cursor store, test and branch together
+if they fit. A list element can still fail during materialization, so
+the branch is charged separately. Calls and host re-entry refresh the
+register view.
 
 With fewer than five steps left, [dispatch](../src/language/machine/interpreter.zig)
 can still admit a whole instruction, including a zero-cost completion.

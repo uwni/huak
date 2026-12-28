@@ -126,8 +126,9 @@ for a matching fallthrough local store in the same block. The interpreter
 checks the actual instruction, input register and mode before following.
 The producer commits its temporary first. A store inside the budget and
 task interval pays its own step and validates the binding at its own PC.
-An operation with extra work, such as equality, uses the checked charge
-after paying for that work. The [prefix tests](../src/language/tests/machine/fusion.zig)
+The [budget bound](vm-budget.md#checking-a-straight-line-prefix) includes
+the scalar equality root. A following store outside that bound checks
+its own remaining budget. The [prefix tests](../src/language/tests/machine/fusion.zig)
 exercise both paths with and without hints, including a task offer between
 the operations and a malformed store.
 

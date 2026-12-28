@@ -231,8 +231,8 @@ logical code, including every read and binding.
 The linked program supplies the descriptors for [numeric mode selection](vm-registers.md#numeric-instructions).
 An unlinked expression fixture passes null and keeps tagged operations.
 On success `layout.publish(function, program, storage, scratch)` replaces the
-function's code, sets `frame_len` and records each physical PC's first logical
-step if any operands were combined. The caller releases the work columns with
+function's code, sets `frame_len` and stores the [PC of each additional
+event](vm-addressing.md) for combined instructions. The caller releases the work columns with
 `layout.deinit(scratch)`. Failure leaves the function unchanged. The planner
 then relocates its task boundaries through the published map.
 

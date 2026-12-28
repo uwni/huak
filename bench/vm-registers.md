@@ -184,10 +184,10 @@ successor opcode, mode and input register before dispatching a pair.
 A stale hint leaves the successor to ordinary dispatch. Both PCs,
 register writes and charges remain observable for a followed store.
 
-At worker entry and during task scheduling, only a numeric operation
-with no extra charge can dispatch its store within the current [fetch
-bound](vm-budget.md#checking-a-straight-line-prefix). Other pairs
-dispatch separately there. See the [iteration tests](../src/language/tests/machine/iteration.zig)
+A scalar store can follow up to the next scheduling boundary. The
+[budget check](vm-budget.md#checking-a-straight-line-prefix) determines
+whether it needs a separate charge check. An iterator follows its binding
+only in a whole function without a task boundary. See the [iteration tests](../src/language/tests/machine/iteration.zig)
 and [store fusion tests](../src/language/tests/machine/fusion.zig).
 
 ### Compile scratch after restoring the logical joins
