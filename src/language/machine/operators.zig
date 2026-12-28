@@ -199,7 +199,7 @@ fn equalValidated(self: *Machine, left: Value, right: Value) Error!bool {
 }
 
 /// Compare two equal-length non-empty homogeneous columns in reverse element
-/// order while preserving exact instruction budget and leaf validation.
+/// order while preserving the exact instruction budget.
 fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *const types.List.Storage) Error!?bool {
     if (std.meta.activeTag(left.column) != std.meta.activeTag(right.column)) return null;
     const count = left.len();

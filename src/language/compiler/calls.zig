@@ -294,7 +294,14 @@ pub fn invalidatesGlobals(context: *Context, call: Call, span: Span) !bool {
                 const callbacks = builtin.Callbacks.of(id);
                 if (callbacks.mask == 0) break :blk false;
                 const args = call.args[named.skip..];
-                const slots = if (call.argument_names.len == 0) null else (try ArgumentOrder.init(context, .native(builtin.signature(id)), .declaration, args, call.argument_names[named.skip..])).slots.items;
+                const signature = builtin.signature(id);
+                const slots = if (call.argument_names.len != 0) ordered: {
+                    const order = try ArgumentOrder.init(context, .native(signature), .declaration, args, call.argument_names[named.skip..]);
+                    if (order.failure != null) break :blk false;
+                    for (order.binding.slots[0..order.binding.count], 0..) |slot, i|
+                        if (slot == .empty and order.binding.params.missing(i) == .required) break :blk false;
+                    break :ordered order.slots.items;
+                } else if (signature.acceptsPositionalCount(args.len)) null else break :blk false;
                 for (args, 0..) |arg, i| {
                     const slot = if (slots) |order| if (i < order.len) order[i] else break :blk true else i;
                     if (try mayInvoke(context, callbacks, slot, ungroup(arg))) break :blk true;

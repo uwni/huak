@@ -44,7 +44,7 @@ pub fn fromValidated(self: *Machine, items: []const Value) Error!Value {
 
 pub fn prepareListItems(self: *Machine, items: []Value) Error!void {
     // A later materialization failure must still precede validation of an
-    // earlier item. Shallow copies use checkFiniteItems without this step.
+    // earlier item.
     for (items) |*item| item.* = try templates.materialize(self, item.*);
     try checkFiniteItems(self, items);
 }

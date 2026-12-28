@@ -361,7 +361,7 @@ test "loop effect scans do not preempt earlier diagnostics" {
 
 test "unresolved loop targets cannot revoke an earlier non-null proof" {
     const start = "t:int? :=none; t=2; while false do a:int:=t; ";
-    for ([_][]const u8{ start ++ "math.missing(0) end", start ++ "missing() end" }) |body| {
+    for ([_][]const u8{ start ++ "math.missing(0) end", start ++ "missing() end", start ++ "transform.mapped(missing:1) end" }) |body| {
         var d: ?Diagnostic = null;
         try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, body, "loop.huak", .{}, &d));
         try std.testing.expect(std.mem.find(u8, d.?.text(), "missing") != null);
