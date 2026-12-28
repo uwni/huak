@@ -341,3 +341,25 @@ test "default inference propagates pending global reads through headers, wrapper
         }
     };
 }
+
+test "postponing a typed default still checks the expression before later parameters" {
+    const head = "fn f(a:int=block ";
+    const tail = " end,b:int=true,c=0)->int; a; end; answer:=f(4,5,1); n:=6";
+    const direct = head ++ "n; \"bad\"" ++ tail;
+    const cases = [_][]const u8{
+        direct,
+        head ++ "t:=n; x:int:=\"bad\"; t" ++ tail,
+        "fn read()->_; n; end; " ++ head ++ "read(); \"bad\"" ++ tail,
+        head ++ "n; x:type(n):=1; x" ++ tail,
+        "fn read(i:int)->_; n; end; " ++ head ++ "read(\"bad\")" ++ tail,
+        "fn read(i:int)->_; n; end; " ++ head ++ "cb:=read; cb(\"bad\")" ++ tail,
+    };
+    for ([_]bool{ false, true }) |optimize| for (cases, 0..) |input, i| {
+        var diagnostic: ?Diagnostic = null;
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "default.huak", .{ .optimize = optimize }, &diagnostic));
+        const d = diagnostic.?;
+        const message = if (i == 3) "cannot take type(...) of 'n'" else "expected int, found string";
+        try std.testing.expect(std.mem.startsWith(u8, d.text(), message));
+        if (i == 3) try std.testing.expectEqualStrings("n", input[d.span.start..d.span.end]);
+    };
+}

@@ -9,7 +9,8 @@ const bc = @import("../bytecode.zig");
 const Type = bc.Type;
 const symbols = @import("symbols.zig");
 const Binding = symbols.Binding;
-const Compiler = @import("Compiler.zig");
+const calls = @import("calls.zig");
+const modules = @import("modules.zig");
 const Context = @import("Context.zig");
 const ungroup = ast.ungroup;
 
@@ -52,6 +53,11 @@ pub const Facts = struct {
 };
 
 narrowed: Map = .{},
+source: union(enum) {
+    owned,
+    shared,
+    history: struct { flow: *const @import("Forward.zig"), point: usize },
+} = .owned,
 
 pub fn keyOf(binding: Binding) Key {
     return .{ .index = binding.symbol.index, .local = binding.local };
@@ -63,7 +69,7 @@ pub fn typeOf(self: *const TypeEnv, context: *const Context, binding: Binding) !
     // interned function signature) from the binding in this compilation.
     const kind = binding.symbol.kind;
     if (!kind.isOptional()) return kind;
-    const proof = self.narrowed.get(keyOf(binding)) orelse return kind;
+    const proof = self.get(keyOf(binding)) orelse return kind;
     if (proof) |pending| {
         if (context.effectsOnly()) return Type.any;
         if (!try pending.resolve(context.compiler, kind)) return kind;
@@ -71,25 +77,38 @@ pub fn typeOf(self: *const TypeEnv, context: *const Context, binding: Binding) !
     return kind.unwrap();
 }
 
-pub fn snapshot(self: *const TypeEnv, allocator: std.mem.Allocator) !Map {
-    return self.narrowed.clone(allocator);
+/// A type expression reads its caller's facts without changing them.
+/// Materialize a private view only if it introduces a control-flow fork
+/// or a write. A simple type(x) needs exactly one historical lookup.
+pub fn borrow(self: TypeEnv) TypeEnv {
+    return if (self.source == .owned) .{ .narrowed = self.narrowed, .source = .shared } else self;
 }
 
-/// Only globals keep their identity across separately lowered contexts.
-pub fn globals(self: *const TypeEnv, allocator: std.mem.Allocator) !Map {
+fn get(self: *const TypeEnv, key: Key) ??*Proof {
+    return switch (self.source) {
+        .history => |at| at.flow.lookup(key, at.point),
+        else => self.narrowed.get(key),
+    };
+}
+
+pub fn snapshot(self: *const TypeEnv, allocator: std.mem.Allocator) !Map {
+    if (self.source != .history) return self.narrowed.clone(allocator);
     var result: Map = .{};
-    var iterator = self.narrowed.iterator();
-    while (iterator.next()) |item| {
-        if (!item.key_ptr.local) try result.put(allocator, item.key_ptr.*, item.value_ptr.*);
-    }
+    var keys = self.source.history.flow.history.keyIterator();
+    while (keys.next()) |key| if (self.get(key.*)) |proof| try result.put(allocator, key.*, proof);
     return result;
 }
 
+fn writable(self: *TypeEnv, allocator: std.mem.Allocator) !void {
+    if (self.source != .owned) self.restore(try self.snapshot(allocator));
+}
+
 pub fn restore(self: *TypeEnv, saved: Map) void {
-    self.narrowed = saved;
+    self.* = .{ .narrowed = saved };
 }
 
 pub fn apply(self: *TypeEnv, allocator: std.mem.Allocator, facts: ?*const Facts, when: bool) !void {
+    try self.writable(allocator);
     for (Facts.on(facts, when)) |fact| try self.narrowed.put(allocator, fact.key, fact.proof);
 }
 
@@ -100,41 +119,42 @@ pub fn present(actual: Type) bool {
 /// Declarations (`x: T? := v`) preserve the explicit optional annotation;
 /// reassignments (`x = v`) narrow when given a non-optional non-none value
 /// and widen back to `T?` otherwise.
-pub fn onAssign(self: *TypeEnv, context: *Context, binding: Binding, actual: Type, is_declaration: bool, proof: ?*Proof) !void {
+pub fn onAssign(self: *TypeEnv, context: *Context, binding: Binding, actual: Type, may_narrow: bool, proof: ?*Proof) !void {
     const allocator = context.localAllocator();
     const key = keyOf(binding);
-    if (is_declaration or !binding.mayNarrow(context.compiler)) {
-        _ = self.narrowed.remove(key);
-        return;
-    }
-    if (present(actual)) {
-        try self.narrowed.put(allocator, key, null);
-    } else if (proof != null and !actual.is(.none)) {
-        try self.narrowed.put(allocator, key, proof);
-    } else {
-        _ = self.narrowed.remove(key);
-    }
+    const supply = may_narrow and (present(actual) or (proof != null and !actual.is(.none)));
+    if (!supply and self.get(key) == null) return;
+    try self.writable(allocator);
+    if (supply) try self.narrowed.put(allocator, key, proof) else _ = self.narrowed.remove(key);
 }
 
-pub fn invalidateGlobals(self: *TypeEnv) void {
+pub fn invalidateGlobals(self: *TypeEnv, context: *Context) !void {
+    if (self.source == .history) return self.restore(.{});
+    try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
     var iterator = self.narrowed.iterator();
     while (iterator.next()) |entry| {
-        if (!entry.key_ptr.local) self.narrowed.removeByPtr(entry.key_ptr);
+        if (entry.key_ptr.local) continue;
+        if (context.entry and context.compiler.forward == .scanning)
+            try context.compiler.forward.scanning.updates.put(context.localAllocator(), entry.key_ptr.*, {});
+        self.narrowed.removeByPtr(entry.key_ptr);
     }
 }
 
 /// Drop narrowings for bindings assigned inside a loop body (and globals if the
 /// body performs calls) so loop back-edges cannot observe stale narrowings.
-pub fn invalidateLoop(self: *TypeEnv, context: *Context, body: []const *ast.Stmt) !void {
+pub fn invalidateLoop(self: *TypeEnv, context: *Context, condition: ?*ast.Expr, body: []const *ast.Stmt) !void {
+    try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
     var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
+    if (condition) |test_| try ast_walk.walk(&visitor, .{ .expression = test_ });
     try ast_walk.walkStatements(&visitor, body);
 }
 
 /// Drop narrowings for bindings mutated by the remaining clauses or element
 /// expression of a list comprehension loop.
 pub fn invalidateComprehensionBody(self: *TypeEnv, context: *Context, clauses: []const ast.ComprehensionClause, element: *ast.Expr) !void {
+    try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
     var visitor: InvalidationVisitor = .{ .env = self, .ctx = context };
     try ast_walk.walkComprehensionClauses(&visitor, clauses);
@@ -146,8 +166,16 @@ const InvalidationVisitor = struct {
     ctx: *Context,
 
     pub fn enter(v: *@This(), node: ast_walk.Node) !bool {
+        if (v.env.narrowed.count() == 0) return false;
         switch (node) {
             .statement => |stmt| switch (stmt.value) {
+                .imported => if (modules.importInitializer(v.ctx.compiler, stmt.span) != null) try v.env.invalidateGlobals(v.ctx),
+                .function, .structure, .expand_block => return false,
+                .insertion => if (v.ctx.insertion) |insertion| {
+                    const previous = insertion.enter(v.ctx);
+                    defer previous.restore(v.ctx);
+                    try ast_walk.walkStatements(v, insertion.body);
+                },
                 .assignment => |assignment| if (!assignment.declaration) {
                     if (v.ctx.lookup(assignment.name, stmt.span)) |binding| {
                         _ = v.env.narrowed.remove(keyOf(binding));
@@ -156,7 +184,24 @@ const InvalidationVisitor = struct {
                 else => {},
             },
             .expression => |expr| switch (expr.value) {
-                .call, .mixfix_call, .expansion => v.env.invalidateGlobals(),
+                .call => |call| if (try calls.invalidatesGlobals(v.ctx, call, expr.span)) try v.env.invalidateGlobals(v.ctx),
+                .mixfix_call => {
+                    try ast_walk.walk(v, .{ .expression = try @import("expressions.zig").rebind(v.ctx.compiler, expr) });
+                    return false;
+                },
+                .expansion => |invocation| {
+                    // walkChildren visits the invocation body in the
+                    // caller. The callee has no active insertion yet.
+                    const state = @import("blocks.zig").Scope.save(v.ctx);
+                    defer state.restore(v.ctx);
+                    v.ctx.locals = .{};
+                    v.ctx.insertion = null;
+                    v.ctx.compiler.environment = v.ctx.compiler.build.environments[invocation.module];
+                    if (v.ctx.compiler.expression_depth >= ast.max_depth) return false;
+                    v.ctx.compiler.expression_depth += 1;
+                    defer v.ctx.compiler.expression_depth -= 1;
+                    try ast_walk.walkStatements(v, invocation.definition.value.expand_block.body);
+                },
                 else => {},
             },
         }
@@ -164,32 +209,39 @@ const InvalidationVisitor = struct {
     }
 };
 
-pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
-    var result: Map = .{};
-    if (maps.len == 0) return result;
-    var iterator = maps[0].iterator();
-    outer: while (iterator.next()) |item| {
-        var proof = item.value_ptr.*;
-        for (maps[1..]) |other| {
-            const next = other.get(item.key_ptr.*) orelse continue :outer;
-            if (next == null or next == proof) continue;
-            if (proof) |left| {
-                proof = try allocator.create(Proof);
-                proof.?.* = .{ .origin = .{ .both = .{ .left = left, .right = next.? } } };
-            } else proof = next;
-        }
-        try result.put(allocator, item.key_ptr.*, proof);
+pub fn retain(allocator: std.mem.Allocator, result: *Map, other: Map) !void {
+    var iterator = result.iterator();
+    while (iterator.next()) |item| {
+        const next = other.get(item.key_ptr.*) orelse {
+            result.removeByPtr(item.key_ptr);
+            continue;
+        };
+        const proof = item.value_ptr.*;
+        if (next == null or next == proof) continue;
+        if (proof) |left| {
+            const both = try allocator.create(Proof);
+            both.* = .{ .origin = .{ .both = .{ .left = left, .right = next.? } } };
+            item.value_ptr.* = both;
+        } else item.value_ptr.* = next;
     }
+}
+
+pub fn intersect(allocator: std.mem.Allocator, maps: []const Map) !Map {
+    if (maps.len == 0) return .{};
+    // The caller supplies private snapshots of all surviving edges.
+    var result = maps[0];
+    for (maps[1..]) |other| try retain(allocator, &result, other);
     return result;
 }
 
-pub fn comparison(compiler: *Compiler, context: *Context, op: bc.Op, left_: *ast.Expr, right_: *ast.Expr) !?*const Facts {
+pub fn comparison(context: *Context, op: bc.Op, left_: *ast.Expr, right_: *ast.Expr) !?*const Facts {
     if (op != .equal and op != .not_equal) return null;
     const left = ungroup(left_);
     const right = ungroup(right_);
     const name = if (left.value == .name and right.value == .none) left else if (right.value == .name and left.value == .none) right else return null;
-    const binding = try context.resolve(name.value.name, name.span) orelse return null;
-    if (!binding.mayNarrow(compiler)) return null;
+    // The guard names a binding even when its static type is not yet
+    // needed. typeOf interprets the evidence against the actual type.
+    const binding = context.lookup(name.value.name, name.span) orelse return null;
     const alloc = context.localAllocator();
     const items = try alloc.dupe(Facts.Item, &.{.{ .key = keyOf(binding) }});
     return Facts.create(alloc, op == .not_equal, items);

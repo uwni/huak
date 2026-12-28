@@ -21,7 +21,7 @@ pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, exp
     if (context.deferResult()) return context.read(.constant, 0, .any, span);
     switch (target) {
         .function => |index| {
-            const function = try declarations.function(self, index, span);
+            const function = try declarations.function(context, index, span);
             const callee = try context.constant(.{ .function = .{ .bytecode = index } }, span);
             const sig = try function_types.fromBytecode(self.build.syntax_allocator, function);
             return callee.as(.functionSignature(try self.internFunctionType(sig)));

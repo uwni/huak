@@ -205,3 +205,30 @@ test "mixfix template imports and persistent metadata release every allocation f
     var stable = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(stable.allocator(), mixfixAllocationExercise, .{});
 }
+
+test "a mixfix declaration checks the final type of an ordinary target" {
+    const target = "mixfix(x) see _ in unary; ";
+    const early = "if false then x end; ";
+    const fn_ = "fn x(v:int)->int; v; end; ";
+    for ([_]bool{ false, true }) |optimize| {
+        const options: CompileOptions = .{ .optimize = optimize };
+        var diagnostic: ?Diagnostic = null;
+        for ([_][]const u8{
+            target ++ "x:type(1):=1",
+            early ++ target ++ "x:type(1):=1",
+            "param p:type(x)=1; " ++ target ++ "x:type(1):=1",
+            target ++ "x:=1",
+            early ++ target ++ "x:=1",
+            fn_ ++ "x:=1; " ++ target,
+            fn_ ++ "block x:=1; " ++ target ++ "end",
+        }) |input| {
+            errdefer std.debug.print("mixfix target in {s}\n", .{input});
+            try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "target.huak", options, &diagnostic));
+            try std.testing.expectEqualStrings("expected function, found int", diagnostic.?.text());
+        }
+        var program = try compile(std.testing.allocator, fn_ ++ target ++ "x:=2; answer:=x", "roles.huak", options, &diagnostic);
+        defer program.deinit();
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, fn_ ++ target ++ "x:=2; answer:=see 1", "shadow.huak", options, &diagnostic));
+        try std.testing.expectEqualStrings("binding 'x' is not callable", diagnostic.?.text());
+    }
+}

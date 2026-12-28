@@ -79,13 +79,14 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
             }
         },
         .mixfix_binding => |binding| {
-            // A notation describes the callable in scope. Avoid loading
-            // a later same-named global until an expression uses it.
-            if (binding.target.namespace == null) if (context.lookup(binding.target.name, span)) |value| {
-                if (!value.symbol.inferable) try self.require(.function, value.symbol.kind, span);
+            if (context.effectsOnly() or binding.target.namespace != null) return;
+            const name = binding.target.name;
+            if (!@import("groups.zig").bindsValue(self, name, span)) return;
+            if (try context.resolve(name, span)) |value| {
+                try self.require(.function, value.symbol.kind, span);
                 if (value.local and span.start < value.symbol.available_after)
                     return self.fail(span, "mixfix function used before its declaration is complete", .{});
-            };
+            }
         },
         // A show path is lexical metadata, not an evaluated statement. It
         // is checked here, where template bodies still see the expansion's

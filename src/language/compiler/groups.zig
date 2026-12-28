@@ -44,6 +44,15 @@ pub fn collectPrecedence(self: *Compiler) !void {
     try checkMixfix(self);
 }
 
+/// A notation may describe a declared function before a later value
+/// shadows its name. Expressions still use the ordinary lexical resolver.
+pub fn bindsValue(self: *Compiler, name: []const u8, span: Span) bool {
+    const unit = self.environment.unit;
+    const readable = unit.resolverAt(span.start).readable(unit.scopeAt(span.start), name) orelse return true;
+    if (readable != .ordinary or readable.ordinary.span.start <= span.start) return true;
+    return !self.environment.functions.contains(name) and !self.environment.templates.contains(name);
+}
+
 /// A notation must be valid before any call is compiled. Use only the
 /// declared slots here, since types can depend on later script assignments.
 fn checkMixfix(self: *Compiler) !void {
@@ -60,7 +69,7 @@ fn checkMixfix(self: *Compiler) !void {
             break;
         };
         if (binding.target.namespace == null and expansion) continue;
-        if (binding.target.namespace == null and call.shadowed) {
+        if (binding.target.namespace == null and call.shadowed and bindsValue(self, name, statement.span)) {
             _ = try groupNamed(self, group);
             continue;
         }

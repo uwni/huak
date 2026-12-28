@@ -116,6 +116,7 @@ pub const Availability = struct {
         if (limit.use.index < compiler.global_base or compiler.globals_ready) return;
         try self.check(compiler);
         const scope = compiler.dependency orelse return;
+        if (scope.candidate and self.missing(compiler) != null) return error.DeferredDefault;
         scope.availability.merge(self);
     }
 };
@@ -149,17 +150,6 @@ pub const Binding = struct {
     declaration: usize = 0,
     module: ?u32 = null,
     initializer: ?u32 = null,
-
-    /// During a scan we record evidence of presence even if the target's
-    /// declaration is still pending. Only an actual optional type can use it.
-    pub fn mayNarrow(self: Binding, compiler: *Compiler) bool {
-        const kind = self.symbol.kind;
-        if (kind.isOptional()) return true;
-        if (compiler.forward != .scanning or !kind.is(.any)) return false;
-        if (self.symbol.inferable or self.local) return true;
-        const flow = compiler.forward.scanning;
-        return flow.inferred.contains(self.symbol.index);
-    }
 };
 
 pub const Environment = struct {
@@ -176,7 +166,6 @@ pub const GlobalAnnotation = struct {
     annotation: ast.Annotation,
     start: usize,
     resolving: bool = false,
-    scope: ?@import("TypeEnv.zig").Map = null,
 };
 
 pub fn declareGlobal(self: *Compiler, name: []const u8, kind: Type, readonly: bool, inferable: bool, span: Span) !void {
@@ -252,12 +241,6 @@ pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
 /// uses share the same result, including repeated edges in a dependency DAG.
 pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span) anyerror!?Type {
     const pending = self.global_annotations.getPtr(index) orelse return null;
-    if (self.forward == .scanning) {
-        // Capture the declaration environment once. Even at the declaration
-        // the annotation can refer to another, independent later signature.
-        if (context) |entry| pending.scope = try entry.type_env.globals(self.build.syntax_allocator);
-        return null;
-    }
     const name = self.global_names.items[index - self.global_base];
     if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
     pending.resolving = true;
@@ -266,7 +249,7 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
     defer caller.restore(self);
     var site: Context = undefined;
     var scope = context;
-    if (context == null and !readonly and self.first_flow < pending.start) {
+    if ((context == null or self.forward == .active) and !readonly and self.first_flow < pending.start) {
         site = try @import("Forward.zig").before(self, pending);
         scope = &site;
     }

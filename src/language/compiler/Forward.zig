@@ -22,12 +22,36 @@ next: usize = 0,
 inferred: std.AutoHashMapUnmanaged(u32, Definition) = .{},
 current: ?*Statement = null,
 source: *ast.Stmt = undefined,
-prior: TypeEnv.Map = .{},
+history: std.AutoHashMapUnmanaged(TypeEnv.Key, std.ArrayList(Change)) = .{},
 reads: TypeEnv.Map = .{},
 updates: std.AutoHashMapUnmanaged(TypeEnv.Key, void) = .{},
-invalidated: bool = false,
 uses: ValueUses,
 free: ?*Workspace = null,
+
+// A declaration carries only its position. Store a new version when
+// evidence changes, never a copy of the entire environment per annotation.
+const Change = struct { after: usize, proof: ??*Proof };
+
+pub fn lookup(self: *const Forward, key: TypeEnv.Key, point: usize) ??*Proof {
+    const changes = (self.history.get(key) orelse return null).items;
+    const end = std.sort.partitionPoint(Change, changes, point, visible);
+    return if (end == 0) null else changes[end - 1].proof;
+}
+
+fn visible(point: usize, change: Change) bool {
+    return change.after <= point;
+}
+
+fn update(self: *Forward, key: TypeEnv.Key) !void {
+    const proof = self.entry.type_env.narrowed.get(key);
+    const previous = self.history.getPtr(key);
+    if (previous) |list| {
+        if (list.getLast().proof == proof) return;
+    } else if (proof == null) return;
+    const memory = self.owner.build.syntax_allocator;
+    const list = previous orelse (try self.history.getOrPutValue(memory, key, .empty)).value_ptr;
+    try list.append(memory, .{ .after = self.source.span.end, .proof = proof });
+}
 
 const Definition = struct {
     statement: *Statement,
@@ -164,23 +188,34 @@ pub const Proof = struct {
     };
 
     origin: union(enum) {
+        established: symbols.Availability,
         write: Write,
         both: struct { left: *Proof, right: *Proof },
     },
-    known: ?bool = null,
+    known: ?struct { present: bool, availability: symbols.Availability } = null,
 
     pub fn resolve(self: *Proof, owner: *Compiler, target: Type) anyerror!bool {
-        if (self.known) |present| return present;
-        const present = switch (self.origin) {
-            .write => |write| blk: {
-                const result = try write.statement.resolve(owner, .{ .index = write.index, .question = .presence }, target);
-                try result.availability.reuse(owner);
-                break :blk TypeEnv.present(result.kind);
-            },
-            .both => |pair| try pair.left.resolve(owner, target) and try pair.right.resolve(owner, target),
-        };
-        self.known = present;
-        return present;
+        if (self.known == null) {
+            var inference: symbols.Inference = .{};
+            inference.begin(owner);
+            defer inference.end(owner, .independent);
+            const present = switch (self.origin) {
+                .established => |deps| blk: {
+                    inference.availability = deps;
+                    break :blk true;
+                },
+                .write => |write| blk: {
+                    const result = try write.statement.resolve(owner, .{ .index = write.index, .question = .presence }, target);
+                    try result.availability.reuse(owner);
+                    break :blk TypeEnv.present(result.kind);
+                },
+                .both => |pair| try pair.left.resolve(owner, target) and try pair.right.resolve(owner, target),
+            };
+            self.known = .{ .present = present, .availability = inference.availability };
+        }
+        const result = self.known.?;
+        try result.availability.reuse(owner);
+        return result.present;
     }
 };
 
@@ -224,12 +259,12 @@ pub fn track(self: *Forward, binding: symbols.Binding) !void {
     const key = TypeEnv.keyOf(binding);
     const scratch = self.owner.build.syntax_allocator;
     try self.updates.put(scratch, key, {});
-    if (self.prior.get(key)) |proof| try self.reads.put(scratch, key, proof);
+    if (self.history.get(key)) |list| if (list.getLast().proof) |proof|
+        try self.reads.put(scratch, key, proof);
 }
 
 fn advance(self: *Forward, point: usize) anyerror!void {
     const owner = self.owner;
-    const scratch = owner.build.syntax_allocator;
     const script = owner.owner.unit.script.statements;
     const caller = owner.enterDeclaration(point);
     defer caller.restore(owner);
@@ -244,7 +279,6 @@ fn advance(self: *Forward, point: usize) anyerror!void {
         self.next += 1;
         self.current = null;
         self.uses.reset();
-        self.invalidated = false;
         self.updates.clearRetainingCapacity();
         self.reads.clearRetainingCapacity();
         try statements.compileStatements(owner, &self.entry, &.{self.source});
@@ -253,25 +287,16 @@ fn advance(self: *Forward, point: usize) anyerror!void {
             stmt.incoming = self.reads;
             self.reads = .{};
         }
-        if (self.invalidated) {
-            self.prior = try self.entry.type_env.globals(scratch);
-        } else {
-            var changes = self.updates.keyIterator();
-            while (changes.next()) |key| {
-                if (self.entry.type_env.narrowed.get(key.*)) |proof|
-                    try self.prior.put(scratch, key.*, proof)
-                else
-                    _ = self.prior.remove(key.*);
-            }
-        }
+        var changes = self.updates.keyIterator();
+        while (changes.next()) |key| try self.update(key.*);
     }
 }
 
 pub fn before(owner: *Compiler, pending: *symbols.GlobalAnnotation) anyerror!Context {
     const flow = try ensure(owner);
-    if (pending.scope == null) try flow.advance(pending.start);
+    try flow.advance(pending.start);
     var context = Context.init(owner, true, false, .unit);
-    context.type_env.restore(pending.scope orelse try flow.entry.type_env.globals(owner.build.syntax_allocator));
+    context.type_env.source = .{ .history = .{ .flow = flow, .point = pending.start } };
     return context;
 }
 
@@ -299,6 +324,10 @@ pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual:
     return proof;
 }
 
+pub fn knownType(self: *Forward, index: u32) ?Type {
+    return if (self.inferred.get(index)) |def| def.kind else null;
+}
+
 pub fn initializer(self: *Forward, index: u32) ?*Statement {
     const def = self.inferred.get(index) orelse return null;
     return def.statement;
@@ -314,7 +343,7 @@ pub fn availableAfter(self: *Forward, index: u32) usize {
 pub fn resolve(context: *Context, binding: *symbols.Binding, use: symbols.Dependency, writing: bool) anyerror!void {
     const owner = context.compiler;
     const first = context.entry and writing;
-    const required = (context.type_only and !context.entry) or context.require_known_globals;
+    const required = (context.type_only and !context.entry) or context.default_state == .inferred;
     const symbol = &binding.symbol;
     var known: ?Type = null;
     if (owner.projection) |probe| {
@@ -337,7 +366,7 @@ pub fn resolve(context: *Context, binding: *symbols.Binding, use: symbols.Depend
         return;
     }
     if (required and !use.ready(owner)) return use.unknown(owner);
-    if (owner.dependency) |scope| if (scope.candidate and !use.ready(owner)) return error.DeferredDefault;
+    if (owner.dependency) |scope| if (scope.candidate and !use.ready(owner)) return context.deferDefault(error.DeferredDefault);
     const flow = try ensure(owner);
     if (!flow.inferred.contains(use.index)) try flow.advance(symbol.available_after);
     const init = flow.initializer(use.index) orelse return use.unknown(owner);

@@ -7,6 +7,7 @@ const expressions = @import("expressions.zig");
 const symbols = @import("symbols.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
+const Proof = @import("Forward.zig").Proof;
 
 fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding, name: []const u8, kind: bc.Type) !void {
     binding.symbol.kind = kind;
@@ -35,7 +36,10 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
     const candidate = context.entry and !binding.local and !binding.symbol.header_visible and binding.symbol.inferable;
     var inference: symbols.Inference = .{};
-    const infer = candidate and !context.type_only;
+    // The type of a later read can depend on this assignment either
+    // through its initial type or through a proof of optional presence.
+    const infer = (candidate and !context.type_only) or
+        (context.entry and !declaration and binding.symbol.kind.isOptional() and !context.effectsOnly());
     if (infer) inference.begin(self);
     defer if (infer) inference.end(self, .independent);
     if (binding.local and binding.symbol.inferable and declaration and annotation != null)
@@ -56,16 +60,20 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     }
     const initial_write = candidate and binding.symbol.inferable;
     const track = context.entry and context.uses != null;
-    const may_narrow = !declaration and binding.mayNarrow(self);
+    const may_narrow = !declaration and !initial_write and
+        (binding.symbol.kind.isOptional() or (binding.symbol.kind.is(.any) and context.effectsOnly()));
     if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
         try setBindingType(self, context, &binding, name, actual.kind);
         if (infer and self.forward == .active) self.forward.active.constrain(binding.symbol.index, inference.availability);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
     if (initial_write or (binding.local and declaration)) try context.establish(write, binding, binding.symbol.kind);
-    const proof = if (track and (initial_write or may_narrow))
-        try self.forward.scanning.remember(binding, initial_write, actual.kind, write.write, context.uses.?.deferred == deferred)
-    else
-        null;
-    try context.type_env.onAssign(context, binding, actual.kind, declaration, proof);
+    var proof: ?*Proof = null;
+    if (track and (initial_write or may_narrow)) {
+        proof = try self.forward.scanning.remember(binding, initial_write, actual.kind, write.write, context.uses.?.deferred == deferred);
+    } else if (may_narrow and infer and @import("TypeEnv.zig").present(actual.kind) and inference.availability.missing(self) != null) {
+        proof = try context.localAllocator().create(Proof);
+        proof.?.* = .{ .origin = .{ .established = inference.availability } };
+    }
+    try context.type_env.onAssign(context, binding, actual.kind, may_narrow, proof);
 }

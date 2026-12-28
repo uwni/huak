@@ -279,6 +279,58 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
     }
 }
 
+test "a loop proof must hold on every back edge and at every break" {
+    const run = "fn run()->int; t:int? :=none; i:=0; ";
+    const start = run ++ "while block i=i+1; ";
+    const narrowed = run ++ "t=2; while block i=i+1; ";
+    const tail = "; end; answer:=run()";
+    const read = "; w:int:=t; w" ++ tail;
+    const unsafe = [_][]const u8{
+        "i:=0; t:int? :=none; t=2; expand_block run(); while i<1 do i=i+1; ... end; 2; end; run() do t=none end; answer:int:=t",
+        "struct Box(a:int=wipe()) end; fn wipe()->int; t=none; 1; end; t:int? :=none; t=2; while false do Box() end; answer:int:=t",
+        narrowed ++ "w:int:=t; t=none; i<2 end do 0 end; i" ++ tail,
+        narrowed ++ "w:int:=t; if i==1 then t=none; continue end; i<2 end do 0 end; i" ++ tail,
+        start ++ "if i==1 then break end; t=2; i<2 end do 0 end" ++ read,
+        start ++ "t=2; if i==1 then t=none; break end; t=2; i<3 end do break end" ++ read,
+        start ++ "t=2; i<2 end do t=none; break end" ++ read,
+        "t:int? :=none; fn wipe()->bool; t=none; false; end; t=2; i:=0; while block i=i+1; w:int:=t; wipe(); i<2 end do 0 end; answer:=i",
+    };
+    const safe = [_][]const u8{
+        narrowed ++ "t=2; w:int:=t; t=none; i<2 end do 0 end; i" ++ tail,
+        start ++ "t=2; if i==1 then t=none; continue end; w:int:=t; i<2 end do 0 end; i" ++ tail,
+        start ++ "if i==1 then t=2; break end; t=2; i<3 end do break end" ++ read,
+        start ++ "t=2; i<2 end do t=2; break end" ++ read,
+        run ++ "while t==none do t=2; if i==0 then break end end" ++ read,
+        "t:int? :=none; t=2; i:=0; while i<len([t+1]) do i=i+1 end; answer:int:=t",
+        "struct Box(a:int) end; t:int? :=none; t=2; while false do Box(t) end; answer:int:=t",
+        "struct Box(a:int=0) end; t:int? :=none; t=2; for i in 1:1 do Box(t) end; answer:int:=t",
+        "struct Box(a:int) end; t:int? :=none; t=2; xs:=[Box(t) for i in 1:1]; answer:int:=t",
+        "expand_block only(); ...; len([t]); end; t:int? :=none; t=2; while false do only() do end end; answer:int:=t",
+        "fn id(v:int)->int; v; end; expand_block wrap(g:fn(int)->int); ...; g(2); end; t:int? :=none; t=2; while false do wrap(id) do end end; answer:=2",
+    };
+    for ([_]bool{ false, true }) |optimize| {
+        const options: compilation.CompileOptions = .{ .optimize = optimize };
+        for (unsafe) |input| {
+            var diagnostic: ?Diagnostic = null;
+            errdefer std.debug.print("expected unsafe read in {s}\n", .{input});
+            try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "loop.huak", options, &diagnostic));
+            const d = diagnostic.?;
+            try std.testing.expectEqualStrings("expected int, found int?", d.text());
+            try std.testing.expectEqualStrings("t", input[d.span.start..d.span.end]);
+        }
+        for (safe) |input| {
+            var diagnostic: ?Diagnostic = null;
+            errdefer std.debug.print("expected safe exit in {s}\n", .{input});
+            var program = try compile(std.testing.allocator, input, "loop.huak", options, &diagnostic);
+            defer program.deinit();
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            _ = try vm.execute(&.{});
+            try std.testing.expectEqual(2, vm.getGlobal("answer").?.int);
+        }
+    }
+}
+
 test "effect analysis proves picture builders using narrowed optional parameters worker-safe" {
     const input =
         \\import paint.circle

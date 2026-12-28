@@ -420,3 +420,25 @@ test "expression blocks and unified return reject invalid forms with clear diagn
         }
     }
 }
+
+test "an expansion checks its arguments after resolving the types needed by its stores" {
+    const head = "expand_block wrap(a:type(y)); ...; 0; end; z:=block ";
+    const tail = "; 1 end; y:type(z):=2; answer:int:=y";
+    const valid = [_][]const u8{
+        head ++ "t:=wrap(1) do 1 end" ++ tail,
+        head ++ "if false then wrap(1) do 1 end end" ++ tail,
+        "param p:type(y)=2; expand_block use(a:type(k)); ...; x=a; end; x:int? :=none; use(1) do end; y:type(x):=2; k:type(1):=1",
+    };
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        const options: compilation.CompileOptions = .{ .optimize = optimize };
+        for (valid) |input| {
+            errdefer if (diagnostic) |d| std.debug.print("{s} in {s}\n", .{ d.text(), input });
+            var program = try compile(std.testing.allocator, input, "expansion.huak", options, &diagnostic);
+            defer program.deinit();
+            try std.testing.expectEqual(Type.int, @import("testing.zig").testGlobalType(&program, "y"));
+        }
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, head ++ "wrap(\"x\") do 1 end" ++ tail, "expansion.huak", options, &diagnostic));
+        try std.testing.expectEqualStrings("expected int, found string", diagnostic.?.text());
+    }
+}

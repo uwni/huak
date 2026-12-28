@@ -19,6 +19,7 @@ const condition_type = bc.Op.jump_if_false.fixedInput(0);
 
 pub const Loop = struct {
     breaks: std.ArrayList(u32) = .empty,
+    break_facts: TypeEnv.Map = .{},
     continues: std.ArrayList(u32) = .empty,
     first_discarded: u32,
 };
@@ -62,12 +63,17 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             defer context.next_slot = entry;
             try context.discardAfter(loop.first_discarded, span);
             const instruction = try context.effect(.{ .op = .jump }, context.window(), span);
-            const pending = if (statement_.value == .break_loop) &loop.breaks else &loop.continues;
-            try pending.append(context.localAllocator(), instruction);
+            const memory = context.localAllocator();
+            if (statement_.value == .break_loop) {
+                if (loop.breaks.items.len == 0) {
+                    loop.break_facts = try context.type_env.snapshot(memory);
+                } else try TypeEnv.retain(memory, &loop.break_facts, context.type_env.narrowed);
+                try loop.breaks.append(memory, instruction);
+            } else try loop.continues.append(memory, instruction);
         },
         .while_loop => |while_loop| {
             const alloc = context.localAllocator();
-            try context.type_env.invalidateLoop(context, while_loop.body);
+            try context.type_env.invalidateLoop(context, while_loop.condition, while_loop.body);
             const loop = try newLoop(context);
             const head = context.code.len;
             const condition = try expressions.compileForEffects(self, context, while_loop.condition);
@@ -78,13 +84,9 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             try statements.compileStatements(self, context, while_loop.body);
             _ = try context.effect(.{ .op = .jump, .a = try self.narrow(head, span) }, context.window(), span);
             try context.patch(exit, context.code.len);
-            try finishLoop(self, context, loop, head);
             context.type_env.restore(after_cond);
-            if (loop.breaks.items.len == 0) {
-                try context.type_env.apply(alloc, condition.facts, false);
-            } else {
-                try context.type_env.invalidateLoop(context, while_loop.body);
-            }
+            try context.type_env.apply(alloc, condition.facts, false);
+            try finishLoop(context, loop, head);
         },
         .for_loop => |for_loop| try forLoop(self, context, for_loop, span),
         else => unreachable,
@@ -171,7 +173,9 @@ fn newLoop(context: *Context) !*Loop {
     return loop;
 }
 
-fn finishLoop(_: *Compiler, context: *Context, loop: *Loop, continue_target: usize) !void {
+fn finishLoop(context: *Context, loop: *Loop, continue_target: usize) !void {
+    if (loop.breaks.items.len != 0)
+        try TypeEnv.retain(context.localAllocator(), &context.type_env.narrowed, loop.break_facts);
     for (loop.breaks.items) |instruction| try context.patch(instruction, context.code.len);
     for (loop.continues.items) |instruction| try context.patch(instruction, continue_target);
     _ = context.loops.pop();
@@ -251,13 +255,13 @@ fn forLoop(self: *Compiler, context: *Context, loop_: @FieldType(@FieldType(ast.
     const state = try IterationState.begin(self, context, loop_.name_span, loop_.iterable, span);
     // Drop body-mutated narrowings after evaluating the iterable so calls in
     // the iterable already invalidated globals before snapshotting `before_body`.
-    try context.type_env.invalidateLoop(context, loop_.body);
+    try context.type_env.invalidateLoop(context, null, loop_.body);
     const before_body = try context.type_env.snapshot(context.localAllocator());
     const loop = try newLoop(context);
     try statements.compileStatements(self, context, loop_.body);
     const advance = try state.emitAdvanceAndExit(self, context, span);
-    try finishLoop(self, context, loop, advance);
     context.type_env.restore(before_body);
+    try finishLoop(context, loop, advance);
 }
 
 const Comprehension = @FieldType(@FieldType(ast.Expr, "value"), "comprehension");

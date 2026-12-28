@@ -41,7 +41,7 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
             const left = try expressions.compileExpression(self, context, binary_.left);
             const right = try expressions.compileExpression(self, context, binary_.right);
             var result = try binary(self, context, op, left, right, span);
-            result.facts = try TypeEnv.comparison(self, context, op, binary_.left, binary_.right);
+            result.facts = try TypeEnv.comparison(context, op, binary_.left, binary_.right);
             return result;
         },
         else => unreachable,

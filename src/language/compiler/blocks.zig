@@ -17,6 +17,24 @@ const Context = @import("Context.zig");
 const Symbol = symbols.Symbol;
 const Environment = symbols.Environment;
 
+pub const Scope = struct {
+    environment: *Environment,
+    locals: @FieldType(Context, "locals"),
+    expansion: ?*Expansion,
+    insertion: ?*Expansion,
+
+    pub fn save(ctx: *Context) Scope {
+        return .{ .environment = ctx.compiler.environment, .locals = ctx.locals, .expansion = ctx.expansion, .insertion = ctx.insertion };
+    }
+
+    pub fn restore(self: Scope, ctx: *Context) void {
+        ctx.compiler.environment = self.environment;
+        ctx.locals = self.locals;
+        ctx.expansion = self.expansion;
+        ctx.insertion = self.insertion;
+    }
+};
+
 pub const Expansion = struct {
     parent: ?*Expansion,
     definition: *ModuleGraph.Unit,
@@ -30,21 +48,22 @@ pub const Expansion = struct {
     body: []const *ast.Stmt,
     insertion_parent: ?*Expansion,
     inserted: bool = false,
+
+    /// An insertion sees its caller's names, also when a surrounding
+    /// template loop inspects writes before lowering its first iteration.
+    pub fn enter(self: *Expansion, context: *Context) Scope {
+        const scope = Scope.save(context);
+        context.compiler.environment = self.environment;
+        context.locals = self.locals;
+        context.insertion = self.insertion_parent;
+        return scope;
+    }
 };
 
 pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, comptime value_mode: bool, span: Span) anyerror!(if (value_mode) Context.Ref else void) {
     const insertion = context.insertion orelse return self.fail(span, "'...' requires an expand_block definition", .{});
-    const owner = self.environment;
-    const locals = context.locals;
-    const pending = context.insertion;
-    defer {
-        self.environment = owner;
-        context.locals = locals;
-        context.insertion = pending;
-    }
-    self.environment = insertion.environment;
-    context.locals = insertion.locals;
-    context.insertion = insertion.insertion_parent;
+    const scope = insertion.enter(context);
+    defer scope.restore(context);
     const result = if (value_mode)
         try statements.compileBodyValue(self, context, insertion.body, expected, insertion.invocation_span)
     else
@@ -55,16 +74,9 @@ pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, com
 
 pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldType(@FieldType(ast.Expr, "value"), "expansion"), expected: ?Type, span: Span) anyerror!Context.Ref {
     const definition = invocation.definition.value.expand_block;
-    const caller = self.environment;
-    const caller_locals = context.locals;
-    const parent_expansion = context.expansion;
-    const parent_insertion = context.insertion;
-    defer {
-        self.environment = caller;
-        context.locals = caller_locals;
-        context.expansion = parent_expansion;
-        context.insertion = parent_insertion;
-    }
+    const saved = Scope.save(context);
+    defer saved.restore(context);
+    const caller = saved.environment;
     const owner = self.build.environments[invocation.module];
     if (owner != caller) {
         const resolver = caller.unit.resolverAt(span.start);
@@ -81,7 +93,14 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     const params = definition.params;
     const layout = ast.ParameterLayout.init(params);
     const fixed = layout.fixed();
-    const kinds = try self.build.syntax_allocator.alloc(Type, params.len);
+    const kinds = try context.localAllocator().alloc(Type, params.len);
+    // Reserve parameter definitions before checking annotations. The
+    // inserted body or a later store can need a parameter independently
+    // of the expansion's own result.
+    const writes = if (context.entry and (context.uses != null or self.projection != null))
+        try context.localAllocator().alloc(@import("ValueUses.zig").Demand, params.len)
+    else
+        null;
     const names = try self.build.syntax_allocator.alloc([]const u8, fixed);
     const defaults = try self.build.syntax_allocator.alloc(?Value, fixed);
     @memset(defaults, null);
@@ -95,7 +114,12 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
     }, .expansion, invocation.args, invocation.argument_names);
     for (params, 0..) |param, i| {
         const slot = layout.slot(i);
-        kinds[slot] = try self.typeOf(param.annotation.?);
+        const write = try context.writeDemand();
+        if (writes) |items| items[slot] = write;
+        kinds[slot] = if (write == .effects and context.type_only and self.projection != null)
+            .any
+        else
+            try self.typeOf(param.annotation.?);
         if (param.variadic) {
             order.binding.params.variadic = kinds[slot];
         } else if (param.default) |expression| {
@@ -106,7 +130,10 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         }
     }
     self.environment = caller;
+    const demand = context.demand;
+    context.demand = .effects;
     var bound = try order.compile(self, context, definition.name, invocation.args, null, span);
+    context.demand = demand;
     if (layout.rest != null) {
         const rest = bound.suffix(try self.narrow(fixed, span));
         bound.append(try context.fixed(.{ .op = .make_list, .a = rest.len }, rest, span));
@@ -125,7 +152,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         try symbols.declareLocal(self, context, param.name, if (param.variadic) .list else kinds[slot], false, param.span);
         const local = context.locals.get(param.span.start).?;
         const store = try context.effect(.{ .op = .store_local, .a = local.index }, bound.suffix(bound.len - 1), span);
-        try context.establish(try context.writeDemand(), .{ .local = true, .symbol = local }, local.kind);
+        try context.establish(if (writes) |items| items[slot] else .value, .{ .local = true, .symbol = local }, local.kind);
         if (!context.type_only) context.code.items(.location)[store].module = caller.module_index;
     }
     const declared_result: ?Type = if (definition.result) |annotation| try self.typeOfInContext(context, annotation) else null;
@@ -136,7 +163,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         break;
     };
     var expansion: Expansion = .{
-        .parent = parent_expansion,
+        .parent = saved.expansion,
         .definition = owner.unit,
         .definition_body = owner.unit.headers.scopes[scope_id].body,
         .definition_locals = context.locals,
@@ -144,9 +171,9 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         .environment = caller,
         .invocation_span = span,
         .scope = invocation.scope,
-        .locals = caller_locals,
+        .locals = saved.locals,
         .body = invocation.body,
-        .insertion_parent = parent_insertion,
+        .insertion_parent = saved.insertion,
     };
     context.expansion = &expansion;
     context.insertion = &expansion;

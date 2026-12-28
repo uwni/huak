@@ -43,7 +43,7 @@ shared_locals: usize = std.math.maxInt(usize),
 demand: ValueUses.Demand = .value,
 
 pending: ?*Pool = null,
-require_known_globals: bool = false,
+default_state: enum { none, inferred, candidate, deferred } = .none,
 block_depth: usize = 0,
 /// First free virtual slot on this control-flow edge. Instructions name
 /// their input values explicitly. Only a new, empty window starts here.
@@ -56,6 +56,14 @@ typst_reads: std.ArrayList(TypstRead) = .empty,
 
 pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) Context {
     return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result, .type_only = compiler.forward == .scanning };
+}
+
+/// Source checks continue in the staged default, including later
+/// arguments and statements. Nested bodies must unwind without caching
+/// provisional results. A deferred body is never installed.
+pub fn deferDefault(self: *Context, err: anyerror) !void {
+    if (err != error.DeferredDefault or (self.default_state != .candidate and self.default_state != .deferred)) return err;
+    self.default_state = .deferred;
 }
 
 pub fn effectsOnly(self: *const Context) bool {
@@ -188,8 +196,7 @@ pub fn emit(self: *Context, operation: Instruction, inputs: Window, span: Span) 
         return self.compiler.fail(span, "program exceeds bytecode index capacity", .{});
     switch (instruction.op.info().effect) {
         .call, .import_module => {
-            self.type_env.invalidateGlobals();
-            if (self.entry and self.compiler.forward == .scanning) self.compiler.forward.scanning.invalidated = true;
+            try self.type_env.invalidateGlobals(self);
         },
         else => {},
     }
@@ -325,9 +332,9 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum 
         if (!binding.symbol.header_visible) {
             // Index first writes in script order even if real lowering has
             // already reached a later statement.
-            binding.symbol.kind = .any;
+            binding.symbol.kind = flow.knownType(index) orelse .any;
             binding.symbol.inferable = !flow.inferred.contains(index);
-        } else if (access == .declare) _ = try symbols.resolveGlobal(compiler, self, index, span);
+        }
     } else if (binding.symbol.header_visible) {
         if (binding.symbol.inferable and !self.effectsOnly()) {
             const site = if (access == .declare and compiler.projection == null) self else null;

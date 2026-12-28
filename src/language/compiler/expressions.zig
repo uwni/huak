@@ -36,16 +36,23 @@ pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) an
 }
 
 pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
+    const entry = context.next_slot;
+    return lower(self, context, expression_, expected) catch |err| {
+        try context.deferDefault(err);
+        // The nested body stopped at an unavailable binding. Its owner
+        // keeps checking independent operands, but cannot publish this IR.
+        context.next_slot = entry;
+        try context.type_env.invalidateGlobals(context);
+        return (try context.constant(.unit, expression_.span)).as(.any);
+    };
+}
+
+fn lower(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     self.expression_depth += 1;
     defer self.expression_depth -= 1;
     if (self.expression_depth > ast.max_depth) return self.fail(expression_.span, "expression tree exceeds compilation depth {d}", .{ast.max_depth});
-    if (precedence.hasCustom(expression_)) {
-        const resolved = precedence.resolve(self.build.syntax_allocator, &self.build.precedence, expression_, self, self.diagnostic) catch |err| {
-            if (self.diagnostic.*) |*detail| if (detail.fileName() == null) detail.setSource(self.environment.unit.name, self.environment.unit.source_text);
-            return err;
-        };
-        return compileExpressionWithExpected(self, context, resolved, expected);
-    }
+    if (precedence.hasCustom(expression_))
+        return compileExpressionWithExpected(self, context, try rebind(self, expression_), expected);
     const span = expression_.span;
     switch (expression_.value) {
         .grouped => |inner| return compileExpressionWithExpected(self, context, inner, expected),
@@ -65,6 +72,13 @@ pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, express
         .typst_module => |block| return typst.compileTypstModule(self, context, block, span, null),
         .typst_metrics => return typst.compileTypstMetrics(self, context, span),
     }
+}
+
+pub fn rebind(self: *Compiler, expression: *ast.Expr) !*ast.Expr {
+    return precedence.resolve(self.build.syntax_allocator, &self.build.precedence, expression, self, self.diagnostic) catch |err| {
+        if (self.diagnostic.*) |*detail| if (detail.fileName() == null) detail.setSource(self.environment.unit.name, self.environment.unit.source_text);
+        return err;
+    };
 }
 
 /// Literals: numbers, quantities, booleans, strings, lists, dictionaries and vectors.

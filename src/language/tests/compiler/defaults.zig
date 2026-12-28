@@ -349,3 +349,25 @@ test "nested native constants work in defaults without bypassing parameter shado
     , "shadowed-namespace-default.huak", .{}, &diagnostic));
     try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "cannot reference parameter 'std'") != null);
 }
+
+test "an earlier call cannot make an unavailable hidden default depend on a later initializer" {
+    const tail = "g:=f.with(2,\"x\"); n:=\"bad\"; answer:=g()";
+    const read = "fn read(i:int)->_; n; end; fn f(a:int=read(1),b=0)->int; a; end; ";
+    const generic = "fn read(i)->_; n; end; fn f(a:int=read(1),b=0)->int; a; end; ";
+    const first = "if false then read(1) end; ";
+    for ([_]bool{ false, true }) |optimize| for ([_][]const u8{
+        read ++ tail,
+        generic ++ tail,
+        read ++ first ++ tail,
+        generic ++ first ++ tail,
+    }) |input| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "blocked.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        for (program.functions) |f| try std.testing.expect(!std.mem.endsWith(u8, f.name, " default>"));
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try std.testing.expectEqual(2, machine.getGlobal("answer").?.int);
+    };
+}

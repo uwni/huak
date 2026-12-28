@@ -95,7 +95,7 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
         const memory = scratch.localAllocator();
         scratch.locals = try ctx.locals.clone(memory);
         try scratch.local_types.appendSlice(memory, ctx.local_types.items);
-        scratch.type_env.restore(try ctx.type_env.snapshot(memory));
+        scratch.type_env = ctx.type_env.borrow();
     }
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
@@ -119,16 +119,17 @@ pub fn compileDefaultBody(
     var context = Context.init(self, false, false, kind orelse .any);
     context.pending = pool;
     inference.candidate = kind != null and pool != null;
-    context.require_known_globals = kind == null;
+    context.default_state = if (kind == null) .inferred else if (inference.candidate) .candidate else .none;
     var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
+    if (kind) |expected| try self.require(expected, actual.kind, expression.span);
+    try typst.checkTypstReads(self, &context);
+    if (context.default_state == .deferred) return error.DeferredDefault;
     if (inference.availability.missing(self)) |dep| {
         if (kind == null) return dep.unknown(self);
         return error.DeferredDefault;
     }
-    if (kind) |expected| try self.require(expected, actual.kind, expression.span);
-    try typst.checkTypstReads(self, &context);
     _ = try context.effect(.{ .op = .return_value }, actual.window(), span);
     return .{ .body = context.finish(), .kind = actual.kind };
 }

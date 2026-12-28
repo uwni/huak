@@ -315,6 +315,27 @@ test "stores and declarations invalidate proofs on the path where they execute" 
     };
 }
 
+test "a forward optional guard records the binding before its declaration has a type" {
+    const nested = "fn opt()->int?; none; end; x=block x=opt(); 2 end; y:type(x):=2; x:=none; answer:int:=y";
+    try check(nested, 2);
+    try check(param ++ nested, 2);
+    const bodies = [_][]const u8{
+        "x:type(1)? :=1; z:int? :=none; if x!=none then z=x else z=2 end; ",
+        "fn seed()->int?; 1; end; x:=seed(); z:int? :=none; if none!=x and x>0 then z=x else z=2 end; ",
+        "x:type(1)? :=1; z:int? :=none; if x==none or x<0 then z=2 else z=x end; ",
+        "x:type(1)? :=1; z:int? :=none; if not (x==none) then a:=x; z=a else z=2 end; ",
+        "x:type(1)? :=none; z:int? :=none; block x=1; z=x end; ",
+    };
+    for ([_][]const u8{ "", param, watch ++ early }) |prefix| for (bodies) |body| {
+        const good = try std.mem.concat(t.allocator, u8, &.{ prefix, body, "y:type(z):=2; answer:int:=y" });
+        defer t.allocator.free(good);
+        try check(good, 2);
+        const bad = try std.mem.concat(t.allocator, u8, &.{ prefix, body, "y:type(z):=none" });
+        defer t.allocator.free(bad);
+        try reject(bad, "expected int, found none", "none");
+    };
+}
+
 test "a discarded result preserves calls and runtime writes" {
     try check("hits:=0; fn watch(n:type(y))->int; hits=hits+1; 4; end; " ++ early ++
         "x:=block t:=1; t=watch(2); t=1; t end; y:type(x):=1; answer:=hits+y", 2);

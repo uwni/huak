@@ -304,3 +304,41 @@ test "a header query cannot publish a provisional specialization or its defaults
         try expectAnswer(&program, 994);
     }
 }
+
+test "presence derived from an inferred call keeps its lexical dependencies on every use" {
+    const read = "fn read()->_; if false then n else 1 end; end; ";
+    const asserted = "fn read()->int; if false then n else 1 end; end; ";
+    const y = "if false then y end; ";
+    const z = "if false then z end; ";
+    const start = "x:int? :=none; x=read(); ";
+    const tail = "y:type(x):=2; n:=1; z:type(x):=2; answer:int:=y";
+    for (modes) |optimize| for ([_][]const u8{ "", y ++ z, z ++ y }) |prefix| {
+        const options: compiler.CompileOptions = .{ .optimize = optimize };
+        for ([_][]const u8{
+            start ++ tail,
+            start ++ "a:=x; y:type(a):=2; n:=1; z:type(x):=2",
+            "t:=block a:int? :=none; a=read(); v:type(a):=2; v end; n:=1; y:type(t):=2; z:type(t):=2",
+        }) |body| {
+            const source = try std.mem.concat(t.allocator, u8, &.{ prefix, read, body });
+            defer t.allocator.free(source);
+            var diagnostic: ?compiler.Diagnostic = null;
+            try t.expectError(error.LanguageError, compiler.compile(t.allocator, source, "proof.huak", options, &diagnostic));
+            const d = diagnostic.?;
+            try t.expect(std.mem.startsWith(u8, d.text(), "cannot take type(...) of 'n'"));
+            try t.expectEqualStrings("n", source[d.span.start..d.span.end]);
+        }
+        for ([_][]const u8{
+            asserted ++ start ++ tail,
+            read ++ start ++ "x=1; " ++ tail,
+            read ++ "x:int? :=none; x=block t:=read(); 1 end; " ++ tail,
+            read ++ "x:int:=read(); " ++ tail,
+            read ++ start ++ "if x==none then x=1 end; " ++ tail,
+        }) |clean| {
+            const input = try std.mem.concat(t.allocator, u8, &.{ prefix, clean });
+            defer t.allocator.free(input);
+            var program = try compile(input, options);
+            defer program.deinit();
+            try expectAnswer(&program, 2);
+        }
+    };
+}

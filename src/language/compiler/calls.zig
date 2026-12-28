@@ -118,7 +118,7 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
     switch (target) {
         .template => |template_id| return template_calls.compileTemplateCall(self, context, template_id, call, skip, span),
         inline .function, .builtin => |index, kind| {
-            const callee = if (kind == .function) try declarations.function(self, index, span) else builtin.signature(index);
+            const callee = if (kind == .function) try declarations.function(context, index, span) else builtin.signature(index);
             const params = if (kind == .function) arguments.Parameters.bytecode(callee) else arguments.Parameters.native(callee);
             const args = call.args[skip..];
             var result = if (kind == .builtin) inference.Result.init(callee) else {};
@@ -227,36 +227,71 @@ fn compileArguments(self: *Compiler, context: *Context, name: []const u8, args: 
     return inputs;
 }
 
-/// A call: partial application, native namespaces, module members, bindings and declared functions.
-pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), span: Span) anyerror!Context.Ref {
-    if (call.qualified) |name| return compileResolvedCall(self, context, try modules.qualifiedTarget(self, name.*), call, 0, span);
-    if (call.dot and std.mem.eql(u8, call.name, "with")) return function_values.compileWithCall(self, context, call, span);
+const Call = @FieldType(@FieldType(ast.Expr, "value"), "call");
+const Resolution = union(enum) {
+    partial,
+    value: @import("symbols.zig").Binding,
+    unresolved: enum { shadowed, namespace, member, unknown },
+    named: struct { callee: CallableTarget, skip: usize = 0 },
+};
+
+/// Resolve the lexical identity before asking for types. Loop effects and
+/// ordinary lowering must agree about both shadowing and namespace calls.
+fn resolve(self: *Compiler, context: *Context, call: Call, span: Span) !Resolution {
+    if (call.qualified) |name| return .{ .named = .{ .callee = try modules.qualifiedTarget(self, name.*) } };
+    if (call.dot and std.mem.eql(u8, call.name, "with")) return .partial;
     if (call.dot and call.args.len != 0 and ungroup(call.args[0]).value == .name) {
         if (modules.defaultNamespace(self, context, ungroup(call.args[0]).value.name, span)) |native| {
             const signature = builtin.namespaceLookup(native, call.name) orelse return self.fail(span, "{s} has no function '{s}'", .{ native.name(), call.name });
-            return compileCall(self, context, .{ .builtin = signature.id }, call, 1, span);
+            return .{ .named = .{ .callee = .{ .target = .{ .builtin = signature.id } }, .skip = 1 } };
         }
     }
     if (call.dot and call.args.len != 0) if (modules.moduleExpression(self, call.args[0])) |module_index| {
         const exposed = try modules.importedExport(self, module_index, call.name, span);
-        return compileResolvedCall(self, context, .{ .module = module_index, .initializer = modules.moduleInitializer(self, call.args[0]), .target = exposed.target }, call, 1, span);
+        return .{ .named = .{ .callee = .{ .module = module_index, .initializer = modules.moduleInitializer(self, call.args[0]), .target = exposed.target }, .skip = 1 } };
     };
     const scoped_call = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), call.name);
-    if (try context.resolve(call.name, span)) |binding| {
-        const callee = try context.load(binding, span);
-        if (!callee.kind.isCallable() and !callee.kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
-        return function_values.callFunctionValue(self, context, callee, call, 0, span);
+    if (context.lookup(call.name, span)) |binding| return .{ .value = binding };
+    if (scoped_call.shadowed) return .{ .unresolved = .shadowed };
+    const target = (if (scoped_call.namespace) |owner| modules.namespaceCallTarget(self, owner, call.name) else modules.callTarget(self, call.name, scoped_call.member)) orelse
+        return .{ .unresolved = if (scoped_call.namespace != null) .namespace else if (scoped_call.member != null) .member else .unknown };
+    var callee: CallableTarget = .{ .target = target, .module = scoped_call.namespace, .initializer = scoped_call.namespace_initializer };
+    if (scoped_call.member) |member| if (member.module != self.environment.module_index) {
+        callee.module = member.module;
+        callee.initializer = member.initializer;
+    };
+    return .{ .named = .{ .callee = callee } };
+}
+
+pub fn invalidatesGlobals(context: *Context, call: Call, span: Span) !bool {
+    const self = context.compiler;
+    return switch (try resolve(self, context, call, span)) {
+        .partial => false,
+        .value, .unresolved => true,
+        .named => |named| switch (named.callee.target) {
+            .builtin => false,
+            // Constructing a record is pure. Each omitted field, on the
+            // other hand, will be supplied by a call to its default.
+            .record => |index| call.args.len - named.skip < (try declarations.record(self, index, span, true)).fields.len,
+            else => true,
+        },
+    };
+}
+
+pub fn compileCallExpression(self: *Compiler, context: *Context, call: Call, span: Span) anyerror!Context.Ref {
+    switch (try resolve(self, context, call, span)) {
+        .partial => return function_values.compileWithCall(self, context, call, span),
+        .unresolved => |reason| return switch (reason) {
+            .shadowed => self.fail(span, "binding '{s}' is not callable", .{call.name}),
+            .namespace => self.fail(span, "module namespace '{s}' is not callable", .{call.name}),
+            .member => self.fail(span, "struct declarations must be at script top level", .{}),
+            .unknown => self.fail(span, "unknown function '{s}'; import its module before calling it", .{call.name}),
+        },
+        .value => |binding| {
+            const callee = try context.load(try context.resolveBinding(binding, span, .read), span);
+            if (!callee.kind.isCallable() and !callee.kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
+            return function_values.callFunctionValue(self, context, callee, call, 0, span);
+        },
+        .named => |named| return compileResolvedCall(self, context, named.callee, call, named.skip, span),
     }
-    if (scoped_call.shadowed) return self.fail(span, "binding '{s}' is not callable", .{call.name});
-    const target = (if (scoped_call.namespace) |owner| modules.namespaceCallTarget(self, owner, call.name) else modules.callTarget(self, call.name, scoped_call.member)) orelse {
-        if (scoped_call.namespace != null) return self.fail(span, "module namespace '{s}' is not callable", .{call.name});
-        if (scoped_call.member != null) return self.fail(span, "struct declarations must be at script top level", .{});
-        return self.fail(span, "unknown function '{s}'; import its module before calling it", .{call.name});
-    };
-    if (scoped_call.namespace) |module_index| {
-        try context.checkImport(module_index, scoped_call.namespace_initializer, span);
-    } else if (scoped_call.member) |member| if (member.module != self.environment.module_index) {
-        return compileResolvedCall(self, context, .{ .module = member.module, .initializer = member.initializer, .target = target }, call, 0, span);
-    };
-    return compileCall(self, context, target, call, 0, span);
 }

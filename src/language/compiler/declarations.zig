@@ -248,19 +248,31 @@ pub fn recursiveInference(self: *Compiler, span: Span, name: []const u8) error{L
 
 /// A call needs a complete signature. Its body is a type dependency only
 /// when the result is inferred. Explicitly typed mutual recursion is legal.
-pub fn function(self: *Compiler, index: u32, span: Span) anyerror!bc.Function {
+pub fn function(context: *Context, index: u32, span: Span) anyerror!bc.Function {
+    const self = context.compiler;
     if (index < self.function_base) return descriptor(self, index);
     const slot = index - self.function_base;
     if (slot > 0 and slot <= self.functions.items.len) {
-        try signature(self, slot, span);
-        const decl = &self.functions.items[slot - 1];
-        switch (decl.state) {
-            .inferring => return recursiveInference(self, span, decl.statement.value.function.name),
-            .declared => if (decl.inferred()) try compileBody(self, slot, decl.statement, decl),
-            else => {},
-        }
+        resolveFunction(self, slot, span) catch |err| {
+            // Parameter types are declared independently of body inference.
+            // Preserve them for checking both direct and indirect calls.
+            try context.deferDefault(err);
+            var pending = self.output.items[slot];
+            pending.result = .any;
+            return pending;
+        };
     }
     return self.output.items[slot];
+}
+
+fn resolveFunction(self: *Compiler, slot: usize, span: Span) !void {
+    try signature(self, slot, span);
+    const decl = &self.functions.items[slot - 1];
+    switch (decl.state) {
+        .inferring => return recursiveInference(self, span, decl.statement.value.function.name),
+        .declared => if (decl.inferred()) try compileBody(self, slot, decl.statement, decl),
+        else => {},
+    }
 }
 
 pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*Function) anyerror!void {

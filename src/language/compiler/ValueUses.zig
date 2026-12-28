@@ -97,6 +97,7 @@ pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), outpu
             }
         },
         .proof => |proof| switch (proof.origin) {
+            .established => {},
             .write => |write| if (write.statement.uses == self and try write.canNarrow(compiler)) {
                 try work.append(scratch, .{ .write = write.ordinal });
             },
