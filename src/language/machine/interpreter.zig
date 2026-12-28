@@ -181,12 +181,15 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             try frame.writeMany(ins.dst, &values);
                         },
                         .iterate_test, .iterate_advance => {
-                            const more = if (ins.op == .iterate_test) try iteration.enter(frame, ins, function, stop_ip) else try iteration.advance(frame, ins);
+                            const entry: iteration.Entry = if (ins.op == .iterate_test)
+                                try iteration.enter(frame, ins, function, if (boundary == null) stop_ip else 0)
+                            else if (try iteration.advance(frame, ins)) .ready else .empty;
+                            const more = entry != .empty;
                             if (more == (ins.op == .iterate_advance)) {
                                 ip = try target(self, code, ins.a);
                                 if (!whole_function) continue :region;
                             }
-                            if (more and ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                            if (entry == .ready and ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
                             continue :block;
                         },
                         .call, .call_builtin, .call_value, .bind_function => {

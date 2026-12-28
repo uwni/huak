@@ -22,9 +22,11 @@ pub fn iterateInit(self: *Machine, args: []const Value) Error![3]Value {
     return .{ .{ .int = 0 }, value, .{ .int = @bitCast(@as(u64, value.list.len())) } };
 }
 
+pub const Entry = enum { empty, ready, reduced };
+
 /// Entry has already paid for the step store. Store step, stop and current,
 /// including ownership conversion of a list, before checking emptiness.
-pub fn enter(frame: View, ins: bc.Instruction, f: *const bc.Function, stop: usize) Error!bool {
+pub fn enter(frame: View, ins: bc.Instruction, f: *const bc.Function, stop: usize) Error!Entry {
     const locals = f.local_types;
     const vm = frame.machine;
     if (!ins.iterator().fits(frame.locals)) return frame.invalid();
@@ -48,8 +50,9 @@ pub fn enter(frame: View, ins: bc.Instruction, f: *const bc.Function, stop: usiz
         frame.put(ins.dst, .unit);
     }
     try vm.charge(1); // branch
-    if (kind == .int_up or kind == .int_down) @import("Reduction.zig").run(frame, f, ins, stop);
-    return kind != null;
+    if (kind == null) return .empty;
+    if ((kind == .int_up or kind == .int_down) and @import("Reduction.zig").run(frame, f, ins, stop)) return .reduced;
+    return .ready;
 }
 
 /// Advance has already paid for the first read. A successful update

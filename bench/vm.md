@@ -59,7 +59,8 @@ zig build bench -Dbench=vm_dispatch -Doptimize=ReleaseFast -p "$prefix" -- --che
 
 - `dispatches` 统计进入[主取指循环](../src/language/machine/interpreter.zig)的次数。
 - `instructions` 统计实际执行的字节码指令。共用分派的后继只有在匹配并付费后才计入。一次分派可以执行两条指令，失效的合并提示不影响计数。
-- `vm_steps` 统计逻辑预算。相邻两次取指前的累计步数之差归给前一个 PC，最后一个 PC 结算到执行结束。迭代边的额外扣费不增加指令数。
+- `absorbed` 统计由内联计划或数值归约代替执行的逻辑 PC 次数，不重复计为实际取指。
+- `vm_steps` 统计逻辑预算。相邻两次探针事件前的累计步数之差归给前一个 PC，最后一个 PC 结算到执行结束。迭代边的额外扣费不增加指令数。
 
 测量范围限于现有串行工作负载。基准拒绝启用任务调度的宿主和含批量排版路径的程序。13 项都从脚本 PC 0 开始，逐条核对同函数内的[合法后继](../src/language/Instruction.zig)和合并提示。直接调用必须进入目标函数 PC 0，返回时逐层核对调用方和恢复地址，包括递归。脚本在所有调用返回后执行 `halt` 才算完整。测试还会截断预算并检查最后付费的事件，这种失败前缀不能作为完整样本。
 
@@ -79,4 +80,4 @@ zig build bench -Dbench=vm_dispatch -Doptimize=ReleaseFast -p "$prefix" -- --che
 
 `mandel` 正常路径跳过 PC 62。另有 17170 次经 PC 62 逃逸，每次 15 次分派、19 条指令。3566 次在 PC 47 达到上限，每次 3 次分派、4 条指令。退出次数由逐像素核验后的结果独立检查。
 
-`loop.normal`、`loop.escaped` 和 `loop.capped` 分别列出轮数与三项计数的最小值、最大值。正常轮的主分派和执行指令分别按最大值标记为 `above`、`within` 或 `below`。低于下限也通过。加上 `--check` 时，任一项超过上限会在写完全部结果后报 `InstructionTargetExceeded`。缺失回边、漏记 PC、轮数或结果不符在两种模式下都报错。
+`loop.normal`、`loop.escaped` 和 `loop.capped` 分别列出轮数与四项计数的最小值、最大值。正常轮的主分派和执行指令分别按最大值标记为 `above`、`within` 或 `below`。低于下限也通过。加上 `--check` 时，任一项超过上限会在写完全部结果后报 `InstructionTargetExceeded`。缺失回边、漏记 PC、轮数或结果不符在两种模式下都报错。

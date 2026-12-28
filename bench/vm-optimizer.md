@@ -259,6 +259,7 @@ expressions share a node. Read-only real columns can have independent
 strides. Eight terms are evaluated together with strict rounding. Each
 lane is added in source order. Any unsupported operation, nonfinite
 intermediate, insufficient budget or intervening scheduling boundary
-keeps the original loop. At least one final ordinary trip restores all
-temporaries and takes the original exit. The profiler records absorbed
+keeps the original loop. The proof checks the final trip too. One ordinary trip then restores
+all temporaries and takes the original exit. Worker roots keep their
+per-store task checks and never batch a range. The profiler records absorbed
 PCs separately from actual fetches and dispatches.

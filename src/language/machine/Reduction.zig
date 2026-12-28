@@ -214,14 +214,20 @@ fn accumulate(self: *const Reduction, item: u8, initial: f64, n: usize) ?f64 {
     var i: usize = 0;
     while (i < n) : (i += lanes) {
         for (self.nodes[0..self.count], 0..) |node, j| {
-            const v = node.value(values[0..j], i);
+            const v = node.value(values[0..j], @min(i, n - lanes));
             if (!@reduce(.And, @abs(v) <= @as(Vector, @splat(std.math.floatMax(f64))))) return null;
             values[j] = v;
         }
         // Products and the ordered sum round separately, including zeros.
+        if (i >= n - lanes) {
+            // Check the final trip as well, so a later fault cannot
+            // expose unwritten locals from a skipped iteration.
+            for (i - (n - lanes)..lanes - 1) |k| sum += values[item][k];
+            return if (std.math.isFinite(sum + values[item][lanes - 1])) sum else null;
+        }
         inline for (0..lanes) |k| sum += values[item][k];
     }
-    return if (std.math.isFinite(sum)) sum else null;
+    unreachable;
 }
 
 fn price(ops: []const I, i: usize, start: usize) ?u32 {
@@ -229,49 +235,49 @@ fn price(ops: []const I, i: usize, start: usize) ?u32 {
     return if (c == .exact) c.exact else null;
 }
 
-pub noinline fn run(frame: View, f: *const bc.Function, ins: I, stop: usize) void {
+pub noinline fn run(frame: View, f: *const bc.Function, ins: I, stop: usize) bool {
     const vm = frame.machine;
     const start = vm.cursor.instruction.ip + 1;
-    if (ins.a > stop or ins.a < start or ins.a - start < 5) return;
+    if (ins.a > stop or ins.a < start or ins.a - start < 5) return false;
     const ops = f.code[start..ins.a];
     const tail = ops[ops.len - 1];
     const bind = ops[0];
     const store = ops[ops.len - 2];
     if (tail.op != .iterate_advance or tail.a != start or tail.b != ins.b or tail.dst != ins.dst or
         bind.op != .store_local or bind.b != ins.dst or bind.a >= frame.locals or
-        (bind.a >= ins.b and bind.a - ins.b < I.Iteration.slots)) return;
-    for ([_]I{ tail, bind, store }) |op| if (op.mode != .tagged or op.address.direct()) return;
+        (bind.a >= ins.b and bind.a - ins.b < I.Iteration.slots)) return false;
+    for ([_]I{ tail, bind, store }) |op| if (op.mode != .tagged or op.address.direct()) return false;
     const slot = store.a;
     const sum = switch (store.op) {
         .store_global => blk: {
             if (slot >= vm.globals.len or !vm.initialized[slot] or vm.program.readonly_globals[slot] or
-                !matches(vm.program.global_types[slot], .{ .real = 0 })) return;
+                !matches(vm.program.global_types[slot], .{ .real = 0 })) return false;
             break :blk &vm.globals[slot];
         },
         .store_local => blk: {
             if (slot >= frame.locals or slot == bind.a or frame.status[slot] != .value or
-                !matches(f.local_types[slot], .{ .real = 0 })) return;
+                !matches(f.local_types[slot], .{ .real = 0 })) return false;
             break :blk &frame.values[slot];
         },
         else => return,
     };
-    if (sum.* != .number) return;
+    if (sum.* != .number) return false;
     const state = frame.values[ins.b..][0..3];
     const first = state[0].int;
     const stride = state[2].int;
-    const n = @import("iteration.zig").integerCount(first, state[1].int, stride) orelse return;
-    if (n <= lanes or n > std.math.maxInt(i64)) return;
-    const batch = n - 1 - (n - 1) % lanes;
+    const n = @import("iteration.zig").integerCount(first, state[1].int, stride) orelse return false;
+    if (n <= lanes or n > std.math.maxInt(i64)) return false;
+    const batch = n - 1;
     const last: i64 = @intCast(@as(i128, first) + @as(i128, stride) * batch);
     var self: Reduction = .{ .frame = frame, .function = f, .store = store, .intervals = @intCast(batch) };
     const input: Expr = .{ .integer = .{ first, last } };
-    if (!matches(f.local_types[bind.a], input) or !self.put(bind.a, input, false)) return;
-    const item = self.body(ops[1 .. ops.len - 3], ins.b, ops[ops.len - 3]) orelse return;
+    if (!matches(f.local_types[bind.a], input) or !self.put(bind.a, input, false)) return false;
+    const item = self.body(ops[1 .. ops.len - 3], ins.b, ops[ops.len - 3]) orelse return false;
     var cost: u64 = 0;
-    for (0..ops.len) |i| cost += price(ops, i, start) orelse return;
-    // Leave the entire tail, including any insufficient budget, to dispatch.
-    if (n > vm.remaining() / cost) return;
-    const total = self.accumulate(item, sum.number, batch) orelse return;
+    for (0..ops.len) |i| cost += price(ops, i, start) orelse return false;
+    // A tight budget stays on the ordinary dispatch path.
+    if (n > vm.remaining() / cost) return false;
+    const total = self.accumulate(item, sum.number, n) orelse return false;
     if (@import("build_options").profile_vm) {
         var before = vm.steps;
         for (0..batch) |_| for (0..ops.len) |i| {
@@ -283,6 +289,7 @@ pub noinline fn run(frame: View, f: *const bc.Function, ins: I, stop: usize) voi
     sum.* = .{ .number = total };
     state[0] = .{ .int = last };
     frame.put(ins.dst, state[0]);
+    return true;
 }
 
 test "ordered real reductions preserve cancellation and reject dependent ranges" {
@@ -309,4 +316,21 @@ test "ordered real reductions preserve cancellation and reject dependent ranges"
         try t.expectEqual(expected, vm.getGlobal("s").?.number);
         try t.expectEqual(expected + 131072.0, vm.getGlobal("result").?.number);
     }
+}
+
+test "a fault on the last trip preserves the preceding local" {
+    const t = std.testing;
+    const compiler = @import("../compiler.zig");
+    const Machine = @import("../Machine.zig");
+    var diagnostic: ?compiler.Diagnostic = null;
+    var p = try compiler.compile(t.allocator, "s:=0.0\nfor i in 0:8 do\n u:=1.0/(8-i)\n s=s+u*u\nend\nresult:=s\n", "fault.huak", .{}, &diagnostic);
+    defer p.deinit();
+    var vm = try Machine.init(t.allocator, &p, .{}, .{});
+    defer vm.deinit();
+    try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+    var kept = false;
+    for (0..p.functions[p.entry].local_types.len) |id| {
+        if (vm.registers.status.items[id] == .value and vm.registers.values.items[id] == .number and vm.registers.values.items[id].number == 1.0) kept = true;
+    }
+    try t.expect(kept);
 }
