@@ -112,6 +112,25 @@ test "aggregate VM borrowed nodes retain complete finite and nominal field valid
     }
 }
 
+test "failure to enter with a preloaded graph closes the execution" {
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{"input"}, &.{.list});
+    defer program.deinit();
+    var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    vm.globals[0] = types.listView(&.{});
+    vm.initialized[0] = true;
+    // Let frame allocation succeed but exhaust the remaining arena space.
+    var blocked = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    const original = vm.arena.backing;
+    vm.arena.backing = blocked.allocator();
+    defer vm.arena.backing = original;
+    while (vm.arena.allocator().create(types.Ownership)) |_| {} else |_| {}
+    try std.testing.expectError(error.OutOfMemory, vm.execute(&.{}));
+    try std.testing.expectError(error.OutOfMemory, vm.valuesEqual(.unit, .unit));
+    try std.testing.expectError(error.OutOfMemory, vm.run(null));
+    try std.testing.expectEqual(0, vm.steps);
+}
+
 test "a preloaded graph does not make length queries on a growing local column rescan it" {
     const calls = @import("../../machine/builtin_calls.zig");
     var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{"input"}, &.{.list});

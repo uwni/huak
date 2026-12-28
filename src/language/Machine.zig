@@ -195,7 +195,7 @@ pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
     if (self.module_states.len != 0) self.module_states[0] = 1;
-    return self.runEntry(self.program.entry, null);
+    return self.runEntry(self.program.entry, null) catch |err| failures.record(self, err);
 }
 
 /// Copy metadata while its owner is suspended. Proven read-only task
@@ -215,17 +215,17 @@ pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
     try self.beginExecution();
     if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
-    return self.runEntry(task.function, &task);
+    return self.runEntry(task.function, &task) catch |err| failures.record(self, err);
 }
 
 fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Value {
-    function_calls.enter(self, function, .empty, .external) catch |err| return failures.record(self, err);
+    try function_calls.enter(self, function, .empty, .external);
     if (task) |region| self.frames.items[0].ip = region.start;
     // Only a top-level invocation owns its complete set of producers.
     // Standalone callbacks and raw frame entries take checked inputs.
     self.inputs = try .entry(self);
     defer self.inputs = .internal;
-    return self.run(task);
+    return self.runFrames(task);
 }
 
 /// Keep a worker failure independently of its temporary arena. The worker's
