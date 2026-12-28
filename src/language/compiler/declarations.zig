@@ -14,7 +14,7 @@ const specialize = @import("specialize.zig");
 pub const Function = struct {
     statement: *ast.Stmt,
     availability: symbols.Availability = .{},
-    state: union(enum) { pending, resolving, declared, inferring, waiting: symbols.Dependency, complete } = .pending,
+    state: enum { pending, resolving, declared, inferring, complete } = .pending,
 
     fn inferred(self: Function) bool {
         const annotation = self.statement.value.function.result orelse return false;
@@ -86,7 +86,7 @@ pub fn collect(self: *Compiler) !void {
 
 pub fn resolve(self: *Compiler) !void {
     const base = self.build.records.items.len - self.records.items.len;
-    for (self.records.items, base..) |decl, index| _ = try record(self, @intCast(index), decl.statement.span);
+    for (self.records.items, base..) |decl, index| _ = try record(self, @intCast(index), decl.statement.span, false);
     for (self.functions.items, 1..) |decl, slot| try signature(self, slot, decl.statement.span);
 }
 
@@ -110,14 +110,13 @@ pub fn declareDefault(self: *Compiler, owner: []const u8, param: anytype, kind: 
 
 /// Nominal type references need only the index. Construction and field
 /// access need the actual fields and their default slots.
-pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
+pub fn record(self: *Compiler, index: u32, span: Span, shape_only: bool) anyerror!bc.Record {
     const records = self.build.records.items;
     const base = records.len - self.records.items.len;
     if (index < base) return records[index];
     const decl = &self.records.items[index - base];
     const structure = decl.statement.value.structure;
-    if (self.forward == .scanning) {
-        self.forward.scanning.uses.deferred += 1;
+    if (shape_only) {
         // The indexer only needs the field layout and which omissions
         // cause calls. No executable default slot exists at this point.
         if (decl.state == .complete) return records[index];
@@ -181,7 +180,7 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     switch (decl.state) {
         .pending => decl.state = .resolving,
         .resolving => return self.fail(span, "cyclic type dependency in signature of '{s}'", .{f.name}),
-        .declared, .complete, .inferring, .waiting => return decl.availability.reuse(self),
+        .declared, .complete, .inferring => return decl.availability.reuse(self),
     }
     const caller = self.enter(self.owner);
     defer self.environment = caller;
@@ -254,25 +253,25 @@ pub fn function(self: *Compiler, index: u32, span: Span) anyerror!bc.Function {
     const slot = index - self.function_base;
     if (slot > 0 and slot <= self.functions.items.len) {
         try signature(self, slot, span);
-        const decl = self.functions.items[slot - 1];
+        const decl = &self.functions.items[slot - 1];
         switch (decl.state) {
             .inferring => return recursiveInference(self, span, decl.statement.value.function.name),
-            .declared => if (decl.inferred()) try compileBody(self, slot),
-            .waiting => |dep| if (dep.ready(self)) try compileBody(self, slot) else dep.observe(self),
+            .declared => if (decl.inferred()) try compileBody(self, slot, decl.statement, decl),
             else => {},
         }
     }
     return self.output.items[slot];
 }
 
-fn compileBody(self: *Compiler, slot: usize) anyerror!void {
-    const caller = self.enter(self.owner);
-    defer self.environment = caller;
-    const decl = &self.functions.items[slot - 1];
-    const f = decl.statement.value.function;
+pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*Function) anyerror!void {
     const callee = self.output.items[slot];
-    const inferred = decl.inferred();
-    if (inferred) decl.state = .inferring;
+    const caller = self.enter(self.build.environments[callee.module]);
+    defer self.environment = caller;
+    const inferred = decl != null and decl.?.inferred();
+    if (inferred) decl.?.state = .inferring;
+    errdefer if (inferred) {
+        decl.?.state = .declared;
+    };
     const visibility = self.visibility;
     self.visibility = .script;
     defer self.visibility = visibility;
@@ -281,24 +280,22 @@ fn compileBody(self: *Compiler, slot: usize) anyerror!void {
     defer inference.end(self, .dependent);
     var pool: Pool = .{};
     var context = Context.init(self, false, true, .unit);
-    if (!self.globals_ready) context.pending = &pool;
-    try declareParameters(self, &context, .init(f.params), callee.parameters);
-    const result = try specialize.compileFunctionBody(self, &context, decl.statement, if (inferred) null else callee.result);
+    if (inference.candidate) context.pending = &pool;
+    try declareParameters(self, &context, .init(statement.value.function.params), callee.parameters);
+    const result = try specialize.compileFunctionBody(self, &context, statement, if (inferred) null else callee.result);
     self.output.items[slot].result = result;
     const body = context.finish();
-    if (inference.waiting) |dep| {
-        decl.state = .{ .waiting = dep };
-        return;
-    }
     try pool.publish(self, body.code, body.locations);
     body.install(self, slot);
-    decl.availability.merge(inference.availability);
-    decl.state = .complete;
+    if (decl) |source| {
+        source.availability.merge(inference.availability);
+        source.state = .complete;
+    }
 }
 
 pub fn finish(self: *Compiler) !void {
-    for (self.functions.items, 1..) |decl, slot| {
-        if (decl.state == .declared or decl.state == .waiting) try compileBody(self, slot);
+    for (self.functions.items, 1..) |*decl, slot| {
+        if (decl.state == .declared) try compileBody(self, slot, decl.statement, decl);
     }
     // A body can register another one. Drain in registration order and
     // never borrow the array across a reentrant compilation.

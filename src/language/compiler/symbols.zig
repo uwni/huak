@@ -34,8 +34,8 @@ pub const Visibility = union(enum) {
     }
 };
 
-/// One still-unresolved global suffices to invalidate an inferred body.
-/// The next demand retries only after that declaration has a real type.
+/// A reference keeps its own source location even if a cached signature
+/// carries the visibility condition into a later query.
 pub const Dependency = struct {
     index: u32,
     span: Span,
@@ -54,11 +54,6 @@ pub const Dependency = struct {
         return !compiler.owner.globals.get(name).?.inferable;
     }
 
-    pub fn observe(self: Dependency, compiler: *Compiler) void {
-        const scope = compiler.dependency orelse return;
-        if (scope.waiting == null) scope.waiting = self;
-    }
-
     pub fn unknown(self: Dependency, compiler: *Compiler) error{LanguageError} {
         const name = compiler.global_names.items[self.index - compiler.global_base];
         const previous = compiler.enter(compiler.owner);
@@ -73,10 +68,10 @@ pub const Dependency = struct {
 /// earlier ones. Only forward dependencies need storage for the source.
 pub const Availability = struct {
     const Requirement = struct { use: Dependency, after: usize };
-    const Limit = ?*const Requirement;
+    pub const Limit = ?*const Requirement;
 
-    // A signature must be known even in an ordinary call. An inferred
-    // body can wait, unless the caller itself needs a type immediately.
+    // Signatures are lexical requirements on every use. Ordinary loads can
+    // use a later store's type, but type(expr) must know it at this point.
     signature: Limit = null,
     body: Limit = null,
 
@@ -103,12 +98,24 @@ pub const Availability = struct {
         self.body = latest(self.body, other.body);
     }
 
+    pub fn missing(self: Availability, compiler: *Compiler) ?Dependency {
+        const req = latest(self.signature, self.body) orelse return null;
+        return if (req.use.ready(compiler)) null else req.use;
+    }
+
+    pub fn check(self: Availability, compiler: *Compiler) !void {
+        const req = self.signature orelse return;
+        // A typed default may never be selected. Carry the requirement to
+        // its owner, including through a cached, fully inferred signature.
+        if (compiler.dependency) |scope| if (scope.candidate) return;
+        if (!req.use.ready(compiler)) return req.use.unknown(compiler);
+    }
+
     pub fn reuse(self: Availability, compiler: *Compiler) !void {
         const limit = self.signature orelse self.body orelse return;
         if (limit.use.index < compiler.global_base or compiler.globals_ready) return;
-        if (self.signature) |req| if (!req.use.ready(compiler)) return req.use.unknown(compiler);
+        try self.check(compiler);
         const scope = compiler.dependency orelse return;
-        if (self.body) |req| if (!req.use.ready(compiler)) return req.use.observe(compiler);
         scope.availability.merge(self);
     }
 };
@@ -117,11 +124,12 @@ pub const Availability = struct {
 /// demand chain. An annotated default can wait independently of its owner.
 pub const Inference = struct {
     parent: ?*Inference = null,
-    waiting: ?Dependency = null,
+    candidate: bool = false,
     availability: Availability = .{},
 
     pub fn begin(self: *Inference, compiler: *Compiler) void {
         self.parent = compiler.dependency;
+        if (self.parent) |caller| self.candidate = caller.candidate and compiler.visibility != .header;
         compiler.dependency = self;
     }
 
@@ -129,7 +137,6 @@ pub const Inference = struct {
         compiler.dependency = self.parent;
         if (result == .independent) return;
         const parent = self.parent orelse return;
-        if (self.waiting) |dep| dep.observe(compiler);
         parent.availability.merge(if (result == .signature) self.availability.asSignature() else self.availability);
     }
 };
@@ -224,7 +231,13 @@ fn global(self: *Compiler, name: []const u8, annotation: ?ast.Annotation, readon
     try declareGlobal(self, name, kind, readonly, deferred or annotation == null, span);
     // Source headers can refer to CLI parameters and explicitly annotated
     // globals. Lazy resolution does not expand what was in scope there.
-    if (!readonly and annotation == null) self.environment.globals.getPtr(name).?.header_visible = false;
+    if (!readonly and annotation == null) {
+        const symbol = self.environment.globals.getPtr(name).?;
+        symbol.header_visible = false;
+        // The script indexer never needs to search for the first store
+        // beyond the declaration itself.
+        symbol.available_after = span.end;
+    }
     if (deferred) try self.global_annotations.put(self.build.syntax_allocator, self.environment.globals.get(name).?.index, .{ .annotation = annotation.?, .start = span.start });
 }
 

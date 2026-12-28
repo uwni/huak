@@ -146,7 +146,7 @@ fn compileCall(self: *Compiler, context: *Context, target: CallTarget, call: @Fi
 }
 
 fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, span: Span) anyerror!Context.Ref {
-    const record = try declarations.record(self, index, span);
+    const record = try declarations.record(self, index, span, context.deferResult());
     const syntax = self.build.syntax_allocator;
     const names = try syntax.alloc([]const u8, record.fields.len);
     const kinds = try syntax.alloc(Type, record.fields.len);

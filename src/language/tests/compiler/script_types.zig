@@ -41,6 +41,84 @@ fn reject(input: []const u8, message: []const u8, location: []const u8) !void {
     }
 }
 
+test "calls and function values use the final inferred signature at the first consumer" {
+    const read = "fn read()->_; n; end; ";
+    const bad = "n:=\"bad\"; ";
+    const call = "if false then t:int:=read() end; ";
+    const assign = "cb:fn()->int:=read; ";
+    const callback = "fn use(f:fn()->int)->int; f(); end; if false then use(read) end; ";
+    const kind = "expected int, found string";
+    const signature = "expected fn() -> int, found fn() -> string";
+    try reject(read ++ call ++ bad, kind, "read()");
+    try reject(read ++ bad ++ call, kind, "read()");
+    try reject(read ++ assign ++ bad, signature, "read");
+    try reject(read ++ callback ++ bad, signature, "read");
+    try reject(read ++ "answer:int:=read(); " ++ bad, kind, "read()");
+    try reject("fn read(x)->_; n; end; if false then t:int:=read(0) end; " ++ bad, kind, "read(0)");
+    try reject("x=1; z:=x; x:type(1):=2; y:type(z):=\"bad\"", kind, "\"bad\"");
+    try reject("if false then x=\"bad\" end; x:type(1):=1", kind, "\"bad\"");
+    try check(read ++ assign ++ call ++ "n:=2; y:type(cb()):=cb(); answer:=y", 2);
+    try check(read ++ call ++ "n:any:=\"bad\"; y:=1; answer:=y", 1);
+}
+
+test "a forward type is available before value initialization without moving a load" {
+    const source = "fn read()->_; n; end; answer:int:=read(); n:=5";
+    for (modes) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, source, "read.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var machine = try Machine.init(t.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
+        try t.expectEqualStrings("variable 'n' is used before initialization", machine.failure.?.text());
+        const span = machine.failure.?.diagnostic.span;
+        try t.expectEqualStrings("n", source[span.start..span.end]);
+    }
+}
+
+test "forward results choose conversions and template arguments before lowering numeric operations" {
+    const read = "fn read()->_; n; end; ";
+    const later = "n:=1.5; y:type(a):=1.2";
+    const cases = [_]struct { source: []const u8, bits: u64 }{
+        .{ .source = read ++ "fn plus(x)->_; x+1; end; a:=plus(if false then read() else 9223372036854775807 end); " ++ later, .bits = 0x43e0000000000000 },
+        .{ .source = read ++ "a:=block t:=if false then read() else 9007199254740993 end; t+1 end; " ++ later, .bits = 0x4340000000000000 },
+        .{ .source = "x=1; z:=x; x:type(1.0):=2; y:type(z):=9007199254740993; a:=y", .bits = 0x4340000000000000 },
+    };
+    for (modes) |optimize| for ([_][]const u8{ "", param }) |prefix| for (cases) |case| {
+        const source = try std.mem.concat(t.allocator, u8, &.{ prefix, case.source });
+        defer t.allocator.free(source);
+        var diagnostic: ?compiler.Diagnostic = null;
+        errdefer std.debug.print("numeric conversion in {s}\n", .{source});
+        var program = try compiler.compile(t.allocator, source, "numbers.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        try t.expectEqual(bc.Type.number, global(&program, "a"));
+        var machine = try Machine.init(t.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try t.expectEqual(case.bits, @as(u64, @bitCast(machine.getGlobal("a").?.number)));
+    };
+}
+
+test "discarded reads cannot impose a lexical requirement on a later result" {
+    const body = "fn read()->_; n; end; x:=block if false then t:=read() end; 1 end; y:type(x):=2; n:=1; answer:=y";
+    try check(body, 2);
+    try check(param ++ body, 2);
+    const used = "fn read()->_; n; end; x:=block f:=read; f end; y:type(x()):=2; n:=1";
+    const message = "cannot take type(...) of 'n' before its type is known; add an explicit type annotation";
+    try reject(used, message, "n");
+    try reject(param ++ used, message, "n");
+    try reject("fn read()->_; n; end; n:=read()", "recursive function 'read' with inferred return type '_' requires an explicit return type", "read()");
+}
+
+test "record fields are demanded by uses of the constructed value" {
+    const box = "struct Box(v:type(y)) end; ";
+    const tail = " end; y:type(x):=2; answer:=y";
+    try check(box ++ "x:=block t:=Box(2); 1" ++ tail, 2);
+    try check(box ++ "x:=block Box(2); 1" ++ tail, 2);
+    try reject(box ++ "x:=block Box(\"bad\"); 1" ++ tail, "expected int, found string", "\"bad\"");
+    try reject(box ++ "x:=block t:=Box(2); t.v" ++ tail, "cyclic type dependency in fields of 'Box'", "Box(2)");
+}
+
 test "the binding at a write belongs to its expansion and insertion" {
     const cases = [_][]const u8{
         "expand_block wrap(a:int); ...; 0; end; wrap(1) do x=a end; x:=1; ",

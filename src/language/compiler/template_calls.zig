@@ -70,7 +70,6 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
         declared_variadic = try self.typeOf(function.params[vi].annotation.?);
     }
 
-    if (inference.waiting) |dep| return dep.unknown(self);
     const params = try syntax.create(TemplateParams);
     if (script_use) |use| try visibility.check(self, use);
     params.* = .{

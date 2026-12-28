@@ -284,6 +284,25 @@ test "a hidden annotated default cannot cache an unresolved global as explicit a
     }
 }
 
+test "an unavailable default does not depend on the value returned by its own bound call" {
+    const cases = [_][]const u8{
+        "fn read()->_; n; end; fn h(a:int=read(),b=0)->int; a; end; ",
+        "fn read(i)->_; n; end; fn h(a:int=read(0),b=0)->int; a; end; ",
+        "fn read(i)->int; n; end; fn h(a:int=read(0),b=0)->int; a; end; ",
+    };
+    for (modes) |optimize| for (cases) |declaration| for ([_][]const u8{ "", "param p:type(y)=1; " }) |prefix| {
+        const source = try std.mem.concat(t.allocator, u8, &.{ prefix, declaration, "g:=h.with(4,\"x\"); n:=g(); y:type(n):=n; answer:=y" });
+        defer t.allocator.free(source);
+        var program = try compile(source, optimize);
+        defer program.deinit();
+        for (program.functions) |f| try t.expect(!std.mem.endsWith(u8, f.name, " default>"));
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(4, vm.getGlobal("answer").?.int);
+    };
+}
+
 test "ordinary forward references preserve the narrowing at a global's declaration" {
     const input =
         \\x:int? := none

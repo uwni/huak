@@ -97,11 +97,12 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
             candidate.* = .{ .kind = actual, .value = .{ .literal = .{ .value = value } } };
         } else {
             var pool: Pool = .{};
-            const compiled = try specialize.compileDefaultBody(compiler, expression, expected, param.span, &pool);
-            candidate.* = if (compiled.deferred)
-                .{ .kind = expected.?, .value = .{ .deferred = null } }
-            else
-                .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
+            if (specialize.compileDefaultBody(compiler, expression, expected, param.span, &pool)) |compiled| {
+                candidate.* = .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
+            } else |err| switch (err) {
+                error.DeferredDefault => candidate.* = .{ .kind = expected.?, .value = .{ .deferred = null } },
+                else => return err,
+            }
         }
         items[slot] = candidate;
     }

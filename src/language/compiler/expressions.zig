@@ -178,7 +178,7 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
                 return context.read(.global, exposed.target.global, self.build.types.items[exposed.target.global], span);
             }
             const object = try compileExpression(self, context, member.object);
-            const field = try self.recordField(object.kind, member.name, span);
+            const field = try self.recordField(context, object.kind, member.name, span);
             const result: Type = if (field) |f| f.kind else if (object.kind.is(.any)) .any else object.kind.fieldType(member.name) orelse
                 return self.fail(span, "{f} has no member '{s}'", .{ self.fmtType(object.kind), member.name });
             const name = try context.addConstant(.{ .string = if (field) |f| f.name else member.name }, span);

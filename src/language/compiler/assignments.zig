@@ -29,7 +29,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     const write = try context.writeDemand();
     context.demand = write;
     defer context.demand = demand;
-    var binding = try context.resolveBinding(target, span);
+    var binding = try context.resolveBinding(target, span, if (declaration) .declare else .write);
     if (!declaration and binding.local and span.start < binding.symbol.available_after)
         return self.fail(span, "local variable assigned before its declaration", .{});
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
@@ -38,16 +38,8 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     const infer = candidate and !context.type_only;
     if (infer) inference.begin(self);
     defer if (infer) inference.end(self, .independent);
-    if (binding.symbol.inferable) {
-        if (binding.local and declaration and annotation != null) {
-            try setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
-        } else if (!binding.local and declaration and annotation != null and self.projection == null) {
-            // A statement query may need a nested write while ignoring
-            // the outer initializer. Only the declaration owns its type.
-            _ = try symbols.resolveGlobal(self, context, binding.symbol.index, span);
-            binding.symbol = self.environment.globals.get(name).?;
-        }
-    }
+    if (binding.local and binding.symbol.inferable and declaration and annotation != null)
+        try setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
     if (declaration and annotation != null) context.demand = .effects;
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
     const deferred = if (context.uses) |uses| uses.deferred else 0;
@@ -60,14 +52,14 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     // Its enclosing initializer may itself write the same binding.
     if (candidate) {
         binding.symbol = self.environment.globals.get(name).?;
-        binding = try context.resolveBinding(binding, span);
+        binding = try context.resolveBinding(binding, span, .write);
     }
     const initial_write = candidate and binding.symbol.inferable;
     const track = context.entry and context.uses != null;
     const may_narrow = !declaration and binding.mayNarrow(self);
     if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
         try setBindingType(self, context, &binding, name, actual.kind);
-        if (inference.waiting) |dep| try self.unfinished.put(self.build.syntax_allocator, binding.symbol.index, .{ .after = context.statement_end, .dependency = dep });
+        if (infer and self.forward == .active) self.forward.active.constrain(binding.symbol.index, inference.availability);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
     if (initial_write or (binding.local and declaration)) try context.establish(write, binding, binding.symbol.kind);

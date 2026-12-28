@@ -34,7 +34,6 @@ result: Type,
 infer_result: bool = false,
 inferred_result: ?Type = null,
 type_only: bool = false,
-statement_end: usize = 0,
 /// Only a type demand can be blocked by the result of another expression.
 /// A discarded expression still contributes stores and call effects.
 uses: ?*ValueUses = null,
@@ -312,67 +311,34 @@ pub fn stringLiteral(self: *Context, text: []const u8, span: Span) !Ref {
 /// globals were declared, never the caller's narrowed view of those globals.
 pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
     const binding = self.lookup(name, span) orelse return null;
-    return try self.resolveBinding(binding, span);
+    return try self.resolveBinding(binding, span, .read);
 }
 
-pub fn resolveBinding(self: *Context, target: Binding, span: Span) anyerror!Binding {
+pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum { read, write, declare }) anyerror!Binding {
     var binding = target;
     const compiler = self.compiler;
-    if (binding.local) return binding;
+    if (binding.local or binding.symbol.index < compiler.global_base) return binding;
+    const index = binding.symbol.index;
     if (compiler.forward == .scanning) {
         const flow = compiler.forward.scanning;
-        if (self.uses != null) try flow.use(binding);
-        // Index first writes in script order, even if real lowering has
-        // already reached a later statement.
-        if (!binding.symbol.header_visible and binding.symbol.index >= compiler.global_base) {
+        if (self.uses != null) try flow.track(binding);
+        if (!binding.symbol.header_visible) {
+            // Index first writes in script order even if real lowering has
+            // already reached a later statement.
             binding.symbol.kind = .any;
-            binding.symbol.inferable = !flow.inferred.contains(binding.symbol.index);
-        }
-        return binding;
-    }
-    const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
-    const required = (self.type_only and !self.entry) or self.require_known_globals;
-    if (self.type_only and !self.entry and !binding.symbol.header_visible) try compiler.visibility.check(compiler, use);
-    if (compiler.projection) |probe| {
-        const statement = probe.statement;
-        if (compiler.forward.active.initializer(use.index) == statement) {
-            if (probe.definitions.get(use.index)) |seen| {
-                binding.symbol.kind = seen orelse if (self.effectsOnly()) .any else (try statement.definition(compiler, use.index, required)).kind;
-                binding.symbol.inferable = false;
-                if (!self.entry) if (compiler.dependency) |scope|
-                    try scope.availability.record(compiler.build.syntax_allocator, use, statement.source.span.end, required);
-            } else {
-                if (required) return use.unknown(compiler);
-                if (!self.entry) use.observe(compiler);
-                binding.symbol.kind = .any;
-                binding.symbol.inferable = true;
-            }
-            return binding;
-        }
-    }
-    if (self.effectsOnly()) return binding;
-    if (compiler.unfinished.get(use.index)) |pending| {
-        if (pending.dependency.ready(compiler)) {
-            binding.symbol.kind = try @import("Forward.zig").revisit(compiler, pending, use.index, required);
-        } else if (required) return pending.dependency.unknown(compiler) else pending.dependency.observe(compiler);
-        return binding;
-    }
-    if (!binding.symbol.inferable) return binding;
-    if (required or compiler.declaration_point != null) {
-        const kind = if (binding.symbol.header_visible)
-            try symbols.resolveGlobal(compiler, null, use.index, span)
-        else if (compiler.forward == .active and compiler.declaration_point != null)
-            try compiler.forward.active.inferredBefore(use, compiler.declaration_point.?, required)
-        else
-            null;
-        if (kind) |known| {
-            binding.symbol.kind = known;
+            binding.symbol.inferable = !flow.inferred.contains(index);
+        } else if (access == .declare) _ = try symbols.resolveGlobal(compiler, self, index, span);
+    } else if (binding.symbol.header_visible) {
+        if (binding.symbol.inferable and !self.effectsOnly()) {
+            const site = if (access == .declare and compiler.projection == null) self else null;
+            binding.symbol.kind = (try symbols.resolveGlobal(compiler, site, index, span)).?;
             binding.symbol.inferable = false;
-            return binding;
         }
-        if (required) return use.unknown(compiler);
+    } else {
+        const use: symbols.Dependency = .{ .index = index, .span = span };
+        if (self.type_only and !self.entry) try compiler.visibility.check(compiler, use);
+        try @import("Forward.zig").resolve(self, &binding, use, access != .read);
     }
-    if (!self.entry) use.observe(compiler);
     return binding;
 }
 

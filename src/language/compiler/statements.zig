@@ -19,10 +19,7 @@ const ungroup = ast.ungroup;
 pub fn compileStatements(self: *Compiler, context: *Context, statements_: []const *ast.Stmt) anyerror!void {
     context.block_depth += 1;
     defer context.block_depth -= 1;
-    for (statements_) |statement| {
-        if (context.entry and context.block_depth == 1) context.statement_end = statement.span.end;
-        try compileStatement(self, context, statement);
-    }
+    for (statements_) |statement| try compileStatement(self, context, statement);
 }
 
 pub fn isValueStatement(stmt: *const ast.Stmt) bool {
@@ -82,8 +79,10 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
             }
         },
         .mixfix_binding => |binding| {
-            if (binding.target.namespace == null) if (try context.resolve(binding.target.name, span)) |value| {
-                try self.require(.function, value.symbol.kind, span);
+            // A notation describes the callable in scope. Avoid loading
+            // a later same-named global until an expression uses it.
+            if (binding.target.namespace == null) if (context.lookup(binding.target.name, span)) |value| {
+                if (!value.symbol.inferable) try self.require(.function, value.symbol.kind, span);
                 if (value.local and span.start < value.symbol.available_after)
                     return self.fail(span, "mixfix function used before its declaration is complete", .{});
             };
@@ -110,7 +109,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
             switch (target.value) {
                 .member => |member| {
                     const object = try expressions.compileExpression(self, context, member.object);
-                    const field = try self.recordField(object.kind, member.name, target.span);
+                    const field = try self.recordField(context, object.kind, member.name, target.span);
                     if (field == null and !object.kind.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object.kind), member.name });
                     const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, if (field) |f| f.kind else null);
                     if (field) |f| try self.require(f.kind, actual.kind, assignment.value.span);
