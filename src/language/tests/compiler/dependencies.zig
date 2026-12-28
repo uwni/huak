@@ -14,6 +14,20 @@ fn compile(input: []const u8, optimize: bool) !bc.Program {
     return compilation.compile(t.allocator, input, "dependencies.huak", .{ .optimize = optimize }, &diagnostic);
 }
 
+test "long sequences of branches narrow from both directions without recursive resolution" {
+    const allocator = t.allocator;
+    for ([_][]const u8{ "if false then x=d end; ", "if true then 1 else x=d end; " }) |branch| {
+        var source: std.ArrayList(u8) = .empty;
+        defer source.deinit(allocator);
+        try source.appendSlice(allocator, "if false then y end; x:int? :=none; x=1; c:=2; d:=c; ");
+        for (0..22000) |_| try source.appendSlice(allocator, branch);
+        try source.appendSlice(allocator, "y:type(x):=2; answer:int:=y");
+        var program = try compile(source.items, false);
+        defer program.deinit();
+        try t.expectEqual(bc.Type.int, global(&program, "y"));
+    }
+}
+
 test "declaration slots survive template instantiation in concrete parameter types" {
     const input =
         \\fn id(x) -> type(x)

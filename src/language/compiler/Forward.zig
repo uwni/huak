@@ -150,7 +150,7 @@ pub const Proof = struct {
     }
 
     pub const Range = struct {
-        head: ?*const Proof,
+        head: ?*Proof,
         stop: ?*Proof = null,
 
         pub fn next(self: *Range) ?*Proof {
@@ -179,39 +179,86 @@ pub const Proof = struct {
         return proof;
     }
 
-    pub fn range(self: *const Proof) Range {
+    pub fn range(self: *Proof) Range {
         return if (self.origin == .range) self.origin.range else .{ .head = self };
     }
 
-    pub fn resolve(self: *Proof, owner: *Compiler) anyerror!bool {
-        if (self.known == null) {
-            var inference: symbols.Inference = .{};
-            inference.begin(owner);
-            defer inference.end(owner, .independent);
-            const present = switch (self.origin) {
-                .since => unreachable,
-                .effect, .range => blk: {
-                    var conditions = self.range();
-                    while (conditions.next()) |guard| {
-                        if (!try guard.resolve(owner)) break :blk false;
-                        if (conditions.stop == null) if (conditions.head) |previous| if (previous.known) |cached| {
-                            try cached.availability.reuse(owner);
-                            break :blk cached.present;
-                        };
-                    }
-                    break :blk true;
+    // Flat sequences of statements form joins of unbounded depth on
+    // either side. Keep one continuation per unfinished conjunction.
+    const Pending = struct {
+        parent: *Proof,
+        rest: union(enum) { right: ?*Proof, effects: Range },
+        availability: symbols.Availability = .{},
+
+        fn next(self: *Pending) ?*Proof {
+            switch (self.rest) {
+                .right => |right| {
+                    self.rest.right = null;
+                    return right;
                 },
-                .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.statement.resolve(owner, arg.ordinal)),
-                .callback_global => |use| !@import("../builtin.zig").Callbacks.callable(try globalType(owner, use)),
-                .established => |deps| blk: {
-                    inference.availability = deps;
-                    break :blk true;
+                .effects => |*guards| {
+                    if (guards.stop == null) if (guards.head) |p| if (p.known != null) {
+                        guards.head = null;
+                        return p;
+                    };
+                    return guards.next();
                 },
-                .write => |write| TypeEnv.present(try write.statement.resolve(owner, write.ordinal)),
-                .both => |pair| try pair.left.resolve(owner) and try pair.right.resolve(owner),
-            };
-            self.known = .{ .present = present, .availability = inference.availability };
+            }
         }
+    };
+
+    fn evaluate(self: *Proof, owner: *Compiler) anyerror!void {
+        var inference: symbols.Inference = .{};
+        inference.begin(owner);
+        defer inference.end(owner, .independent);
+        const memory = if (owner.query) |q| q.arena.allocator() else owner.build.syntax_allocator;
+        var work: std.ArrayList(Pending) = .empty;
+        defer work.deinit(memory);
+        var node = self;
+        while (true) {
+            if (node.known == null) {
+                inference.availability = .{};
+                const present = switch (node.origin) {
+                    .since => unreachable,
+                    .both => |pair| {
+                        try work.append(memory, .{ .parent = node, .rest = .{ .right = pair.right } });
+                        node = pair.left;
+                        continue;
+                    },
+                    .effect, .range => {
+                        var guards = node.range();
+                        const first = guards.next().?;
+                        try work.append(memory, .{ .parent = node, .rest = .{ .effects = guards } });
+                        node = first;
+                        continue;
+                    },
+                    .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.statement.resolve(owner, arg.ordinal)),
+                    .callback_global => |use| !@import("../builtin.zig").Callbacks.callable(try globalType(owner, use)),
+                    .established => |deps| blk: {
+                        inference.availability = deps;
+                        break :blk true;
+                    },
+                    .write => |write| TypeEnv.present(try write.statement.resolve(owner, write.ordinal)),
+                };
+                node.known = .{ .present = present, .availability = inference.availability };
+            }
+            if (work.items.len == 0) return;
+            const result = node.known.?;
+            const step = &work.items[work.items.len - 1];
+            inference.availability = step.availability;
+            try result.availability.reuse(owner);
+            if (result.present) if (step.next()) |child| {
+                step.availability = inference.availability;
+                node = child;
+                continue;
+            };
+            node = work.pop().?.parent;
+            node.known = .{ .present = result.present, .availability = inference.availability };
+        }
+    }
+
+    pub fn resolve(self: *Proof, owner: *Compiler) anyerror!bool {
+        if (self.known == null) try self.evaluate(owner);
         const result = self.known.?;
         try result.availability.reuse(owner);
         return result.present;

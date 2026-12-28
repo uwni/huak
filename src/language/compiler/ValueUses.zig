@@ -14,7 +14,7 @@ const Slot = struct {
     position: u32 = 0,
 };
 
-const Input = union(enum) { write: u32, proof: *const Proof };
+const Input = union(enum) { write: u32, proof: *Proof };
 const Edge = struct { input: Input, next: ?u32 };
 
 allocator: std.mem.Allocator,
