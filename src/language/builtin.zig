@@ -3,6 +3,7 @@ const std = @import("std");
 const Type = @import("types.zig").Type;
 const ParameterSlot = @import("types.zig").ParameterSlot;
 const Value = @import("types.zig").Value;
+const Unary = @import("types.zig").units.Unary;
 
 /// Native API ownership. These namespaces do not load source standard modules.
 pub const Namespace = enum {
@@ -249,6 +250,13 @@ pub fn namespaceConstant(namespace: Namespace, name: []const u8) ?@import("types
 pub fn idAt(index: usize) ?Id {
     if (index >= signatures.len) return null;
     return @as(Id, @fromBackingInt(@intCast(index)));
+}
+
+pub fn unary(id: Id) ?Unary {
+    return switch (id) {
+        inline .sin, .cos, .sqrt, .abs, .log, .log10, .floor, .ceil, .round => |tag| @field(Unary, @tagName(tag)),
+        else => null,
+    };
 }
 
 pub fn signature(id: Id) Signature {

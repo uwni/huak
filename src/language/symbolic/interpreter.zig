@@ -113,10 +113,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                 };
             }
             if (args.len != 1) return error.Unsupported;
-            const op: bc.types.units.Unary = switch (id) {
-                inline .sin, .cos, .sqrt, .abs, .log, .log10, .floor, .ceil, .round => |tag| @field(bc.types.units.Unary, @tagName(tag)),
-                else => return error.Unsupported,
-            };
+            const op = builtins.unary(id) orelse return error.Unsupported;
             return self.terms.unary(op, try number(args[0]), domain);
         }
 

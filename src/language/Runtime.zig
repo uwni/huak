@@ -234,8 +234,15 @@ pub fn deinit(self: *Runtime) void {
     self.* = undefined;
 }
 
+fn allowsUnaryReduction(h: Machine.Host) bool {
+    // A copied table can replace callBuiltin. The last ordinary trip
+    // still clears the diagnostic, as does any call on the fallback path.
+    return h.vtable.callBuiltin == &call and !from(h.ptr).outputs_taken;
+}
+
 const host_vtable: Machine.Host.VTable = .{
     .globals = .vm,
+    .allowsUnaryReduction = allowsUnaryReduction,
     .callBuiltin = call,
     .field = field,
     .binary = binary,

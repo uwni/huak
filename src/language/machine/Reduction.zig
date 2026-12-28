@@ -4,6 +4,7 @@
 //! rebuilds every temporary and takes the original exit edge.
 const std = @import("std");
 const bc = @import("../bytecode.zig");
+const builtin = @import("../builtin.zig");
 const numeric = @import("../numeric.zig");
 const I = bc.Instruction;
 const View = @import("RegisterFile.zig").View;
@@ -18,9 +19,10 @@ const Node = union(enum) {
     literal: u64,
     sequence: struct { first: i64, step: i64 },
     load: struct { data: []const f64, first: usize, step: usize },
+    unary: struct { op: bc.types.units.Unary, arg: u8 },
     binary: struct { op: bc.Op, lhs: u8, rhs: u8 },
 
-    fn value(node: Node, values: []const Vector, offset: usize) Vector {
+    fn value(node: Node, values: []const Vector, offset: usize) ?Vector {
         @setFloatMode(.strict);
         var v: Vector = undefined;
         switch (node) {
@@ -30,6 +32,11 @@ const Node = union(enum) {
             },
             .load => |col| {
                 inline for (0..lanes) |i| v[i] = col.data[col.first +% col.step *% (offset + i)];
+            },
+            .unary => |u| {
+                var args: [lanes]f64 = values[u.arg];
+                for (&args) |*x| x.* = u.op.applyFinite(x.*) catch return null;
+                return args;
             },
             .binary => |b| {
                 const x = values[b.lhs];
@@ -145,6 +152,16 @@ fn real(self: *Reduction, e: Expr) ?u8 {
 fn evaluate(self: *Reduction, ins: I) ?Expr {
     if (I.Source.fromOp(ins.op)) |src| return if (ins.mode == .tagged) self.leaf(src, ins.a) else null;
     switch (ins.op) {
+        .call_builtin => {
+            if (ins.mode != .tagged or ins.address.direct() or ins.b != 1) return null;
+            const op = builtin.unary(builtin.idAt(ins.a) orelse return null) orelse return null;
+            const arg = self.leaf(.register, ins.dst) orelse return null;
+            if (arg != .real) return null;
+            const host = self.frame.machine.host;
+            const allows = host.vtable.allowsUnaryReduction orelse return null;
+            if (!allows(host)) return null;
+            return .{ .real = self.intern(.{ .unary = .{ .op = op, .arg = arg.real } }) orelse return null };
+        },
         .add, .subtract, .multiply, .divide, .index => {},
         else => return null,
     }
@@ -215,7 +232,7 @@ fn accumulate(self: *const Reduction, item: u8, initial: f64, n: usize) ?f64 {
     var i: usize = 0;
     while (i < n) : (i += lanes) {
         for (self.nodes[0..self.count], 0..) |node, j| {
-            const v = node.value(values[0..j], @min(i, n - lanes));
+            const v = node.value(values[0..j], @min(i, n - lanes)) orelse return null;
             if (!@reduce(.And, @abs(v) <= @as(Vector, @splat(std.math.floatMax(f64))))) return null;
             values[j] = v;
         }

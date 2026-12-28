@@ -18,7 +18,7 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         .tan => return number(@tan(try angular(arg.angle))),
         .sin, .cos, .abs, .sqrt => {
             const input = if (id == .sin or id == .cos) arg.angle else arg.value;
-            const op = @field(units.Unary, @tagName(id));
+            const op = comptime builtin.unary(id).?;
             return types.fromQuantity(try op.apply(try types.asQuantity(input)));
         },
         .gamma, .lgamma => {
@@ -32,7 +32,8 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         .log, .log10, .floor, .ceil, .round => {
             const x = try numeric(arg.value);
             if ((id == .log or id == .log10) and x <= 0) return error.DomainError;
-            return .{ .number = try @field(units.Unary, @tagName(id)).scalar(x) };
+            const op = comptime builtin.unary(id).?;
+            return .{ .number = try op.scalar(x) };
         },
         .min, .max => return numeric_ops.extremum(if (id == .min) .min else .max, arg.a, arg.b, .unchecked),
         .pow => return types.fromQuantity(try units.arithmetic(.power, try types.asQuantity(arg.base), try types.asQuantity(arg.exponent))),
@@ -76,6 +77,53 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
             return numeric_ops.arithmetic(.add, arg.a, scaled, .finite);
         },
         else => comptime unreachable,
+    }
+}
+
+test "real reductions respect replacement builtins, budget and domain errors" {
+    const t = std.testing;
+    const Machine = @import("../Machine.zig");
+    const compiler = @import("../compiler.zig");
+    const Override = struct {
+        fn call(_: ?*anyopaque, _: std.mem.Allocator, _: builtin.Id, _: []const Value, _: ?*Machine) anyerror!Value {
+            return .{ .number = 1 };
+        }
+    };
+    var library: @import("libtypst").Library = undefined;
+    var runtime = try @import("../Runtime.zig").init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    const host = runtime.host();
+    var plain = host.vtable.*;
+    plain.allowsUnaryReduction = null;
+    var replaced = host.vtable.*;
+    replaced.callBuiltin = Override.call;
+    for ([_][]const u8{ "math.sin(x)*math.cos(x)", "math.sqrt(0.95-x)" }, 0..) |term, i| {
+        const text = try std.fmt.allocPrint(t.allocator, "s:=0.0\nfor j in 1:17 do\n x:=j/17\n s=s+({s})\nend\nresult:=s\n", .{term});
+        defer t.allocator.free(text);
+        var diagnostic: ?compiler.Diagnostic = null;
+        var p = try compiler.compile(t.allocator, text, "unary.huak", .{}, &diagnostic);
+        defer p.deinit();
+        var custom = try Machine.init(t.allocator, &p, .{ .ptr = host.ptr, .vtable = &replaced }, .{});
+        defer custom.deinit();
+        _ = try custom.execute(&.{});
+        try t.expectEqual(17.0, custom.getGlobal("s").?.number);
+        for ([_]u64{ 100, 1000 }) |limit| {
+            var a = try Machine.init(t.allocator, &p, host, .{ .instructions = limit });
+            defer a.deinit();
+            var b = try Machine.init(t.allocator, &p, .{ .ptr = host.ptr, .vtable = &plain }, .{ .instructions = limit });
+            defer b.deinit();
+            if (i == 0 and limit == 1000) {
+                _ = try a.execute(&.{});
+                _ = try b.execute(&.{});
+            } else {
+                try t.expectError(error.RuntimeFailed, a.execute(&.{}));
+                try t.expectError(error.RuntimeFailed, b.execute(&.{}));
+                try t.expectEqualDeep(b.cursor, a.cursor);
+                try t.expectEqualStrings(b.failure.?.text(), a.failure.?.text());
+            }
+            try t.expectEqual(b.steps, a.steps);
+            try t.expectEqual(b.getGlobal("s").?.number, a.getGlobal("s").?.number);
+        }
     }
 }
 

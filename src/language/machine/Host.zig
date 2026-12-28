@@ -67,6 +67,9 @@ pub const GlobalAccess = enum {
 
 pub const VTable = struct {
     globals: GlobalAccess = .direct,
+    /// A pure query. When true, successful builtin.unary calls on a
+    /// number can be evaluated by Unary.applyFinite before the last trip.
+    allowsUnaryReduction: ?*const fn (Host) bool = null,
     /// Arguments are borrowed until the first reentrant call. A host that
     /// invokes a script function must copy the values it still needs first.
     callBuiltin: ?*const fn (?*anyopaque, std.mem.Allocator, builtin.Id, []const Value, ?*Machine) anyerror!Value = null,
