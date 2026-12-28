@@ -31,7 +31,8 @@ comprehension_loop_base: ?usize = null,
 entry: bool,
 allow_return: bool,
 result: Type,
-infer_result: bool = false,
+result_inference: ?*symbols.Inference = null,
+local_limits: symbols.TypeLimits = .{},
 inferred_result: ?Type = null,
 type_only: bool = false,
 /// Only a type demand can be blocked by the result of another expression.
@@ -77,6 +78,14 @@ pub fn effectsOnly(self: *const Context) bool {
     return self.compiler.forward == .scanning or (self.type_only and self.compiler.projection != null and self.demand == .effects);
 }
 
+pub fn infersBindings(self: *const Context) bool {
+    return self.entry or self.result_inference != null;
+}
+
+pub fn typeLimits(self: *Context, binding: Binding) *symbols.TypeLimits {
+    return if (binding.local) &self.local_limits else &self.compiler.forward.active.global_limits;
+}
+
 pub fn deferResult(self: *const Context) bool {
     if (!self.effectsOnly()) return false;
     if (self.uses) |uses| uses.deferred += 1;
@@ -93,7 +102,7 @@ pub fn localAllocator(self: *const Context) std.mem.Allocator {
 /// Associate each definition, including an iteration variable, with
 /// the expression supplying its type. Scratch queries only borrow reads.
 pub fn writeDemand(self: *Context) !ValueUses.Demand {
-    if (!self.entry) return self.demand;
+    if (!self.entry) return if (self.result_inference != null) .value else self.demand;
     if (self.uses) |uses| return uses.begin();
     if (self.compiler.projection) |probe| {
         defer probe.next_write += 1;
@@ -336,10 +345,8 @@ pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
 pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum { read, write, declare }) anyerror!Binding {
     var binding = target;
     const compiler = self.compiler;
-    if (access == .read and compiler.dependency != null and compiler.forward == .active and
-        (!binding.local or binding.symbol.index < self.shared_locals))
-    {
-        if (compiler.forward.active.type_limits.get(TypeEnv.keyOf(binding))) |deps| try deps.reuse(compiler);
+    if (access == .read and compiler.dependency != null and compiler.forward == .active) {
+        if (self.typeLimits(binding).get(binding.symbol.index)) |deps| try deps.reuse(compiler);
     }
     if (binding.local or binding.symbol.index < compiler.global_base) return binding;
     const index = binding.symbol.index;

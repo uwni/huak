@@ -106,6 +106,8 @@ test "discarded reads cannot impose a lexical requirement on a later result" {
     const used = "fn read()->_; n; end; x:=block f:=read; f end; y:type(x()):=2; n:=1";
     const message = "cannot take type(...) of 'n' before its type is known; add an explicit type annotation";
     try reject(used, message, "n");
+    try check("fn f()->_; if false then n end; a:=n; 1 end; y:type(f()):=2; n:=1; answer:=y", 2);
+    try reject("fn f(x)->_; block a:=n; if false then return a end; 1 end; 1 end; y:type(f(0)):=2; n:=1", message, "n");
     const head = "fn read()->_; n; end; ";
     try reject(head ++ "z:=block f:=read; t:type(f()):=1; t end; n:=1", message, "n");
     try reject(head ++ "for i in 1:(if false then read() else 2 end) do t:type(i):=2 end; n:=1", message, "n");

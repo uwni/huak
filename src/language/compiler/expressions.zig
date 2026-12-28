@@ -39,7 +39,7 @@ pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, express
     // A discarded expression must still be lowered. Its value does not
     // contribute to the type being inferred for an enclosing declaration.
     const parent = self.dependency;
-    if (context.entry and !context.type_only and context.demand == .effects) self.dependency = null;
+    if (context.infersBindings() and !context.type_only and context.demand == .effects) self.dependency = null;
     defer self.dependency = parent;
     const entry = context.next_slot;
     return lower(self, context, expression_, expected) catch |err| {

@@ -31,12 +31,23 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (!context.allow_return) return self.fail(span, "return is only valid inside a function", .{});
             const entry = context.next_slot;
             defer context.next_slot = entry;
-            const expected: ?Type = if (context.infer_result) null else context.result;
+            // A return inside a discarded block still supplies the function result.
+            const saved = self.dependency;
+            const demand = context.demand;
+            if (context.result_inference) |inference| {
+                self.dependency = inference;
+                context.demand = .value;
+            }
+            defer {
+                self.dependency = saved;
+                context.demand = demand;
+            }
+            const expected: ?Type = if (context.result_inference != null) null else context.result;
             var actual = if (value) |expression|
                 try expressions.compileExpressionWithExpected(self, context, expression, expected)
             else
                 try context.constant(.unit, span);
-            if (context.infer_result) {
+            if (context.result_inference != null) {
                 context.inferred_result = specialize.joinResult(self.build.function_types.items, context.inferred_result, actual.kind);
             } else {
                 try self.require(context.result, actual.kind, span);
@@ -195,7 +206,7 @@ const IterationState = struct {
         // The range variable inherits its type from all three bounds.
         // A list element is always dynamic.
         var inference: symbols.Inference = .{};
-        const infer = context.entry and !context.type_only and mode == .range;
+        const infer = context.infersBindings() and !context.type_only and mode == .range;
         if (infer) inference.begin(self);
         defer if (infer) inference.end(self, .independent);
         const init: bc.Instruction = .{ .op = .iterate_init, .a = @backingInt(mode) };
@@ -240,7 +251,7 @@ const IterationState = struct {
         const head = context.code.len;
         try context.store(binding, first.at(0, kind), span);
         try context.establish(context.demand, binding, kind);
-        if (infer) try inference.constrain(self, binding);
+        if (infer) try inference.constrain(context, binding);
         return .{ .current_slot = current_slot, .head = head, .empty = first.at(0, .unit) };
     }
 

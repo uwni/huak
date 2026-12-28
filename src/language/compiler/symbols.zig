@@ -121,6 +121,8 @@ pub const Availability = struct {
     }
 };
 
+pub const TypeLimits = std.AutoHashMapUnmanaged(u32, Availability);
+
 /// Nested calls, function values, and type queries share the same lexical
 /// demand chain. An annotated default can wait independently of its owner.
 pub const Inference = struct {
@@ -128,11 +130,12 @@ pub const Inference = struct {
     candidate: bool = false,
     availability: Availability = .{},
 
-    /// A script binding can have a final representation before all the
+    /// A binding can have a final representation before all the
     /// declarations which established its type are lexically available.
-    pub fn constrain(self: Inference, compiler: *Compiler, binding: Binding) !void {
+    pub fn constrain(self: Inference, context: *Context, binding: Binding) !void {
+        const compiler = context.compiler;
         if (self.availability.missing(compiler) != null)
-            try compiler.forward.active.type_limits.put(compiler.build.syntax_allocator, @import("TypeEnv.zig").keyOf(binding), self.availability);
+            try context.typeLimits(binding).put(context.localAllocator(), binding.symbol.index, self.availability);
     }
 
     pub fn begin(self: *Inference, compiler: *Compiler) void {

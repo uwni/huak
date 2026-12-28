@@ -96,6 +96,7 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
         scratch.locals = try ctx.locals.clone(memory);
         try scratch.local_types.appendSlice(memory, ctx.local_types.items);
         scratch.type_env = ctx.type_env.borrow();
+        scratch.local_limits = ctx.local_limits;
     }
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
@@ -147,7 +148,7 @@ pub fn compileFunctionBody(
 
     const inferring = known_result == null;
     const expected = known_result orelse Type.any;
-    context.infer_result = inferring;
+    context.result_inference = if (inferring) self.dependency.? else null;
     context.inferred_result = null;
     context.result = expected;
 
