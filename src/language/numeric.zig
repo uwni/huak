@@ -144,6 +144,8 @@ pub fn arithmeticOp(op: Op) ?units.Arithmetic {
 /// Static result of a binary operation on two scalars. A quantity with
 /// unknown dimension can yield another quantity or a dimensionless number.
 pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ DimensionMismatch, DimensionOverflow }!types.Type {
+    // The exponent must admit a number even when the base has no known dimension.
+    if (op == .power and !types.Type.number.accepts(right)) return error.DimensionMismatch;
     const comparison = op.info().numeric == .boolean;
     const a = left.scalarDimension() orelse return if (comparison) .boolean else .scalar;
     const b = right.scalarDimension() orelse return if (comparison) .boolean else .scalar;
