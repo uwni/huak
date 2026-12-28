@@ -222,7 +222,8 @@ fn accumulate(self: *const Reduction, item: u8, initial: f64, n: usize) ?f64 {
         if (i >= n - lanes) {
             // Check the final trip as well, so a later fault cannot
             // expose unwritten locals from a skipped iteration.
-            for (i - (n - lanes)..lanes - 1) |k| sum += values[item][k];
+            const tail: [lanes]f64 = values[item];
+            for (tail[i - (n - lanes) .. lanes - 1]) |x| sum += x;
             return if (std.math.isFinite(sum + values[item][lanes - 1])) sum else null;
         }
         inline for (0..lanes) |k| sum += values[item][k];
