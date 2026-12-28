@@ -112,6 +112,58 @@ test "aggregate VM borrowed nodes retain complete finite and nominal field valid
     }
 }
 
+test "a native operator or field receives checked inputs at its own event" {
+    const Probe = struct {
+        fn binary(ptr: ?*anyopaque, _: std.mem.Allocator, _: bytecode.Op, _: Value, _: Value) !Value {
+            return seen(ptr);
+        }
+        fn field(ptr: ?*anyopaque, _: std.mem.Allocator, _: Value, _: []const u8) !Value {
+            return seen(ptr);
+        }
+        fn seen(ptr: ?*anyopaque) Value {
+            const called: *bool = @ptrCast(ptr.?);
+            called.* = true;
+            return .{ .int = 1 };
+        }
+    };
+    const cases = [_][]const I{
+        &.{ ins(.constant, 0), ins(.load_global, 0), ins(.add, 0), ins(.pop, 0), ins(.halt, 0) },
+        &.{ ins(.load_global, 0), ins(.constant, 0), ins(.add, 0), ins(.pop, 0), ins(.halt, 0) },
+        &.{ ins(.load_global, 0), ins(.field, 1), ins(.pop, 0), ins(.halt, 0) },
+    };
+    for (cases) |code| {
+        var program = try testProgram(&.{.{
+            .name = "script",
+            .code = code,
+            .parameters = &.{},
+            .local_types = &.{},
+            .result = .unit,
+        }}, &.{ .{ .handle = .{ .kind = .expr, .index = 0 } }, .{ .string = "sample" } }, &.{"x"}, &.{.any});
+        defer program.deinit();
+        const ip = code.len - 3;
+        for ([_]u64{ ip, ip + 1, code.len }) |budget| {
+            var called = false;
+            var vm = try Machine.init(std.testing.allocator, &program, .{
+                .ptr = &called,
+                .vtable = &.{ .binary = Probe.binary, .field = Probe.field },
+            }, .{ .instructions = budget });
+            defer vm.deinit();
+            vm.globals[0] = .{ .number = if (budget == code.len) 1 else std.math.nan(f64) };
+            vm.initialized[0] = true;
+            if (budget == code.len) {
+                _ = try vm.execute(&.{});
+                try std.testing.expect(called);
+            } else {
+                try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try std.testing.expect(!called);
+                try std.testing.expectEqual(ip, vm.cursor.instruction.ip);
+                try std.testing.expect(std.mem.find(u8, vm.failure.?.text(), if (budget == ip) "instruction limit" else "non-finite") != null);
+            }
+            try std.testing.expectEqual(budget, vm.steps);
+        }
+    }
+}
+
 test "aggregate VM every host return path fully checks nested values despite a matching owner" {
     const Probe = struct {
         owner: *const types.Ownership,

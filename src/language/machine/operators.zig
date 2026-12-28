@@ -69,6 +69,8 @@ pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Er
 
 fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
     if (self.host.vtable.binary == null) return self.fail("operator {s} requires a host for these operands", .{@tagName(op)});
+    try validation.checkInput(self, left);
+    try validation.checkInput(self, right);
     return Result.fromHost(self, self.host.binary(self.arena.allocator(), op, left, right));
 }
 
