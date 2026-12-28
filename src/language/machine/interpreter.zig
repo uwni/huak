@@ -59,11 +59,11 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                 if (ins.mode != .tagged) {
                     if (!ins.mode.conversion()) {
                         try scalars.execute(frame, function, ins, &power);
-                        if (!ins.address.direct() and ins.follow != .branch and ins.op.info().extra == .none) {
-                            if (ins.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
+                        if (!ins.address.direct() and ins.hints.follow != .branch and ins.op.info().extra == .none) {
+                            if (ins.hints.follow == .bind and ip < limit) try follow(frame, function, ins, &ip, true);
                             continue;
                         }
-                        if (ins.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        if (ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
                         limit = fetchLimit(self, ip, stop_ip);
                         continue;
                     }
@@ -143,7 +143,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const order = try operators.compare(self, try frame.read(ins.a), try frame.read(ins.b));
                             try frame.write(ins.dst, .{ .boolean = numeric.comparisonOp(ins.op).?.matches(order) });
                         }
-                        if (ins.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        if (ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
                         limit = fetchLimit(self, ip, stop_ip);
                     },
                     .jump, .jump_if_false => {
@@ -165,7 +165,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             ip = try target(self, code, ins);
                             if (!whole_function) continue :region;
                         }
-                        if (more and ins.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
+                        if (more and ins.hints.follow != .none and whole_function) try follow(frame, function, ins, &ip, false);
                         limit = fetchLimit(self, ip, stop_ip);
                     },
                     .call, .call_builtin, .call_value, .bind_function => {
@@ -283,13 +283,13 @@ inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.
     const code = function.code;
     if (ip.* >= code.len) return;
     const next = code[ip.*];
-    if (ins.follower(next) != ins.follow) return;
+    if (ins.follower(next) != ins.hints.follow) return;
     const vm = frame.machine;
     vm.selectInstruction(ip.*);
     if (within_limit) vm.steps += 1 else try vm.charge(1);
     vm.observeInstruction(.follow);
     ip.* += 1;
-    switch (ins.follow) {
+    switch (ins.hints.follow) {
         .branch => if (!frame.values[ins.dst].boolean) {
             ip.* = try target(vm, code, next);
         },

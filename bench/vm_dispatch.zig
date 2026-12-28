@@ -98,7 +98,7 @@ const Profile = struct {
         }
         if (next.kind == .follow) {
             const follower = self.program.functions[next.function].code[next.pc];
-            if (event.kind != .dispatch or ins.follow == .none or ins.follower(follower) != ins.follow)
+            if (event.kind != .dispatch or ins.hints.follow == .none or ins.follower(follower) != ins.hints.follow)
                 return error.InvalidFollower;
         }
         try self.account(event, next.before, next.pc);
@@ -267,7 +267,7 @@ test "the profile counts a paid follower, a stale hint and an unpaid follower se
         const code = [_]Instruction{
             .{ .op = .constant, .mode = .tagged, .dst = 1 },
             .{ .op = .constant, .mode = .tagged, .dst = 2, .a = 1 },
-            .{ .op = .add, .mode = .int, .dst = 1, .a = 1, .b = 2, .follow = .bind },
+            .{ .op = .add, .mode = .int, .dst = 1, .a = 1, .b = 2, .hints = .{ .follow = .bind } },
             .{ .op = .store_local, .mode = .tagged, .b = scenario.store_source },
             .{ .op = .halt, .mode = .tagged },
         };

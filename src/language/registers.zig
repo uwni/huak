@@ -54,7 +54,7 @@ pub const Layout = struct {
         errdefer columns.deinit(scratch);
         columns.len = code.len;
         for (code) |ins| {
-            if (ins.mode != .unallocated or ins.follow != .none or ins.address.transfer or ins.address.direct())
+            if (ins.mode != .unallocated or @as(u8, @bitCast(ins.hints)) != 0 or ins.address.transfer or ins.address.direct())
                 return error.InvalidBytecode;
         }
         bc.markStarts(bool, columns.items(.start), code, true);
@@ -134,7 +134,7 @@ pub const Layout = struct {
             switch (ins.op) {
                 .call => first_call = @min(first_call, pc),
                 .jump_if_false, .store_local => if (!self.starts()[start]) {
-                    output[pc - 1].follow = output[pc - 1].follower(ins.*);
+                    output[pc - 1].hints.follow = output[pc - 1].follower(ins.*);
                 },
                 else => {},
             }
@@ -144,8 +144,8 @@ pub const Layout = struct {
         for (output, 0..) |*ins, pc| {
             if (ins.mode == .dead) continue;
             switch (ins.op) {
-                .iterate_test => ins.follow = ins.follower(output[pc + 1]),
-                .iterate_advance => ins.follow = ins.follower(output[ins.a]),
+                .iterate_test => ins.hints.follow = ins.follower(output[pc + 1]),
+                .iterate_advance => ins.hints.follow = ins.follower(output[ins.a]),
                 else => {},
             }
         }
@@ -155,7 +155,10 @@ pub const Layout = struct {
         }
         const units = try storage.dupe(UnitPlan, plans.items);
         errdefer storage.free(units);
-        for (units) |*plan| plan.pc = positions[plan.pc];
+        for (units, 1..) |*plan, id| {
+            plan.pc = positions[plan.pc];
+            output[plan.pc].hints.unit = @intCast(@min(id, I.Hints.overflow));
+        }
         function.first_steps = try bc.Function.indexSteps(storage, output, code.len);
         function.unit_plans = units;
         function.code = output;

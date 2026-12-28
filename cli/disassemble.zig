@@ -128,7 +128,7 @@ fn operands(writer: *std.Io.Writer, program: *const bc.Program, function: *const
             try writer.print("  pairs={d}{s}", .{ captures.pairs, if (captures.whole) " huak" else "" });
         },
     }
-    if (ins.follow != .none) try writer.print("  follow={s}", .{@tagName(ins.follow)});
+    if (ins.hints.follow != .none) try writer.print("  follow={s}", .{@tagName(ins.hints.follow)});
 }
 
 test "disassembly distinguishes register reuse, direct sources, conversions and each source origin" {

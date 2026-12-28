@@ -26,7 +26,7 @@ test "every prefix up to u64 max preserves the unpaid PC, writes, charged fault 
             halt,
             .{ .op = .constant, .mode = .dead, .a = bad },
             .{ .op = .constant, .mode = .tagged, .dst = 1, .a = 1 },
-            .{ .op = .equal, .mode = .int, .b = 1, .follow = hint },
+            .{ .op = .equal, .mode = .int, .b = 1, .hints = .{ .follow = hint } },
             .{ .op = .jump_if_false, .mode = .tagged, .a = 10 },
             halt,
             .{ .op = .jump, .mode = .unallocated, .a = bad },

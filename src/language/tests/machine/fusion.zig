@@ -6,6 +6,39 @@ const Machine = @import("../../Machine.zig");
 const testing = @import("testing.zig");
 const I = bc.Instruction;
 
+test "dimension hints address large functions and never borrow a different operation's plan" {
+    const compiler = @import("../../compiler.zig");
+    const count = I.Hints.overflow + 2;
+    var source = std.Io.Writer.Allocating.init(t.allocator);
+    defer source.deinit();
+    try source.writer.writeAll("param x:length=2mm; y:=x*x; ");
+    for (1..count) |_| try source.writer.writeAll("y=x*x; ");
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var p = try compiler.compile(t.allocator, source.written(), "units.huak", .{ .optimize = optimize }, &diagnostic);
+        defer p.deinit();
+        var f = p.functions[p.entry];
+        try t.expectEqual(count, f.unit_plans.len);
+        for (f.unit_plans, 1..) |plan, i| {
+            try t.expectEqual(@min(i, I.Hints.overflow), f.code[plan.pc].hints.unit);
+            try t.expectEqual(plan, f.unitPlan(plan.pc).?);
+        }
+        const code = try t.allocator.dupe(I, f.code);
+        defer t.allocator.free(code);
+        f.code = code;
+        const pc = f.unit_plans[0].pc;
+        code[pc].hints.unit = 2;
+        try t.expect(f.unitPlan(pc) == null);
+        f.unit_plans = f.unit_plans[0..1];
+        try t.expect(f.unitPlan(pc) == null);
+        try t.expect(f.unitPlan(code.len) == null);
+        var vm = try Machine.init(t.allocator, &p, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(2, vm.getGlobal("y").?.quantity.dimension.length);
+    }
+}
+
 fn script(code: []const I) bc.Function {
     return .{
         .name = "script",
@@ -129,7 +162,7 @@ test "scalar store fusion charges each PC, keeps paid writes and rechecks stale 
     }) |case| {
         for (std.enums.values(I.Follow)) |hint| {
             const code = init_local ++ [_]I{
-                .{ .op = .add, .mode = .int, .a = 2, .b = 2, .dst = 3, .follow = hint },
+                .{ .op = .add, .mode = .int, .a = 2, .b = 2, .dst = 3, .hints = .{ .follow = hint } },
                 case.store,
                 .{ .op = .constant, .mode = .tagged, .a = 5 },
             };
@@ -225,7 +258,7 @@ test "a task offer between scalar and store precedes that store and its budget c
         }
     };
     const code = init_local ++ [_]I{
-        .{ .op = .add, .mode = .int, .a = 2, .b = 2, .dst = 3, .follow = .bind },
+        .{ .op = .add, .mode = .int, .a = 2, .b = 2, .dst = 3, .hints = .{ .follow = .bind } },
         .{ .op = .store_local, .mode = .tagged, .a = 1, .b = 3 },
         halt,
     };

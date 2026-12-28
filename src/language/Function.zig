@@ -38,7 +38,14 @@ local_types: []const Type,
 span: Span = .{ .start = 0, .end = 0 },
 
 pub fn unitPlan(self: *const Function, pc: usize) ?UnitPlan {
-    const i = std.sort.binarySearch(UnitPlan, self.unit_plans, pc, UnitPlan.order) orelse return null;
+    if (pc >= self.code.len) return null;
+    const id = self.code[pc].hints.unit;
+    if (id == 0) return null;
+    const i = if (id == Instruction.Hints.overflow)
+        std.sort.binarySearch(UnitPlan, self.unit_plans, pc, UnitPlan.order) orelse return null
+    else
+        id - 1;
+    if (i >= self.unit_plans.len or self.unit_plans[i].pc != pc) return null;
     return self.unit_plans[i];
 }
 

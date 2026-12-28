@@ -44,7 +44,7 @@ test "nested loops and comprehensions share the first binding and bypass the tes
                 entries += 1;
                 try t.expectEqual(.iterate_init, f.code[pc - 1].op);
                 try t.expectEqual(.pop, f.code[ins.a].op);
-                try t.expectEqual(.bind, ins.follow);
+                try t.expectEqual(.bind, ins.hints.follow);
                 try t.expectEqual(.store_local, f.code[pc + 1].op);
                 try t.expect(ins.iterator().fits(f.local_types.len));
                 for (f.code) |other| if (other.op == .load_local or other.op == .store_local) {
@@ -53,7 +53,7 @@ test "nested loops and comprehensions share the first binding and bypass the tes
             },
             .iterate_advance => {
                 edges += 1;
-                try t.expectEqual(.bind, ins.follow);
+                try t.expectEqual(.bind, ins.hints.follow);
                 try t.expectEqual(.store_local, f.code[ins.a].op);
                 const head = f.code[ins.a - 1];
                 try t.expectEqual(.iterate_test, head.op);
@@ -63,7 +63,7 @@ test "nested loops and comprehensions share the first binding and bypass the tes
             },
             .jump_if_false => {
                 branches += 1;
-                try t.expectEqual(.branch, f.code[pc - 1].follow);
+                try t.expectEqual(.branch, f.code[pc - 1].hints.follow);
             },
             else => {},
         };
@@ -150,9 +150,9 @@ test "list mutation and stalled ranges fail on the fourth logical step of advanc
 const one: I = .{ .op = .constant, .mode = .tagged, .dst = 4 };
 const two: I = .{ .op = .constant, .mode = .tagged, .dst = 5, .a = 1 };
 const stride: I = .{ .op = .constant, .mode = .tagged, .dst = 6 };
-const entry: I = .{ .op = .iterate_test, .mode = .tagged, .dst = 4, .a = 6, .follow = .bind };
+const entry: I = .{ .op = .iterate_test, .mode = .tagged, .dst = 4, .a = 6, .hints = .{ .follow = .bind } };
 const bind: I = .{ .op = .store_local, .mode = .tagged, .a = 3, .b = 4 };
-const back: I = .{ .op = .iterate_advance, .mode = .tagged, .a = 4, .dst = 4, .follow = .bind };
+const back: I = .{ .op = .iterate_advance, .mode = .tagged, .a = 4, .dst = 4, .hints = .{ .follow = .bind } };
 const discard: I = .{ .op = .pop, .mode = .tagged, .b = 4 };
 const halt: I = .{ .op = .halt, .mode = .tagged };
 
@@ -295,8 +295,8 @@ test "successor fusion has the same cursor, equality work, writes and branch fai
         defer t.allocator.free(code);
         var fused: usize = 0;
         for (code) |*ins| {
-            fused += @intFromBool(ins.follow != .none);
-            ins.follow = .none;
+            fused += @intFromBool(ins.hints.follow != .none);
+            ins.hints.follow = .none;
         }
         try t.expectEqual(7, fused);
         plain.code = code;
@@ -328,7 +328,7 @@ test "successor fusion has the same cursor, equality work, writes and branch fai
 
 test "a stale comparison hint cannot suppress the real condition or fail before the charged jump" {
     const bad = std.math.maxInt(u32);
-    const compare: I = .{ .op = .equal, .mode = .int, .a = 4, .b = 5, .dst = 4, .follow = .branch };
+    const compare: I = .{ .op = .equal, .mode = .int, .a = 4, .b = 5, .dst = 4, .hints = .{ .follow = .branch } };
     for ([_]u32{ 4, 5 }) |condition| {
         const jump: I = .{ .op = .jump_if_false, .mode = .tagged, .a = bad, .b = condition };
         var program = try testing.registerProgram(&.{script(&.{ one, two, compare, jump, halt })}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});

@@ -297,7 +297,7 @@ test "composite dimensions follow local stores within a block and expire at join
 test "a fabricated unit result cannot change arithmetic in supplied bytecode" {
     const side: Value = .{ .quantity = try units.applyUnit(4, .mm) };
     const code = [_]I{
-        .{ .op = .multiply, .mode = .quantity, .address = .{ .left = .constant, .right = .constant } },
+        .{ .op = .multiply, .mode = .quantity, .hints = .{ .unit = 1 }, .address = .{ .left = .constant, .right = .constant } },
         .{ .op = .store_global, .mode = .tagged },
         halt,
     };
@@ -393,7 +393,7 @@ test "unit specialization checks stale hints and matches dynamic arithmetic" {
         .{ .quantity, .divide, angle, area },
     }) |form| {
         const mode, const op, const a, const b = form;
-        const ins: I = .{ .op = op, .mode = mode, .address = .{ .left = .constant, .right = .constant }, .b = 1 };
+        const ins: I = .{ .op = op, .mode = mode, .hints = .{ .unit = 1 }, .address = .{ .left = .constant, .right = .constant }, .b = 1 };
         const store: I = .{ .op = .store_global, .mode = .tagged };
         var f = addressed(&.{ ins, store, halt }, &.{ 0, 3, 4 }, 5);
         const hint = numeric.UnitPlan.init(0, numeric.arithmeticOp(op).?, if (a == .number) .scalar else .distance, if (b == .int) .scalar else .distance, 2).?;

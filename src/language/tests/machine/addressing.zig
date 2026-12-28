@@ -178,7 +178,7 @@ test "writable input checks reject local staging even when the result window is 
 
 test "equality charges its pair at the comparison before a followed branch" {
     const entry = script(&.{
-        .{ .op = .equal, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant }, .follow = .branch },
+        .{ .op = .equal, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant }, .hints = .{ .follow = .branch } },
         .{ .op = .jump_if_false, .mode = .tagged, .a = 3 },
         .{ .op = .constant, .mode = .tagged, .a = 10 },
         halt,

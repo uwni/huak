@@ -114,7 +114,7 @@ fn evaluate(vm: *Machine, function: *const bc.Function, ins: I, a: anytype, b: a
     }
     if (@TypeOf(a) != bc.types.units.Quantity and op == .power)
         return power.compute(vm, bc.types.scalarQuantity(a).value, bc.types.scalarQuantity(b).value);
-    const known = if (@TypeOf(a) == bc.types.units.Quantity and numeric.UnitPlan.useful(op) and vm.program_state == .verified) unit: {
+    const known = if (@TypeOf(a) == bc.types.units.Quantity and vm.program_state == .verified) unit: {
         const plan = function.unitPlan(vm.cursor.instruction.ip) orelse break :unit null;
         break :unit plan.match(op, a, b);
     } else null;

@@ -60,20 +60,17 @@ dimensionless `quantity`. It retains quantity semantics, including for
 comparison with integers above 2⁵³. Modes `to_number`, `to_length` and
 `to_angle` convert at the original store or return.
 
-A sparse column saves dimensions for products, ratios and integer powers.
-Sums, differences and remainders compare the dimensions directly.
-`[L2 A0]` denotes length squared. The VM verifies the column against the
-unit library at entry, then matches actual dimensions and any required
-exponent before use. Unresolved dimensions and stale hints use the same
-dynamic rule as folding. Errors remain at their original events. The
-column counts toward bytecode bytes and adds no dispatches.
+A sparse bytecode column stores dimensions for products, ratios and
+integer powers. `[L2 A0]` means length squared. The hint byte holds a
+two-bit follower and a six-bit column index (0 absent, 1–62 direct,
+63 search by PC). The VM verifies plans at entry and matches the PC,
+dimensions and exponent before use. Other cases use the unit library
+as in folding. Errors keep their original events. Plans add no dispatches.
 
-The machine puts its cursor, step count and limits first and aligns this
-prefix to the target's cache line. This keeps their relative line offsets
-stable across callers. Frame storage has its ordinary alignment. To test
-placement, vary the incoming stack position for the same linked code
-separately from changes to code addresses. Use equal-length launch paths
-when comparing executables, and record the build mode when measuring size.
+Cache-line alignment keeps the cursor, step count and limits at stable
+offsets across callers. Frames keep their ordinary alignment. Test stack
+placement with fixed code separately from code placement. Compare equal
+path lengths and record the build mode with binary sizes.
 
 [Scalar dispatch](../src/language/machine/scalars.zig) checks register
 bounds and tags in source order. Equality charges the root pair before

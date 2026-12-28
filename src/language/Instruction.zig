@@ -8,7 +8,7 @@ const Instruction = @This();
 
 op: Op,
 mode: Mode = .unallocated,
-follow: Follow = .none,
+hints: Hints = .{},
 address: Address = .{},
 dst: u32 = 0,
 a: u32 = 0,
@@ -125,7 +125,7 @@ pub fn event(self: Instruction, offset: u32) ?Instruction {
     if (offset == op_offset) {
         var operation = self;
         operation.address = .{};
-        operation.follow = .none;
+        operation.hints = .{};
         return operation;
     }
     if (offset == op_offset + 1) {
@@ -137,7 +137,16 @@ pub fn event(self: Instruction, offset: u32) ?Instruction {
 
 /// Dispatch the successor in the same turn. Its actual opcode, register,
 /// mode, charge and origin still apply, even for externally supplied code.
-pub const Follow = enum { none, branch, bind };
+pub const Follow = enum(u2) { none, branch, bind };
+
+pub const Hints = packed struct(u8) {
+    follow: Follow = .none,
+    /// One-based dimension plan, or zero for ordinary arithmetic.
+    /// Large indices still use the complete sparse column by PC.
+    unit: u6 = 0,
+
+    pub const overflow = std.math.maxInt(@FieldType(Hints, "unit"));
+};
 
 pub fn follower(self: Instruction, next: Instruction) Follow {
     if (next.mode != .tagged or next.b != self.dst) return .none;
