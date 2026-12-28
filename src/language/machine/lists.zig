@@ -139,7 +139,19 @@ fn fastSlice(self: *Machine, items: types.List, start_i: i64, end_i: i64, step_i
     const last_i = @as(i128, start_i) + @as(i128, @intCast(count - 1)) * @as(i128, step_i);
     if (last_i < 0 or last_i >= @as(i128, length)) return null;
     const selection = Selection.init(@intCast(start_i), step_i, count);
-    if (!validation.ownsValidated(self, .{ .list = items }) and !sliceLeavesValid(src, selection)) return null;
+    if (!validation.verifiedInput(self, .{ .list = items })) switch (src.column) {
+        .unit, .none, .int, .boolean, .string, .object => {},
+        inline .number, .quantity, .vec2, .vec3, .handle => |column, tag| for (0..count) |i| {
+            const item = @unionInit(Value, @tagName(tag), column.items[selection.index(i)]);
+            if (validation.leafProblem(item)) |problem| {
+                // Every selected index and step is available. Pay through
+                // the failing leaf without replaying the preceding ones.
+                self.steps += i + 1;
+                return self.fail("{s}", .{problem});
+            }
+        },
+        else => return null,
+    };
     const list = try self.arena.allocator().create(types.List.Owned);
     list.* = .{
         .owner = self.identity,
@@ -147,42 +159,6 @@ fn fastSlice(self: *Machine, items: types.List, start_i: i64, end_i: i64, step_i
     };
     self.steps += count;
     return .{ .list = .{ .owned = list } };
-}
-
-fn sliceLeavesValid(src: *const types.List.Storage, selection: Selection) bool {
-    switch (src.column) {
-        .unit, .none, .int, .boolean, .string, .object => return true,
-        .number => |items| return sliceAll(f64, items.items, selection, struct {
-            fn ok(v: f64) bool {
-                return std.math.isFinite(v);
-            }
-        }.ok),
-        .quantity => |items| return sliceAll(types.units.Quantity, items.items, selection, struct {
-            fn ok(q: types.units.Quantity) bool {
-                return std.math.isFinite(q.value);
-            }
-        }.ok),
-        inline .vec2, .vec3 => |items| return sliceAll(@TypeOf(items.items[0]), items.items, selection, struct {
-            fn ok(v: @TypeOf(items.items[0])) bool {
-                return v.isFinite();
-            }
-        }.ok),
-        .handle => |items| return sliceAll(types.Handle, items.items, selection, struct {
-            fn ok(h: types.Handle) bool {
-                return validation.isValidHandleKind(h.kind);
-            }
-        }.ok),
-        else => return false,
-    }
-}
-
-fn sliceAll(comptime T: type, items: []const T, selection: Selection, comptime predicate: fn (T) bool) bool {
-    if (selection.contiguous()) {
-        for (items[selection.start..][0..selection.count]) |item| if (!predicate(item)) return false;
-        return true;
-    }
-    for (0..selection.count) |i| if (!predicate(items[selection.index(i)])) return false;
-    return true;
 }
 
 pub fn appendList(self: *Machine, target: Value, input: Value) Error!void {

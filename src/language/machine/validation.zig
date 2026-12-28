@@ -293,14 +293,9 @@ fn checkStorageChildren(self: *Machine, pending: *std.ArrayList(Value), stored: 
     switch (stored.column) {
         .unit, .none, .int, .boolean, .string, .object => {},
         .omitted => |items| if (items.items.len != 0) return checkFiniteLeaf(self, .omitted),
-        .number => |items| for (items.items) |numeric_value| if (!std.math.isFinite(numeric_value)) {
-            return self.fail("arithmetic produced a non-finite value", .{});
-        },
-        .quantity => |items| for (items.items) |quantity| if (!std.math.isFinite(quantity.value)) {
-            return self.fail("arithmetic produced a non-finite quantity", .{});
-        },
-        inline .vec2, .vec3 => |items| for (items.items) |pair| if (!pair.isFinite()) {
-            return self.fail("arithmetic produced a non-finite vector", .{});
+        inline .number, .quantity, .vec2, .vec3, .handle => |items, tag| for (items.items) |item| {
+            const value = @unionInit(Value, @tagName(tag), item);
+            if (leafProblem(value)) |problem| return self.fail("{s}", .{problem});
         },
         .list => |items| for (items.items) |child| {
             if (!listNeedsVisit(child)) continue;
@@ -314,9 +309,6 @@ fn checkStorageChildren(self: *Machine, pending: *std.ArrayList(Value), stored: 
         .record => |items| for (items.items) |record_value| {
             const value: Value = .{ .record = record_value };
             if (external or !ownsValidated(self, value)) try pending.append(self.gpa, value);
-        },
-        .handle => |items| for (items.items) |handle| if (!isValidHandleKind(handle.kind)) {
-            return self.fail("host returned an invalid native handle type", .{});
         },
         .function => |items| for (items.items) |function| if (function == .bound) {
             const value: Value = .{ .function = function };
@@ -373,32 +365,40 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
     }
 }
 
-pub fn isValidHandleKind(kind: types.Builtin) bool {
+fn isValidHandleKind(kind: types.Builtin) bool {
     return switch (kind) {
         .path, .shape, .color, .gradient, .pen, .transform, .solver, .variable, .linear, .solution, .expr, .relation, .text, .measure, .typst_module, .anchor, .font_metrics, .clip => true,
         else => false,
     };
 }
 
-pub inline fn checkScalar(self: *Machine, value: Value) Error!void {
-    numeric.checkScalar(value) catch return if (value == .quantity)
-        self.fail("arithmetic produced a non-finite quantity", .{})
+inline fn scalarProblem(value: Value) ?[]const u8 {
+    @call(.always_inline, numeric.checkScalar, .{value}) catch return if (value == .quantity)
+        "arithmetic produced a non-finite quantity"
     else
-        self.fail("arithmetic produced a non-finite value", .{});
+        "arithmetic produced a non-finite value";
+    return null;
+}
+
+/// Typed columns provide a static tag. Report only after the caller has
+/// charged the selected prefix, including the first invalid element.
+pub inline fn leafProblem(value: Value) ?[]const u8 {
+    switch (value) {
+        .omitted => return "omitted argument marker cannot be used as a value",
+        .number, .quantity => return scalarProblem(value),
+        .vec2, .vec3 => @call(.always_inline, numeric.checkFinite, .{value}) catch return "arithmetic produced a non-finite vector",
+        .handle => |handle| if (!isValidHandleKind(handle.kind)) return "host returned an invalid native handle type",
+        else => {},
+    }
+    return null;
+}
+
+pub inline fn checkScalar(self: *Machine, value: Value) Error!void {
+    if (scalarProblem(value)) |problem| return self.fail("{s}", .{problem});
 }
 
 pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
-    switch (value) {
-        .omitted => return self.fail("omitted argument marker cannot be used as a value", .{}),
-        .number, .quantity => try checkScalar(self, value),
-        .vec2, .vec3 => numeric.checkFinite(value) catch {
-            return self.fail("arithmetic produced a non-finite vector", .{});
-        },
-        .handle => |handle| if (!isValidHandleKind(handle.kind)) {
-            return self.fail("host returned an invalid native handle type", .{});
-        },
-        else => {},
-    }
+    if (leafProblem(value)) |problem| return self.fail("{s}", .{problem});
 }
 
 fn magnitude(self: *Machine, value: Value) Error!f64 {

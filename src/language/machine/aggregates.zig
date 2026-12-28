@@ -17,7 +17,7 @@ pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Valu
     const name = try interpreter.stringConstant(self, instruction.a);
     if (object == .record) {
         const field = try recordField(self, object.record, name, instruction.b);
-        if (!validation.ownsValidated(self, object)) try validation.checkStoredField(self, name, field.kind, field.value.*);
+        if (!validation.verifiedInput(self, object)) try validation.checkStoredField(self, name, field.kind, field.value.*);
         return .{ .local = try templates.materialize(self, field.value.*) };
     }
     if (object.vectorField(name)) |component| return .{ .local = component };

@@ -218,6 +218,61 @@ test "record field slots require the full declared name and still convert stored
     try t.expectEqual(9.0, record.record.fields[0].number);
 }
 
+test "constant loads validate stored fields and even unselected column elements" {
+    const op = testing.ins;
+    const code = [_]bc.Instruction{
+        op(.constant, 0), op(.field, 1),    op(.store_global, 0),
+        op(.constant, 2), op(.constant, 3), op(.constant, 4),
+        op(.constant, 4), op(.slice, 0),    op(.store_global, 1),
+        op(.halt, 0),
+    };
+    var fields = [_]bc.Value{.{ .number = 7 }};
+    var box: types.Record = .{ .kind = bc.Type.record(0), .fields = &fields };
+    var values = [_]f64{ 1, 2, 3 };
+    const column = types.List.Storage.fromOwnedSlice(.number, &values);
+    const constants = [_]bc.Value{ .{ .record = &box }, .{ .string = "v" }, .{ .list = .{ .template = &column } }, .{ .int = 0 }, .{ .int = 1 } };
+    var program = try testing.testProgram(&.{.{
+        .name = "main",
+        .code = &code,
+        .parameters = &.{},
+        .result = .unit,
+        .local_types = &.{},
+    }}, &constants, &.{ "v", "xs" }, &.{ .number, .list });
+    defer program.deinit();
+    program.records = &.{.{ .name = "Box", .fields = &.{.{ .name = "v", .kind = .number, .span = .{ .start = 0, .end = 0 } }} }};
+    for ([_]enum { valid, bad_column, bad_field }{ .valid, .bad_column, .bad_field }) |input| {
+        values[2] = if (input == .bad_column) std.math.nan(f64) else 3;
+        fields[0] = if (input == .bad_field) .{ .int = 7 } else .{ .number = 7 };
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        if (input == .valid) {
+            _ = try vm.execute(&.{});
+            try t.expectEqual(7.0, vm.globals[0].number);
+            try t.expectEqualSlices(f64, &.{ 1, 2 }, vm.globals[1].list.owned.values.column.number.items);
+            try t.expectEqual(12, vm.steps);
+        } else {
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(@as(u64, if (input == .bad_field) 1 else 4), vm.steps);
+            const message = if (input == .bad_field) "field 'v' expects" else "arithmetic produced a non-finite value";
+            try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), message));
+        }
+    }
+}
+
+test "a reverse slice pays through the first invalid selected handle" {
+    var program = try testing.testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = 3 });
+    defer vm.deinit();
+    const ok: bc.Value = .{ .handle = .{ .kind = .color, .index = 0 } };
+    const bad: bc.Value = .{ .handle = .{ .kind = .int, .index = 1 } };
+    const list = try lists.allocateList(&vm, .{ .view = &.{ bad, ok, ok, bad, ok } });
+    try t.expect(list.list.owned.values.column == .handle);
+    try t.expectError(error.RuntimeFailed, lists.sliceList(&vm, list, .{ .int = 4 }, .{ .int = 0 }, .{ .int = -2 }));
+    try t.expectEqual(3, vm.steps);
+    try t.expectEqualStrings("host returned an invalid native handle type", vm.failure.?.text());
+}
+
 test "a preloaded record must store the selected field in its declared representation" {
     const op = testing.ins;
     const span: bc.Span = .{ .start = 0, .end = 0 };
