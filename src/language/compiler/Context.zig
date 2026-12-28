@@ -79,7 +79,7 @@ pub fn deferResult(self: *const Context) bool {
 /// Per-query locals, labels and flow snapshots can be recycled as soon
 /// as the query ends. An inferred function body still owns its tables.
 pub fn localAllocator(self: *const Context) std.mem.Allocator {
-    if (self.type_only) if (self.compiler.projection) |p| return p.scratch;
+    if (self.type_only and self.compiler.forward != .scanning) if (self.compiler.query) |q| return q.arena.allocator();
     return self.compiler.build.syntax_allocator;
 }
 
@@ -88,10 +88,10 @@ pub fn localAllocator(self: *const Context) std.mem.Allocator {
 pub fn writeDemand(self: *Context) !ValueUses.Demand {
     if (!self.entry) return self.demand;
     if (self.uses) |uses| return uses.begin();
-    if (self.compiler.projection) |probe| if (probe.needed != null or probe.requested_write != null) {
+    if (self.compiler.projection) |probe| {
         defer probe.next_write += 1;
         return if (probe.needed == null or probe.needed.?[probe.next_write]) .{ .write = probe.next_write } else .effects;
-    };
+    }
     return .value;
 }
 

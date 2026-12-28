@@ -38,7 +38,10 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
     if (template.resolving_parameters)
         return self.fail(span, "cyclic type dependency in signature of '{s}'", .{function.name});
     template.resolving_parameters = true;
-    defer template.resolving_parameters = false;
+    try @import("TypeQuery.zig").enter(self, .{ .parameters = template });
+    defer if (@import("TypeQuery.zig").leave(self)) {
+        template.resolving_parameters = false;
+    };
     const syntax = self.build.syntax_allocator;
     const layout = ast.ParameterLayout.init(function.params);
     const fixed = layout.fixed();

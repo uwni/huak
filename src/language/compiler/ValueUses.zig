@@ -8,7 +8,11 @@ const Key = TypeEnv.Key;
 const Proof = @import("Forward.zig").Proof;
 
 pub const Demand = union(enum) { value, effects, write: u32 };
-pub const Output = struct { index: u32, question: enum { type, presence, write_type } };
+const Slot = struct {
+    head: ?u32 = null,
+    detached: ?*@import("../ast.zig").Stmt = null,
+    position: u32 = 0,
+};
 
 const Input = union(enum) { write: u32, proof: *const Proof };
 const Edge = struct { input: Input, next: ?u32 };
@@ -18,21 +22,20 @@ prior_effects: ?*Proof = null,
 /// An initializer can reuse its scanned type only if its evaluation
 /// observed neither external bindings nor an omitted type dependency.
 deferred: usize = 0,
+reads: usize = 0,
 types: std.AutoHashMapUnmanaged(Key, u32) = .{},
-exits: std.AutoHashMapUnmanaged(u32, *const Proof) = .{},
-inputs: std.ArrayList(?u32) = .empty,
+inputs: std.ArrayList(Slot) = .empty,
 edges: std.ArrayList(Edge) = .empty,
 
 pub fn reset(self: *ValueUses) void {
     self.types.clearRetainingCapacity();
-    self.exits.clearRetainingCapacity();
     self.inputs.clearRetainingCapacity();
     self.edges.clearRetainingCapacity();
 }
 
 pub fn begin(self: *ValueUses) !Demand {
     const ordinal: u32 = @intCast(self.inputs.items.len);
-    try self.inputs.append(self.allocator, null);
+    try self.inputs.append(self.allocator, .{});
     return .{ .write = ordinal };
 }
 
@@ -43,7 +46,7 @@ pub fn establish(self: *ValueUses, key: Key, ordinal: u32) !void {
 }
 
 fn link(self: *ValueUses, ordinal: u32, input: Input) !void {
-    const head = &self.inputs.items[ordinal];
+    const head = &self.inputs.items[ordinal].head;
     const next: u32 = @intCast(self.edges.items.len);
     try self.edges.append(self.allocator, .{ .input = input, .next = head.* });
     head.* = next;
@@ -51,22 +54,16 @@ fn link(self: *ValueUses, ordinal: u32, input: Input) !void {
 
 pub fn read(self: *ValueUses, consumer: Demand, key: Key, scope: *const TypeEnv) !void {
     self.deferred += 1;
+    self.reads += 1;
     if (consumer != .write) return;
     if (self.types.get(key)) |source| try self.link(consumer.write, .{ .write = source });
     const proof = try scope.evidence(self.allocator, key) orelse return;
     if (proof) |p| try self.link(consumer.write, .{ .proof = p });
 }
 
-/// Single-write statements need no graph. Keep only the exit proofs of
-/// globals written here, sharing the joins already built by TypeEnv.
-pub fn finish(self: *ValueUses, scope: *const TypeEnv, touched: *const std.AutoHashMapUnmanaged(Key, void)) !?*ValueUses {
+/// A single write needs no dependency graph.
+pub fn finish(self: *ValueUses) !?*ValueUses {
     if (self.inputs.items.len < 2) return null;
-    var keys = touched.keyIterator();
-    while (keys.next()) |key| {
-        if (key.callback) continue;
-        const proof = try scope.evidence(self.allocator, key.*) orelse continue;
-        if (proof) |p| try self.exits.put(self.allocator, key.index, p);
-    }
     const frozen = try self.allocator.create(ValueUses);
     frozen.* = self.*;
     self.* = .{ .allocator = self.allocator };
@@ -75,23 +72,17 @@ pub fn finish(self: *ValueUses, scope: *const TypeEnv, touched: *const std.AutoH
 
 /// Find the definitions feeding one output. Use a private mask because a
 /// nested inferred body can ask for another output of this very statement.
-pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), output: Output, scratch: std.mem.Allocator) ![]const bool {
+pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), output: u32, scratch: std.mem.Allocator) ![]const bool {
     const needed = try scratch.alloc(bool, self.inputs.items.len);
     @memset(needed, false);
     var work: std.ArrayList(Input) = .empty;
     var joins: std.AutoHashMapUnmanaged(*const Proof, void) = .{};
-    const key: Key = .{ .index = output.index, .local = false };
-    if (output.question == .write_type) {
-        try work.append(scratch, .{ .write = output.index });
-    } else if (self.types.get(key)) |ordinal| try work.append(scratch, .{ .write = ordinal });
-    if (output.question == .presence) {
-        if (self.exits.get(output.index)) |proof| try work.append(scratch, .{ .proof = proof });
-    }
+    try work.append(scratch, .{ .write = output });
     while (work.pop()) |input| switch (input) {
         .write => |ordinal| {
             if (needed[ordinal]) continue;
             needed[ordinal] = true;
-            var cursor = self.inputs.items[ordinal];
+            var cursor = self.inputs.items[ordinal].head;
             while (cursor) |index| {
                 const edge = self.edges.items[index];
                 try work.append(scratch, edge.input);

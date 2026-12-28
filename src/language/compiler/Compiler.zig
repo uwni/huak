@@ -32,7 +32,9 @@ global_types: std.ArrayList(Type) = .empty,
 readonly_globals: std.ArrayList(bool) = .empty,
 global_annotations: std.AutoHashMapUnmanaged(u32, symbols.GlobalAnnotation) = .{},
 forward: @import("Forward.zig").State = .idle,
-projection: ?*@import("Forward.zig").Projection = null,
+projection: ?*@import("TypeQuery.zig").Projection = null,
+query: ?*@import("TypeQuery.zig").Frame = null,
+free_queries: ?*@import("TypeQuery.zig").Frame = null,
 first_flow: usize = std.math.maxInt(usize),
 functions: std.ArrayList(declarations.Function) = .empty,
 records: std.ArrayList(declarations.Record) = .empty,
@@ -75,13 +77,15 @@ pub fn enter(self: *Compiler, scope: *Environment) *Environment {
 /// module, or inferred body that requested it. Its dependencies must be
 /// satisfied at this point and do not leak into the requester's scope.
 const Caller = struct {
+    depth: usize,
     environment: *Environment,
-    projection: ?*@import("Forward.zig").Projection,
+    projection: ?*@import("TypeQuery.zig").Projection,
     point: ?usize,
     visibility: symbols.Visibility,
     dependency: ?*symbols.Inference,
 
     pub fn restore(saved: Caller, compiler: *Compiler) void {
+        compiler.expression_depth = saved.depth;
         compiler.environment = saved.environment;
         compiler.projection = saved.projection;
         compiler.declaration_point = saved.point;
@@ -92,12 +96,15 @@ const Caller = struct {
 
 pub fn enterDeclaration(self: *Compiler, point: usize) Caller {
     const saved: Caller = .{
+        .depth = self.expression_depth,
         .environment = self.enter(self.owner),
         .projection = self.projection,
         .point = self.declaration_point,
         .visibility = self.visibility,
         .dependency = self.dependency,
     };
+    // A different declaration starts its own expression tree.
+    self.expression_depth = 0;
     self.declaration_point = point;
     self.projection = null;
     self.visibility = .script;

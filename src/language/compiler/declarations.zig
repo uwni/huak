@@ -6,6 +6,7 @@ const bc = @import("../bytecode.zig");
 const Span = @import("../source.zig").Span;
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
+const TypeQuery = @import("TypeQuery.zig");
 const Pool = @import("Pool.zig");
 const symbols = @import("symbols.zig");
 const evaluation = @import("evaluation.zig");
@@ -150,7 +151,10 @@ pub fn record(self: *Compiler, index: u32, span: Span, shape_only: bool) anyerro
     var inference: symbols.Inference = .{};
     inference.begin(self);
     defer inference.end(self, .signature);
-    const fields = try self.allocator.alloc(bc.RecordField, structure.fields.len);
+    try TypeQuery.enter(self, .{ .record = decl });
+    defer _ = TypeQuery.leave(self);
+    const memory = if (self.query) |frame| frame.arena.allocator() else self.allocator;
+    const fields = try memory.alloc(bc.RecordField, structure.fields.len);
     for (structure.fields, fields, 0..) |field, *destination, i| {
         for (structure.fields[0..i]) |previous| if (std.mem.eql(u8, previous.name, field.name))
             return self.fail(field.span, "duplicate field '{s}'", .{field.name});
@@ -159,10 +163,14 @@ pub fn record(self: *Compiler, index: u32, span: Span, shape_only: bool) anyerro
             .name = field.name,
             .kind = kind,
             .span = field.span,
-            .default_function = if (field.default != null) try declareDefault(self, structure.name, field, kind) else null,
+            .default_function = null,
         };
     }
-    records[index].fields = fields;
+    // No default slot escapes an interrupted declaration.
+    for (structure.fields, fields) |field, *destination| if (field.default != null) {
+        destination.default_function = try declareDefault(self, structure.name, field, destination.kind);
+    };
+    records[index].fields = if (self.query != null) try self.allocator.dupe(bc.RecordField, fields) else fields;
     decl.state = .{ .complete = inference.availability.asSignature() };
     return records[index];
 }
@@ -190,13 +198,16 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     var inference: symbols.Inference = .{};
     inference.begin(self);
     defer inference.end(self, .signature);
+    try TypeQuery.enter(self, .{ .function = decl });
+    defer _ = TypeQuery.leave(self);
     // Never hold a pointer into output while resolving a nested declaration.
     var callee = self.output.items[slot];
     const layout = ast.ParameterLayout.init(f.params);
-    const parameters = try self.allocator.alloc(bc.Type, f.params.len);
-    const names = try self.allocator.alloc([]const u8, f.params.len);
+    const memory = if (self.query) |frame| frame.arena.allocator() else self.allocator;
+    const parameters = try memory.alloc(bc.Type, f.params.len);
+    const names = try memory.alloc([]const u8, f.params.len);
     var values: []?bc.Value = &.{};
-    var functions: []?u32 = &.{};
+    var needs_functions = false;
     for (f.params, 0..) |param, i| {
         const dest = layout.slot(i);
         names[dest] = param.name;
@@ -204,26 +215,39 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
         parameters[dest] = if (param.variadic) .list else kind;
         if (param.variadic) callee.variadic = kind;
         const expression = param.default orelse continue;
-        if (try evaluation.defaultLiteral(self, self.allocator, expression, f.params)) |value| {
+        if (try evaluation.defaultLiteral(self, memory, expression, f.params)) |value| {
             try self.require(kind, value.valueType(), expression.span);
-            if (values.len == 0) values = try defaultSlots(self.allocator, bc.Value, f.params.len);
+            if (values.len == 0) values = try defaultSlots(memory, bc.Value, f.params.len);
             values[dest] = value;
-        } else {
-            if (functions.len == 0) functions = try defaultSlots(self.allocator, u32, f.params.len);
-            functions[dest] = try declareDefault(self, f.name, param, kind);
-        }
+        } else needs_functions = true;
     }
-    callee.parameters = parameters;
-    callee.parameter_names = names;
-    callee.positional_count = layout.positional;
-    callee.defaults = values;
-    callee.default_functions = functions;
     if (f.result) |annotation| {
         if (symbols.hasTypeOfAnnotation(annotation)) {
             var context = Context.init(self, false, false, .unit);
             try declareParameters(self, &context, layout, parameters);
             callee.result = try self.typeOfInContext(&context, annotation);
         } else if (!decl.inferred()) callee.result = try self.typeOf(annotation);
+    }
+    // Types, including the result, are now final. Move only the
+    // completed descriptor and its defaults into program storage.
+    callee.parameters = if (self.query != null) try self.allocator.dupe(bc.Type, parameters) else parameters;
+    callee.parameter_names = if (self.query != null) try self.allocator.dupe([]const u8, names) else names;
+    callee.positional_count = layout.positional;
+    if (self.query != null and values.len != 0) {
+        values = try self.allocator.dupe(?bc.Value, values);
+        for (values) |*literal| if (literal.*) |value| {
+            literal.* = try Pool.retain(self.allocator, value);
+        };
+    }
+    callee.defaults = values;
+    if (needs_functions) {
+        const functions = try defaultSlots(self.allocator, u32, f.params.len);
+        for (f.params, 0..) |param, i| {
+            const dest = layout.slot(i);
+            if (param.default == null or (values.len != 0 and values[dest] != null)) continue;
+            functions[dest] = try declareDefault(self, f.name, param, parameters[dest]);
+        }
+        callee.default_functions = functions;
     }
     self.output.items[slot] = callee;
     decl.availability = inference.availability.asSignature();
@@ -280,8 +304,11 @@ pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*F
     const caller = self.enter(self.build.environments[callee.module]);
     defer self.environment = caller;
     const inferred = decl != null and decl.?.inferred();
-    if (inferred) decl.?.state = .inferring;
-    errdefer if (inferred) {
+    if (inferred) {
+        decl.?.state = .inferring;
+        try TypeQuery.enter(self, .{ .function = decl.? });
+    }
+    defer if (inferred and TypeQuery.leave(self) and decl.?.state == .inferring) {
         decl.?.state = .declared;
     };
     const visibility = self.visibility;
@@ -292,7 +319,7 @@ pub fn compileBody(self: *Compiler, slot: usize, statement: *ast.Stmt, decl: ?*F
     defer inference.end(self, .dependent);
     var pool: Pool = .{};
     var context = Context.init(self, false, true, .unit);
-    if (inference.candidate) context.pending = &pool;
+    if (inference.candidate or self.query != null) context.pending = &pool;
     try declareParameters(self, &context, .init(statement.value.function.params), callee.parameters);
     const result = try specialize.compileFunctionBody(self, &context, statement, if (inferred) null else callee.result);
     self.output.items[slot].result = result;

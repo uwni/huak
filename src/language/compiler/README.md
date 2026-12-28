@@ -13,7 +13,7 @@ AST 到优化前字节码的编译前端：负责名称解析、类型推断与�
 | --- | --- |
 | `Compiler.zig`、`Context.zig` | 模块编译状态、函数局部槽、指令发射与表达式结果 |
 | `symbols.zig`、`assignments.zig`、`TypeEnv.zig` | 绑定和声明依赖、首次写入时推断类型、跟踪可空值的控制流缩窄 |
-| `Forward.zig`、`ValueUses.zig` | 按实际存储顺序确定绑定类型，沿控制流追踪可达写入，按需在原语句中求出声明点所需的类型 |
+| `Forward.zig`、`ValueUses.zig`、`TypeQuery.zig` | 按实际存储顺序编号，沿控制流追踪可达写入，按读取顺序调度声明类型查询并保留循环诊断 |
 | `lowering.zig`、`declarations.zig` | 模块依赖顺序、函数和结构体编号、按需解析签名和返回类型、发布函数体 |
 | `modules.zig`、`blocks.zig`、`groups.zig` | 模块导入与导出、块展开、优先级组和 mixfix 目标检查 |
 | `expressions.zig`、`statements.zig`、`control.zig` | 表达式、语句与控制流（`if`/`for`/`while`/`return`）检查与编译 |

@@ -155,3 +155,117 @@ test "only callbacks after a narrowing on the same edge can cancel its proof" {
         try std.testing.expectEqual(!case.narrowed, testGlobalType(&program, "y").isOptional());
     };
 }
+
+test "forward chains of shallow statements do not consume one expression's depth" {
+    const n = 1024;
+    inline for ([_]bool{ false, true }) |explicit| {
+        var input = std.Io.Writer.Allocating.init(std.testing.allocator);
+        defer input.deinit();
+        const out = &input.writer;
+        for (0..n) |i| try out.print(if (explicit) "v{d}:type(v{d}):=2;\n" else "v{d}:=if false then v{d} else 2 end;\n", .{ i, i + 1 });
+        if (explicit) try out.print("v{d}:int:=2;", .{n}) else try out.print("v{d}:=2;", .{n});
+        try out.writeAll("answer:=v0");
+        for ([_]bool{ false, true }) |optimize| {
+            var d: ?Diagnostic = null;
+            errdefer if (d) |diagnostic| std.debug.print("{s} at {d}\n", .{ diagnostic.text(), diagnostic.span.start });
+            var program = try compile(std.testing.allocator, input.written(), "chain.huak", .{ .optimize = optimize }, &d);
+            defer program.deinit();
+            try std.testing.expectEqual(Type.int, testGlobalType(&program, "answer"));
+            var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+            defer machine.deinit();
+            _ = try machine.execute(&.{});
+            try std.testing.expectEqual(2, machine.getGlobal("answer").?.int);
+        }
+    }
+}
+
+test "forward chain indexing and projection have independent expression depth limits" {
+    for ([_][]const u8{ "", "if false then b end; " }) |early| for ([_]usize{ 127, 254, 255 }) |depth| {
+        var input = std.Io.Writer.Allocating.init(std.testing.allocator);
+        defer input.deinit();
+        try input.writer.writeAll(early);
+        try input.writer.writeAll("a:=if false then b");
+        for (0..depth) |_| try input.writer.writeAll("+1");
+        try input.writer.writeAll(" else 1 end; b:=2; answer:=a");
+        var d: ?Diagnostic = null;
+        const result = compile(std.testing.allocator, input.written(), "depth.huak", .{}, &d);
+        if (depth == 255) {
+            try std.testing.expectError(error.LanguageError, result);
+            try std.testing.expectEqualStrings("expression tree exceeds compilation depth 256", d.?.text());
+        } else {
+            var program = try result;
+            defer program.deinit();
+            try std.testing.expectEqual(Type.int, testGlobalType(&program, "answer"));
+        }
+    };
+}
+
+test "forward chain suspension preserves source order and every unfinished declaration" {
+    const cases = [_]struct { body: []const u8, expected: []const u8 }{
+        .{ .body = "y:type(f(\"bad\",z)):=2; z:type(z):=1; fn f(a:int,b:int)->int;a;end", .expected = "expected int, found string" },
+        .{ .body = "y:type(f()):=1; fn f()->type(g());1;end; fn g()->type(z);1;end; z:type(f()):=1", .expected = "cyclic type dependency in signature of 'f'" },
+        .{ .body = "y:type(f()):=1; fn f()->type(g());1;end; fn g()->type(z);1;end; z:type(g()):=1", .expected = "cyclic type dependency in signature of 'g'" },
+        .{ .body = "y:=f(); fn f()->_; g(); end; fn g()->_; z; end; z:=f()", .expected = "recursive function 'f' with inferred return type '_' requires an explicit return type" },
+        .{ .body = "y:type(R(1).v):=1; struct R(v:type(z)) end; z:type(R(1).v):=1", .expected = "cyclic type dependency in fields of 'R'" },
+        .{ .body = "y:type(f(1,2)):=1; fn f(x,t:type(z))->int;2;end; z:type(f(1,2)):=1", .expected = "cyclic type dependency in signature of 'f'" },
+        .{ .body = "y:type(f()):=1; fn f(x=z)->int;2;end; z:type(f()):=1", .expected = "cyclic type dependency in defaults of 'f'" },
+        .{ .body = "fn read()->_; u:type(x):=2; u; end; if true then t=read(); x=1 end; x:=1; t:=2; y:type(t):=2", .expected = "cannot take type(...) of 'x' before its type is known; add an explicit type annotation" },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |optimize| {
+        const source_text = try std.mem.concat(std.testing.allocator, u8, &.{ "if false then y end; ", case.body });
+        defer std.testing.allocator.free(source_text);
+        var d: ?Diagnostic = null;
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, source_text, "cycle.huak", .{ .optimize = optimize }, &d));
+        try std.testing.expectEqualStrings(case.expected, d.?.text());
+        try std.testing.expect(d.?.span.end > d.?.span.start);
+        try std.testing.expectEqualStrings("cycle.huak", d.?.fileName().?);
+    };
+}
+
+test "forward chain retries publish only completed signatures, defaults and bodies" {
+    const cases = [_]struct { body: []const u8, functions: usize, staged: usize = 0 }{
+        .{ .body = "y:type(f()):=2; t:type(1):=2; fn seed()->int; 2; end; fn f(a:int=seed(); l:list=[\"ok\"])->type(t);a;end; answer:=f()", .functions = 4 },
+        .{ .body = "y:type(R().v):=2; t:type(1):=2; fn seed()->int; 2; end; struct R(v:int=seed(),w:type(t)=seed()) end; answer:=R().v", .functions = 4 },
+        .{ .body = "fn f()->_; block \"stage\"; z end; end; y:=if false then f() else 2 end; z:type(2):=2; answer:=y", .functions = 2, .staged = 1 },
+        .{ .body = "fn read()->_; u:type(x):=2; u; end; if true then x=1; t=read() end; x:=1; t:=2; y:type(t):=2; answer:=y", .functions = 2 },
+    };
+    for (cases) |case| {
+        const source_text = try std.mem.concat(std.testing.allocator, u8, &.{ "if false then y end; ", case.body });
+        defer std.testing.allocator.free(source_text);
+        var d: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, source_text, "slots.huak", .{ .optimize = false }, &d);
+        defer program.deinit();
+        try std.testing.expectEqual(case.functions, program.functions.len);
+        var staged: usize = 0;
+        for (program.constants) |literal| if (literal == .string and std.mem.eql(u8, literal.string, "stage")) {
+            staged += 1;
+        };
+        try std.testing.expectEqual(case.staged, staged);
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try std.testing.expectEqual(2, machine.getGlobal("answer").?.int);
+    }
+}
+
+test "forward chain reads independent writes through a single wide result" {
+    var input = std.Io.Writer.Allocating.init(std.testing.allocator);
+    defer input.deinit();
+    const out = &input.writer;
+    const n = 96;
+    try out.writeAll("param p:type(y)=1; fn combine(a:int...)->int; 2; end; fn named(;v:int)->int;v;end; struct R(v:int) end;\n");
+    for (0..n) |i| try out.print("t{d}:int? :=none; a{d}:type(1):=1;\n", .{ i, i });
+    try out.writeAll("if false then\n");
+    for (0..n) |i| try out.print("x{d}=named(v:1);\n", .{i});
+    try out.writeAll("end; block\n");
+    for (0..n) |i| try out.print("t{d}=R(2).v;\n", .{i});
+    try out.writeAll("end;\n");
+    for (0..n) |i| try out.print("x{d}:=2;\n", .{i});
+    try out.writeAll("y:type(combine(1");
+    for (0..n) |i| try out.print(",x{d},a{d},t{d}", .{ i, i, i });
+    try out.writeAll(")):=2; answer:=p+y");
+    var d: ?Diagnostic = null;
+    var program = try compile(std.testing.allocator, input.written(), "outputs.huak", .{}, &d);
+    defer program.deinit();
+    try std.testing.expectEqual(Type.int, testGlobalType(&program, "answer"));
+}

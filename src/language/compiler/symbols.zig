@@ -11,6 +11,7 @@ const ModuleGraph = @import("../ModuleGraph.zig");
 const evaluation = @import("evaluation.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
+const TypeQuery = @import("TypeQuery.zig");
 
 pub const Symbol = struct { index: u32, kind: Type, readonly: bool = false, inferable: bool = false, header_visible: bool = true, available_after: usize = 0 };
 
@@ -44,7 +45,7 @@ pub const Dependency = struct {
         if (self.index < compiler.global_base or compiler.globals_ready) return true;
         if (compiler.projection) |probe| {
             if (compiler.forward.active.initializer(self.index) == probe.statement)
-                return probe.definitions.contains(self.index);
+                return probe.seen(compiler.forward.active, self.index) != null;
         }
         if (compiler.declaration_point) |point| {
             if (compiler.global_annotations.contains(self.index)) return true;
@@ -244,6 +245,13 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
     const name = self.global_names.items[index - self.global_base];
     if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
     pending.resolving = true;
+    const query: TypeQuery = .{ .job = .{ .annotation = index } };
+    return (try query.run(self, context)).kind;
+}
+
+pub fn annotationType(self: *Compiler, context: ?*Context, index: u32) anyerror!Type {
+    const pending = self.global_annotations.getPtr(index).?;
+    const name = self.global_names.items[index - self.global_base];
     const readonly = self.owner.globals.get(name).?.readonly;
     const caller = self.enterDeclaration(if (readonly) 0 else pending.start);
     defer caller.restore(self);

@@ -1,7 +1,6 @@
 //! A write establishes a binding's type or supplies a non-none proof.
 const ast = @import("../ast.zig");
 const bc = @import("../bytecode.zig");
-const Span = @import("../source.zig").Span;
 const typst = @import("typst.zig");
 const expressions = @import("expressions.zig");
 const symbols = @import("symbols.zig");
@@ -18,13 +17,14 @@ fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding,
         entry.inferable = false;
         context.local_types.items[binding.symbol.index] = kind;
     } else if (self.projection) |probe| {
-        try probe.definitions.put(probe.scratch, binding.symbol.index, if (context.effectsOnly()) null else kind);
+        try probe.definitions.put(context.localAllocator(), binding.symbol.index, if (context.effectsOnly()) null else kind);
     } else if (context.entry and self.forward != .scanning) {
         symbols.setGlobalType(self, name, kind);
     }
 }
 
-pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, span: Span) !void {
+pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, source: *ast.Stmt) !void {
+    const span = source.span;
     const demand = context.demand;
     const target = context.lookup(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     const write = try context.writeDemand();
@@ -41,12 +41,16 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     const infer = (candidate and !context.type_only) or
         (context.entry and !declaration and binding.symbol.kind.isOptional() and !context.effectsOnly());
     if (infer) inference.begin(self);
-    defer if (infer) inference.end(self, .independent);
+    // For a requested write the RHS is the answer itself. Other writes
+    // contribute their availability only through a later read.
+    const requested = context.entry and write == .write and self.projection != null and self.projection.?.requested_write == write.write;
+    defer if (infer) inference.end(self, if (requested) .dependent else .independent);
     if (binding.local and binding.symbol.inferable and declaration and annotation != null)
         try setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
     if (declaration and annotation != null) context.demand = .effects;
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
     const deferred = if (context.uses) |uses| uses.deferred else 0;
+    const reads = if (context.uses) |uses| uses.reads else 0;
     // A module assigned to a name is named after it, like a file.
     const actual = if (value.value == .typst_module)
         try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
@@ -67,10 +71,24 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         if (infer and self.forward == .active) self.forward.active.constrain(binding.symbol.index, inference.availability);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
-    if (initial_write or (binding.local and declaration)) try context.establish(write, binding, binding.symbol.kind);
+    if (initial_write or (binding.local and declaration))
+        try context.establish(write, binding, binding.symbol.kind)
+    else if (context.entry)
+        context.capture(write, actual.kind);
     var proof: ?*Proof = null;
     if (track and (initial_write or may_narrow)) {
-        proof = try self.forward.scanning.remember(binding, initial_write, actual.kind, write.write, context.uses.?.deferred == deferred);
+        // A signature can still be pending without borrowing any surrounding
+        // bindings. Such a store can be queried in its own right.
+        const uses = context.uses.?;
+        const independent = reads == uses.reads and write.write + 1 == uses.inputs.items.len and
+            context.loops.items.len == 0 and context.expansion == null and context.insertion == null;
+        const flow = self.forward.scanning;
+        if (independent) {
+            const slot = &uses.inputs.items[write.write];
+            slot.detached = source;
+            slot.position = flow.inferred.count();
+        }
+        proof = try flow.remember(binding, initial_write, actual.kind, write.write, uses.deferred == deferred);
     } else if (may_narrow and infer and @import("TypeEnv.zig").present(actual.kind) and inference.availability.missing(self) != null) {
         proof = try context.localAllocator().create(Proof);
         proof.?.* = .{ .origin = .{ .established = inference.availability } };

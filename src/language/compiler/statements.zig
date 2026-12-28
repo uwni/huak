@@ -60,7 +60,7 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
         },
         .expand_block, .default_output, .exported, .parameter, .function, .structure, .precedence_group => try compileDeclaration(self, context, statement_),
         .insertion => try blocks.compileInsertion(self, context, null, false, span),
-        .assignment => |assignment| try assignments.compile(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, span),
+        .assignment => |assignment| try assignments.compile(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, statement_),
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
         .imported => |imp| {
             if (modules.importInitializer(self, span)) |module| _ = try context.effect(.{ .op = .import_module, .a = module }, context.window(), span);
@@ -189,7 +189,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         },
         .exported => |exported| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
-            if (exported.value) |value| try assignments.compile(self, context, exported.names[0].name, exported.annotation, value, true, span);
+            if (exported.value) |value| try assignments.compile(self, context, exported.names[0].name, exported.annotation, value, true, statement_);
             if (context.type_only) return;
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },

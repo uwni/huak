@@ -74,6 +74,8 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
         .resolving => return compiler.fail(span, "cyclic type dependency in defaults of '{s}'", .{f.name}),
         .pending => template.defaults = .resolving,
     }
+    try @import("TypeQuery.zig").enter(compiler, .{ .defaults = template });
+    defer _ = @import("TypeQuery.zig").leave(compiler);
     const saved = compiler.enter(compiler.build.environments[template.module]);
     defer compiler.environment = saved;
     const syntax = compiler.build.syntax_allocator;

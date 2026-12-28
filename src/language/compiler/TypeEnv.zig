@@ -78,7 +78,7 @@ pub fn typeOf(self: *const TypeEnv, context: *const Context, binding: Binding) !
     const proof = try self.evidence(context.localAllocator(), keyOf(binding)) orelse return kind;
     if (proof) |pending| {
         if (context.effectsOnly()) return Type.any;
-        if (!try pending.resolve(context.compiler, kind)) return kind;
+        if (!try pending.resolve(context.compiler)) return kind;
     }
     return kind.unwrap();
 }

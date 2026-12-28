@@ -13,6 +13,7 @@ const symbols = @import("symbols.zig");
 const statements = @import("statements.zig");
 const ValueUses = @import("ValueUses.zig");
 const Forward = @This();
+const TypeQuery = @import("TypeQuery.zig");
 
 pub const State = union(enum) { idle, scanning: *Forward, active: *Forward };
 
@@ -26,7 +27,6 @@ history: std.AutoHashMapUnmanaged(TypeEnv.Key, std.ArrayList(Change)) = .{},
 reads: TypeEnv.Map = .{},
 updates: std.AutoHashMapUnmanaged(TypeEnv.Key, void) = .{},
 uses: ValueUses,
-free: ?*Workspace = null,
 
 // A declaration carries only its position. Store a new version when
 // evidence changes, never a copy of the entire environment per annotation.
@@ -55,101 +55,63 @@ fn update(self: *Forward, key: TypeEnv.Key) !void {
 
 const Definition = struct {
     statement: *Statement,
+    position: u32,
+    ordinal: u32,
     kind: ?Type,
     limit: symbols.Availability.Limit = null,
 };
 
-/// Reuse the working set across outputs. Nested queries borrow their own
-/// arena so an outer mask and its lexical bindings stay live throughout.
-const Workspace = struct {
-    arena: std.heap.ArenaAllocator,
-    next: ?*Workspace = null,
-};
-
-fn acquire(self: *Forward) !*Workspace {
-    if (self.free) |item| {
-        self.free = item.next;
-        return item;
-    }
-    const memory = self.owner.build.syntax_allocator;
-    const item = try memory.create(Workspace);
-    item.* = .{ .arena = .init(memory) };
-    return item;
-}
-
-fn release(self: *Forward, item: *Workspace) void {
-    _ = item.arena.reset(.retain_capacity);
-    item.next = self.free;
-    self.free = item;
-}
-
-/// Nested type expressions and inferred bodies can see completed stores
-/// in the caller. An unexamined initializer is evaluated only if read.
-pub const Projection = struct {
-    statement: *Statement,
-    scratch: std.mem.Allocator,
-    definitions: std.AutoHashMapUnmanaged(u32, ?Type) = .{},
-    needed: ?[]const bool,
-    next_write: u32 = 0,
-    requested_write: ?u32,
-    write_type: ?Type = null,
-};
-
-const Result = struct {
-    kind: Type,
-    availability: symbols.Availability,
-};
-
-const Output = ValueUses.Output;
+const Result = TypeQuery.Result;
 
 pub const Statement = struct {
     source: *ast.Stmt,
     incoming: TypeEnv.Map,
-    answers: std.AutoHashMapUnmanaged(Output, ?Result) = .{},
+    answers: std.AutoHashMapUnmanaged(u32, ?Result) = .{},
     uses: ?*ValueUses = null,
 
-    fn resolve(self: *Statement, owner: *Compiler, output: Output, target: ?Type) anyerror!Result {
-        const scratch = owner.build.syntax_allocator;
-        const entry = try self.answers.getOrPut(scratch, output);
+    fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Result {
+        const entry = try self.answers.getOrPut(owner.build.syntax_allocator, ordinal);
         if (entry.found_existing)
             return entry.value_ptr.* orelse owner.fail(self.source.span, "cyclic type dependency in assignment", .{});
         entry.value_ptr.* = null;
-        const flow = owner.forward.active;
-        const workspace = try flow.acquire();
-        defer flow.release(workspace);
-        const memory = workspace.arena.allocator();
+        const query: TypeQuery = .{ .job = .{ .output = .{ .statement = self, .ordinal = ordinal } } };
+        return query.run(owner, null);
+    }
+
+    pub fn evaluate(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Result {
+        const memory = owner.query.?.arena.allocator();
         const caller = owner.enterDeclaration(self.source.span.start);
         defer caller.restore(owner);
         var inference: symbols.Inference = .{};
         inference.begin(owner);
         defer inference.end(owner, .independent);
-        var projection: Projection = .{
+        const slot = if (self.uses) |uses| uses.inputs.items[ordinal] else null;
+        const detached = if (slot) |item| item.detached else null;
+        var projection: TypeQuery.Projection = .{
+            .before = if (detached != null) slot.?.position else null,
             .statement = self,
-            .scratch = memory,
-            .requested_write = if (output.question == .write_type) output.index else null,
-            .needed = if (self.uses) |uses| try uses.request(owner, output, memory) else null,
+            .requested_write = ordinal,
+            .next_write = if (detached != null) ordinal else 0,
+            .needed = if (detached != null) null else if (self.uses) |uses| try uses.request(owner, ordinal, memory) else null,
         };
         owner.projection = &projection;
         var context = Context.init(owner, true, false, .unit);
         context.type_only = true;
-        context.type_env.narrowed = try self.incoming.clone(memory);
-        const body = &[_]*ast.Stmt{self.source};
+        if (detached == null) context.type_env.narrowed = try self.incoming.clone(memory);
+        const body = &[_]*ast.Stmt{detached orelse self.source};
         try symbols.collectLocals(owner, &context, body);
         try statements.compileStatements(owner, &context, body);
-        const kind = switch (output.question) {
-            .type => (projection.definitions.get(output.index) orelse null) orelse return owner.fail(self.source.span, "unresolved assignment", .{}),
-            .presence => try context.type_env.typeOf(&context, .{ .local = false, .symbol = .{ .kind = target.?, .index = output.index } }),
-            .write_type => projection.write_type.?,
-        };
+        const kind = projection.write_type orelse return owner.fail(self.source.span, "unresolved assignment", .{});
         const result: Result = .{ .kind = kind, .availability = inference.availability };
         // A nested request can have relocated the answer table.
-        self.answers.getPtr(output).?.* = result;
+        self.answers.getPtr(ordinal).?.* = result;
         return result;
     }
 
     fn definition(self: *Statement, owner: *Compiler, index: u32) anyerror!Type {
-        if (owner.forward.active.inferred.get(index).?.kind) |kind| return kind;
-        const result = try self.resolve(owner, .{ .index = index, .question = .type }, null);
+        const init = owner.forward.active.inferred.get(index).?;
+        if (init.kind) |kind| return kind;
+        const result = try self.resolve(owner, init.ordinal);
         try result.availability.reuse(owner);
         return result.kind;
     }
@@ -187,7 +149,7 @@ pub const Proof = struct {
         fn kind(self: Argument, owner: *Compiler) anyerror!Type {
             switch (self.source) {
                 .write => |index| {
-                    const result = try self.statement.resolve(owner, .{ .index = index, .question = .write_type }, null);
+                    const result = try self.statement.resolve(owner, index);
                     try result.availability.reuse(owner);
                     return result.kind;
                 },
@@ -229,7 +191,7 @@ pub const Proof = struct {
         return if (self.origin == .range) self.origin.range else .{ .head = self };
     }
 
-    pub fn resolve(self: *Proof, owner: *Compiler, target: Type) anyerror!bool {
+    pub fn resolve(self: *Proof, owner: *Compiler) anyerror!bool {
         if (self.known == null) {
             var inference: symbols.Inference = .{};
             inference.begin(owner);
@@ -239,7 +201,7 @@ pub const Proof = struct {
                 .effect, .range => blk: {
                     var conditions = self.range();
                     while (conditions.next()) |guard| {
-                        if (!try guard.resolve(owner, target)) break :blk false;
+                        if (!try guard.resolve(owner)) break :blk false;
                         if (conditions.stop == null) if (conditions.head) |previous| if (previous.known) |cached| {
                             try cached.availability.reuse(owner);
                             break :blk cached.present;
@@ -253,11 +215,11 @@ pub const Proof = struct {
                     break :blk true;
                 },
                 .write => |write| blk: {
-                    const result = try write.statement.resolve(owner, .{ .index = write.index, .question = .presence }, target);
+                    const result = try write.statement.resolve(owner, write.ordinal);
                     try result.availability.reuse(owner);
                     break :blk TypeEnv.present(result.kind);
                 },
-                .both => |pair| try pair.left.resolve(owner, target) and try pair.right.resolve(owner, target),
+                .both => |pair| try pair.left.resolve(owner) and try pair.right.resolve(owner),
             };
             self.known = .{ .present = present, .availability = inference.availability };
         }
@@ -333,7 +295,7 @@ fn advance(self: *Forward, point: usize) anyerror!void {
         if (self.uses.prior_effects) |guards| try self.reads.put(owner.build.syntax_allocator, TypeEnv.effects, guards);
         try statements.compileStatements(owner, &self.entry, &.{self.source});
         if (self.current) |stmt| {
-            stmt.uses = try self.uses.finish(&self.entry.type_env, &self.updates);
+            stmt.uses = try self.uses.finish();
             stmt.incoming = self.reads;
             self.reads = .{};
         }
@@ -369,7 +331,7 @@ pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual:
     const scratch = self.owner.build.syntax_allocator;
     const item = try self.statement();
     if (initial) {
-        try self.inferred.put(scratch, binding.symbol.index, .{ .statement = item, .kind = if (closed) actual else null });
+        try self.inferred.put(scratch, binding.symbol.index, .{ .statement = item, .kind = if (closed) actual else null, .position = self.inferred.count(), .ordinal = ordinal });
         return null;
     }
     const proof = try scratch.create(Proof);
@@ -408,7 +370,7 @@ pub fn resolve(context: *Context, binding: *symbols.Binding, use: symbols.Depend
     var known: ?Type = null;
     if (owner.projection) |probe| {
         if (owner.forward.active.initializer(use.index) == probe.statement) {
-            const seen = probe.definitions.get(use.index);
+            const seen = probe.seen(owner.forward.active, use.index);
             symbol.inferable = seen == null;
             if (first and symbol.inferable) return;
             if (seen) |value| known = value;
