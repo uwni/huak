@@ -194,3 +194,24 @@ test "another thread can finish both imports while this machine is entering the 
         .{ .function = "script", .module = 0, .span = main_sites[0].span },
     }), vm.failure.?.trace);
 }
+
+test "an invalid event map cannot supply a task's diagnostic span" {
+    const code = [_]I{
+        .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } },
+        .{ .op = .constant, .mode = .tagged, .dst = 1 },
+        .{ .op = .constant, .mode = .tagged, .dst = 1 },
+        .{ .op = .store_global, .mode = .tagged, .b = 1 },
+        .{ .op = .halt, .mode = .tagged },
+    };
+    var sites: [6]bc.Location = undefined;
+    // The extra event belongs to PC 0. PC 2 alone looks well formed.
+    var p = try testing.registerProgram(&.{script(&code, &.{3}, &sites)}, &.{.{ .int = 42 }}, &.{"g"}, &.{.int});
+    defer p.deinit();
+    var vm = try Machine.init(t.allocator, &p, .{}, .{});
+    defer vm.deinit();
+    try t.expectError(error.RuntimeFailed, vm.executeTask(.{ .function = 0, .start = 2, .end = 3, .global = 0, .reads = &.{} }));
+    try t.expectEqualStrings("invalid bytecode instruction addressing", vm.failure.?.text());
+    try t.expectEqual(0, vm.failure.?.diagnostic.span.end);
+    try t.expectEqual(0, vm.steps);
+    try t.expect(!vm.initialized[0]);
+}

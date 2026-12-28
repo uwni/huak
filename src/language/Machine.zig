@@ -216,6 +216,7 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
 pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
     try self.beginExecution();
     if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
+    try validation.checkProgram(self);
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
     return self.runEntry(&task, true) catch |err| failures.record(self, err);
 }
