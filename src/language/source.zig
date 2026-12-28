@@ -76,7 +76,7 @@ pub const Diagnostic = struct {
         return self.storage[0..self.len];
     }
 
-    pub fn setSource(self: *Diagnostic, name: []const u8, source: []const u8) void {
+    pub noinline fn setSource(self: *Diagnostic, name: []const u8, source: []const u8) void {
         self.file_len = @min(name.len, self.file_storage.len);
         if (name.len <= self.file_storage.len) {
             @memcpy(self.file_storage[0..self.file_len], name);
