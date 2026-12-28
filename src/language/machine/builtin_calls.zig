@@ -126,19 +126,16 @@ fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value
         },
         .dict_contains => {
             const arg = builtin.arguments(.dict_contains, args);
-            if (arg.dictionary != .dict or arg.key != .string) return self.fail("dict_contains requires dictionary and string", .{});
             return .{ .boolean = arg.dictionary.dict.entries.contains(arg.key.string) };
         },
         .dict_remove => {
             const arg = builtin.arguments(.dict_remove, args);
-            if (arg.dictionary != .dict or arg.key != .string) return self.fail("dict_remove requires dictionary and string", .{});
             const dict = arg.dictionary.dict;
             if (!self.identity.owns(dict.owner)) return self.fail("cannot modify a borrowed dictionary", .{});
             return .{ .boolean = dict.entries.orderedRemove(arg.key.string) };
         },
         .dict_keys => {
             const dictionary = builtin.arguments(.dict_keys, args).dictionary;
-            if (dictionary != .dict) return self.fail("keys requires dictionary", .{});
             const arena = self.arena.allocator();
             const keys = try arena.dupe([]const u8, dictionary.dict.entries.keys());
             const value = try types.ownedList(arena, .string, keys);
@@ -253,4 +250,28 @@ test "host builtin claims fresh ownerless lists in place and checks leaves inlin
     try std.testing.expect(small_allocs > 0);
     try validation.checkFiniteExternal(&machine, types.listView(&large_buf));
     try std.testing.expectEqual(small_allocs * 2, counter.allocations);
+}
+
+test "dictionary primitives receive only checked dictionaries and string keys" {
+    var dict: types.Dict = .{};
+    defer dict.entries.deinit(std.testing.allocator);
+    try dict.entries.put(std.testing.allocator, "key", .unit);
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    for ([_]builtin.Id{ .dict_keys, .dict_contains, .dict_remove }) |id| {
+        const length: usize = if (id == .dict_keys) 1 else 2;
+        for ([_]Value{ .{ .int = 1 }, .{ .handle = .{ .kind = .dict, .index = 0 } }, .{ .handle = .{ .kind = .any, .index = 1 } } }) |bad| {
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            const args = [_]Value{ bad, .{ .string = "key" } };
+            try std.testing.expectError(error.RuntimeFailed, callBuiltin(&vm, id, args[0..length]));
+        }
+        if (length == 1) continue;
+        for ([_]Value{ .{ .int = 3 }, .{ .handle = .{ .kind = .string, .index = 0 } } }) |bad| {
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            try std.testing.expectError(error.RuntimeFailed, callBuiltin(&vm, id, &.{ .{ .dict = &dict }, bad }));
+        }
+        try std.testing.expect(dict.entries.contains("key"));
+    }
 }

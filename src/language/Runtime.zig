@@ -389,6 +389,7 @@ pub fn resolveOutline(self: *Runtime, allocator: std.mem.Allocator, reference: u
 test {
     _ = StrokeCache;
     _ = @import("runtime/conversions.zig");
+    _ = @import("runtime/math.zig");
     _ = @import("runtime/formatting.zig");
     _ = @import("runtime/paints.zig");
     _ = @import("runtime/pen.zig");
