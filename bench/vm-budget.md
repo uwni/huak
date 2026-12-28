@@ -28,9 +28,10 @@ Let `p` be the first PC, `e` the exclusive end of the code or the next
 scheduling boundary and `r` the remaining budget. [Dispatch](../src/language/machine/interpreter.zig)
 uses `p + min(e - p, r)` as its fetch bound. Clipping the distance first
 also works with a full u64 budget on 32-bit targets. A taken jump starts
-at its actual target, even in hand-built code. A conditional jump that
-falls through keeps its bound. There is no length hint, preliminary
-code scan or per-PC allocation.
+at its actual target, even in hand-built code. On fallthrough, a
+standalone conditional jump keeps its bound. A comparison with a
+branch pays for both events and refreshes the bound on either edge.
+There is no length hint, preliminary code scan or per-PC allocation.
 
 At the budget bound a pending completion can still execute. It refreshes
 the bound for its successor, including another completion. The VM never
