@@ -4,6 +4,52 @@ const ast = @import("../../ast.zig");
 const source = @import("../../source.zig");
 const units = @import("drawing").units;
 const Parser = @import("../../Parser.zig");
+const ast_walk = @import("../../ast_walk.zig");
+
+test "operand chain traversal spills only pending siblings and visits them in order" {
+    const Visitor = struct {
+        allocator: std.mem.Allocator = .failing,
+        calls: usize = 0,
+        next: usize = 0,
+        stop: ?usize = null,
+
+        pub fn enter(self: *@This(), node: ast_walk.Node) !bool {
+            switch (node.expression.value) {
+                .call => self.calls += 1,
+                .integer => |n| {
+                    try std.testing.expectEqual(self.next, n);
+                    if (self.stop == self.next) return error.Stopped;
+                    self.next += 1;
+                },
+                .grouped => {},
+                else => unreachable,
+            }
+            return true;
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var input = std.Io.Writer.Allocating.init(arena.allocator());
+    try input.writer.writeAll("a:=(0)");
+    for (0..65) |_| try input.writer.writeAll(".f()");
+    try input.writer.writeAll("\nb:=(0)");
+    for (1..66) |i| try input.writer.print(".f({d})", .{i});
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(), input.written(), .{}, &diagnostic);
+    const statements = (try parser.parse()).statements;
+    var direct: Visitor = .{};
+    try ast_walk.walk(&direct, .{ .expression = statements[0].value.assignment.value });
+    try std.testing.expectEqual(65, direct.calls);
+    try std.testing.expectEqual(1, direct.next);
+    const chain: ast_walk.Node = .{ .expression = statements[1].value.assignment.value };
+    var denied: Visitor = .{};
+    try std.testing.expectError(error.OutOfMemory, ast_walk.walk(&denied, chain));
+    var stopped: Visitor = .{ .allocator = std.testing.allocator, .stop = 1 };
+    try std.testing.expectError(error.Stopped, ast_walk.walk(&stopped, chain));
+    var ordered: Visitor = .{ .allocator = std.testing.allocator };
+    try ast_walk.walk(&ordered, chain);
+    try std.testing.expectEqual(66, ordered.next);
+}
 
 test "native path joins preserve kinds units cycle and operator-line continuation" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);

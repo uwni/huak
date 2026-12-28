@@ -140,17 +140,18 @@ fn walkChain(visitor: anytype, root: *ast.Expr) anyerror!void {
     defer spill.deinit(allocator);
     var current = root;
     while (true) {
-        const first = switch (current.value) {
-            inline .binary, .path_join, .path_literal => |value| value.left,
-            inline .index, .slice, .member => |value| value.object,
-            .quantity => |value| value.operand,
-            inline .call, .mixfix_call => |value| if (value.args.len != 0) value.args[0] else break,
+        const first: *ast.Expr, const has_siblings: bool = switch (current.value) {
+            inline .binary, .path_join, .path_literal => |value| .{ value.left, true },
+            inline .index, .slice => |value| .{ value.object, true },
+            .member => |value| .{ value.object, false },
+            .quantity => |value| .{ value.operand, false },
+            inline .call, .mixfix_call => |value| if (value.args.len == 0) break else .{ value.args[0], value.args.len > 1 },
             else => {
                 try walkChildren(visitor, .{ .expression = current });
                 break;
             },
         };
-        if (current.value != .member and current.value != .quantity)
+        if (has_siblings)
             pending.appendBounded(current) catch try spill.append(allocator, current);
         if (!try visitor.enter(.{ .expression = first })) break;
         current = first;
