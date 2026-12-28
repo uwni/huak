@@ -192,11 +192,12 @@ fn beginExecution(self: *Machine) Error!void {
 
 pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
     try self.beginExecution();
+    const preloaded = self.parameters_prepared or std.mem.findScalar(bool, self.initialized, true) != null;
     if (!self.parameters_prepared) {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
     if (self.module_states.len != 0) self.module_states[0] = 1;
-    return self.runEntry(self.program.entry, null) catch |err| failures.record(self, err);
+    return self.runEntry(null, preloaded) catch |err| failures.record(self, err);
 }
 
 /// Copy metadata while its owner is suspended. Proven read-only task
@@ -216,15 +217,16 @@ pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
     try self.beginExecution();
     if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
-    return self.runEntry(task.function, &task) catch |err| failures.record(self, err);
+    return self.runEntry(&task, true) catch |err| failures.record(self, err);
 }
 
-fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Value {
+fn runEntry(self: *Machine, task: ?*const bytecode.Task, preloaded: bool) Error!Value {
+    const function = if (task) |region| region.function else self.program.entry;
     try function_calls.enter(self, function, .empty, .external);
     if (task) |region| self.frames.items[0].ip = region.start;
-    // Only a top-level invocation owns its complete set of producers.
-    // Standalone callbacks and raw frame entries take checked inputs.
-    self.inputs = try .entry(self);
+    // Fresh parameters have just crossed the validation boundary. The host
+    // can replace any slot before execute when it prepared values separately.
+    self.inputs = if (preloaded) try .entry(self) else .finite;
     defer self.inputs = .internal;
     return self.runFrames(task);
 }

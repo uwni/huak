@@ -224,3 +224,25 @@ test "string parameters validate UTF-8 before native host initialization" {
     try valid.prepareParameters(&.{.{ .name = "title", .value = "中文 Ω" }});
     try std.testing.expectEqualStrings("中文 Ω", valid.getGlobal("title").?.string);
 }
+
+test "fresh parameters are checked once and separately prepared values can change" {
+    const t = std.testing;
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ ins(.load_global, 0), ins(.store_global, 1), ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{ "input", "copy" }, &.{ .number, .number });
+    defer program.deinit();
+    program.parameters = &.{.{ .name = "input", .kind = .number, .default = .{ .number = 2.0 }, .global = 0, .span = .{ .start = 0, .end = 5 } }};
+    program.readonly_globals = &.{ true, false };
+    for ([_]bool{ false, true }) |prepared| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        if (prepared) {
+            try vm.prepareParameters(&.{});
+            vm.globals[0] = .{ .number = std.math.nan(f64) };
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(2, vm.steps);
+            try t.expect(vm.getGlobal("copy") == null);
+        } else {
+            _ = try vm.execute(&.{});
+            try t.expectEqual(2.0, vm.getGlobal("copy").?.number);
+        }
+    }
+}
