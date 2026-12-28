@@ -30,6 +30,8 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     const probe = if (context.entry) self.projection else null;
     const ordinal = if (probe) |p| p.next_write else 0;
     const write = try context.writeDemand();
+    const track = context.entry and context.uses != null;
+    const held = if (track) context.uses.?.open(context, write.write) else null;
     context.demand = write;
     defer context.demand = demand;
     var binding = try context.resolveBinding(target, span, if (declaration) .declare else .write);
@@ -53,7 +55,6 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     if (declaration and annotation != null) context.demand = .effects;
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
     const deferred = if (context.uses) |uses| uses.deferred else 0;
-    const contextual = if (context.uses) |uses| uses.contextual else 0;
     // A module assigned to a name is named after it, like a file.
     const actual = if (value.value == .typst_module)
         try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
@@ -66,7 +67,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         binding = try context.resolveBinding(binding, span, .write);
     }
     const initial_write = candidate and binding.symbol.inferable;
-    const track = context.entry and context.uses != null;
+    if (track) try context.uses.?.close(context, write.write, source, held);
     const may_narrow = !declaration and !initial_write and
         (binding.symbol.kind.isOptional() or (binding.symbol.kind.is(.any) and context.effectsOnly()));
     if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
@@ -80,17 +81,8 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         context.capture(write, actual.kind);
     var proof: ?*Proof = null;
     if (track and (initial_write or may_narrow)) {
-        // Global reads without a narrowing can be resolved at the original
-        // store position. Shared locals and guards require the enclosing flow.
         const uses = context.uses.?;
-        const independent = !binding.local and contextual == uses.contextual and write.write + 1 == uses.inputs.items.len and
-            context.loops.items.len == 0 and context.expansion == null and context.insertion == null;
         const flow = self.forward.scanning;
-        if (independent) {
-            const slot = &uses.inputs.items[write.write];
-            slot.detached = source;
-            slot.position = flow.inferred.count();
-        }
         proof = try flow.remember(binding, initial_write, actual.kind, write.write, uses.deferred == deferred);
     } else if (may_narrow and write == .effects and probe != null) {
         proof = probe.?.proof(ordinal);

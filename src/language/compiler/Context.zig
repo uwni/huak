@@ -122,10 +122,7 @@ pub fn localAllocator(self: *const Context) std.mem.Allocator {
 pub fn writeDemand(self: *Context) !ValueUses.Demand {
     if (!self.entry) return if (self.result_inference != null) .value else self.demand;
     if (self.uses) |uses| return uses.begin();
-    if (self.compiler.projection) |probe| {
-        defer probe.next_write += 1;
-        return if (probe.needed == null or probe.needed.?[probe.next_write]) .{ .write = probe.next_write } else .effects;
-    }
+    if (self.compiler.projection) |probe| return probe.demand();
     return .value;
 }
 
@@ -364,10 +361,18 @@ pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
 pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum { read, write, declare }) anyerror!Binding {
     var binding = target;
     const compiler = self.compiler;
+    if (self.uses) |uses| {
+        if (if (binding.local) access != .declare and binding.symbol.index < self.shared_locals else access == .read)
+            try uses.read(self.demand, binding);
+    }
     if (access == .read and compiler.dependency != null and compiler.forward == .active and !self.effectsOnly()) {
         if (self.typeLimits(binding).get(binding.symbol.index)) |deps| try deps.reuse(compiler);
     }
-    if (binding.local or binding.symbol.index < compiler.global_base) return binding;
+    if (binding.local) {
+        if (access != .declare) if (compiler.projection) |p| return p.local(self, binding);
+        return binding;
+    }
+    if (binding.symbol.index < compiler.global_base) return binding;
     const index = binding.symbol.index;
     if (compiler.forward == .scanning and self.uses != null) try compiler.forward.scanning.track(binding);
     if (binding.symbol.header_visible) {
@@ -447,8 +452,6 @@ pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
     return index;
 }
 pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
-    if (self.uses) |uses| if (!binding.local or binding.symbol.index < self.shared_locals)
-        try uses.read(self.demand, TypeEnv.keyOf(binding), &self.type_env);
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);

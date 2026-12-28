@@ -15,12 +15,26 @@ const TypeQuery = @This();
 pub const Projection = struct {
     statement: *Forward.Statement,
     definitions: std.AutoHashMapUnmanaged(u32, ?Type) = .{},
+    origins: std.ArrayList(?u32) = .empty,
     needed: ?[]const bool,
     next_write: u32 = 0,
     requested_write: u32,
     write_type: ?Type = null,
     /// A detached initializer resumes at the original first-store order.
     before: ?u32 = null,
+
+    pub fn demand(self: *Projection) @import("ValueUses.zig").Demand {
+        defer self.next_write += 1;
+        return if (self.needed == null or self.needed.?[self.next_write]) .{ .write = self.next_write } else .effects;
+    }
+
+    pub fn local(self: *const Projection, context: *Context, binding: symbols.Binding) anyerror!symbols.Binding {
+        if (binding.symbol.index >= context.shared_locals or context.effectsOnly()) return binding;
+        const origin = self.origins.items[binding.symbol.index] orelse return binding;
+        var result = binding;
+        result.symbol.kind = try self.statement.resolve(context.compiler, origin);
+        return result;
+    }
 
     // Replaying a statement revisits the original writes. A conditional
     // proof can be demanded later at a read, independently of its siblings.

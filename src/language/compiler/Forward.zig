@@ -70,7 +70,7 @@ pub const Statement = struct {
     answers: std.AutoHashMapUnmanaged(u32, ?Result) = .{},
     uses: ?*const ValueUses.Graph = null,
 
-    fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Type {
+    pub fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Type {
         const entry = try self.answers.getOrPut(owner.build.syntax_allocator, ordinal);
         const result = if (entry.found_existing)
             entry.value_ptr.* orelse return (TypeQuery.Cycle{ .span = self.source.span, .kind = .assignment }).raise(owner)
@@ -102,7 +102,7 @@ pub const Statement = struct {
         owner.projection = &projection;
         var context = Context.init(owner, true, false, .unit);
         context.type_only = true;
-        if (detached == null) context.type_env.narrowed = try self.incoming.clone(memory);
+        if (detached != null) try self.uses.?.prepare(&context, ordinal) else context.type_env.narrowed = try self.incoming.clone(memory);
         const body = &[_]*ast.Stmt{detached orelse self.source};
         try symbols.collectLocals(owner, &context, body);
         try statements.compileStatements(owner, &context, body);

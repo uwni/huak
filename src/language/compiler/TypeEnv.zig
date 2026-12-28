@@ -87,7 +87,20 @@ pub fn typeOf(self: *const TypeEnv, context: *const Context, binding: Binding) !
 /// Materialize a private view only if it introduces a control-flow fork
 /// or a write. A simple type(x) needs exactly one historical lookup.
 pub fn borrow(self: TypeEnv) TypeEnv {
-    return if (self.source == .owned) .{ .narrowed = self.narrowed, .source = .shared } else self;
+    return if (self.source == .history) self else .{ .narrowed = self.narrowed, .source = .shared };
+}
+
+/// Retain the entrance to an expression while the indexer discovers its
+/// inputs. A nested loan shares the outer one until an actual flow change.
+pub fn hold(self: *TypeEnv) ?Map {
+    if (self.source != .owned or self.narrowed.count() == 0) return null;
+    self.source = .shared;
+    return self.narrowed;
+}
+
+pub fn release(self: *TypeEnv, allocator: std.mem.Allocator, held: ?Map) !void {
+    const original = held orelse return;
+    if (self.source == .shared) self.source = .owned else try self.recycle(allocator, original);
 }
 
 pub fn get(self: *const TypeEnv, key: Key) ??*Proof {

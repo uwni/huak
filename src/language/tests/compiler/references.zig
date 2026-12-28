@@ -155,6 +155,58 @@ fn lower(arena: std.mem.Allocator, input: []const u8) !lowering.Build {
     return lowering.lowerGraph(try parse(arena, input), arena, arena);
 }
 
+test "forward outputs share local definitions without demanding an unrelated cycle" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var compiler = try initCompiler(arena.allocator(),
+        \\param p:type(y)=1
+        \\seed:int? := none
+        \\if seed!=none then
+        \\    k:=seed
+        \\    unused:=y
+        \\    r:float:=k
+        \\    x=k
+        \\    u=seed
+        \\    v=r
+        \\end
+        \\x:=1; u:=1; v:=1
+        \\y:type(x+u+v):=2
+    );
+    try symbols.collectGlobals(&compiler, compiler.owner.unit.script.statements);
+    _ = try symbols.entryContext(&compiler);
+    try equal(bc.Type.number, compiler.owner.globals.get("y").?.kind);
+    const x = compiler.owner.globals.get("x").?.index;
+    const statement = compiler.forward.active.initializer(x).?;
+    const inputs = statement.uses.?.inputs;
+    for (inputs) |input| try expect(input.detached != null);
+    try expect(!statement.answers.contains(1));
+    try equal(inputs.len - 1, statement.answers.count());
+}
+
+test "projection preserves the entrance proof across local writes and changes it inside an initializer" {
+    const body =
+        \\fn clear()->int; seed=none; 0; end
+        \\seed:int? :=none; seed=1
+        \\if true then
+        \\    k:int? :=none; k=seed
+        \\    a=if k!=none and k>0 then k else 0 end
+        \\    r:type(block t:=k; t end):=k
+        \\    b=r
+        \\    c=block clear(); seed end
+        \\end
+        \\a:=0; b:=0; c:=none
+        \\y:type(a+b):=2; w:type(c):=none
+    ;
+    for ([_][]const u8{ body, "if false then y; w end; " ++ body }) |input| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const build = try lower(arena.allocator(), input);
+        const globals = build.environments[0].globals;
+        try equal(bc.Type.int, globals.get("y").?.kind);
+        try expect(globals.get("w").?.kind.isOptional());
+    }
+}
+
 test "expression references keep the evaluated left operand across a rebind and an expanded call" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
