@@ -217,8 +217,7 @@ pub fn enterExpression(self: *Compiler, span: Span) !void {
 /// lacks its signature. The script pass checks both in source order.
 pub fn deferScanError(self: *Compiler, err: anyerror) bool {
     if (self.forward != .scanning or err != error.LanguageError) return false;
-    self.forward.scanning.uses.deferred += 1;
-    self.forward.scanning.uses.active = null;
+    self.forward.scanning.uses.deferError();
     self.diagnostic.* = null;
     return true;
 }

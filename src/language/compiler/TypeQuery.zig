@@ -6,6 +6,7 @@ const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const Forward = @import("Forward.zig");
 const Type = @import("../bytecode.zig").Type;
+const ValueUses = @import("ValueUses.zig");
 const declarations = @import("declarations.zig");
 const Span = @import("../source.zig").Span;
 const TypeQuery = @This();
@@ -15,24 +16,29 @@ const TypeQuery = @This();
 pub const Projection = struct {
     statement: *Forward.Statement,
     definitions: std.AutoHashMapUnmanaged(u32, ?Type) = .{},
-    origins: std.ArrayList(?u32) = .empty,
-    needed: ?[]const bool,
+    origins: ValueUses.Origins = .{},
     next_write: u32 = 0,
     requested_write: u32,
     write_type: ?Type = null,
     /// A detached initializer resumes at the original first-store order.
     before: ?u32 = null,
 
-    pub fn demand(self: *Projection) @import("ValueUses.zig").Demand {
+    const Demand = ValueUses.Demand;
+
+    pub fn demand(self: *Projection) Demand {
         defer self.next_write += 1;
-        return if (self.needed == null or self.needed.?[self.next_write]) .{ .write = self.next_write } else .effects;
+        return .{ .write = self.next_write };
+    }
+
+    pub fn discarded(self: *const Projection, write: Demand) bool {
+        return write == .effects or (write == .write and self.requested_write != write.write);
     }
 
     pub fn local(self: *const Projection, context: *Context, binding: symbols.Binding) anyerror!symbols.Binding {
-        if (binding.symbol.index >= context.shared_locals or context.effectsOnly()) return binding;
-        const origin = self.origins.items[binding.symbol.index] orelse return binding;
+        if (context.effectsOnly()) return binding;
+        const source = ValueUses.origin(context, binding) orelse return binding;
         var result = binding;
-        result.symbol.kind = try self.statement.resolve(context.compiler, origin);
+        result.symbol.kind = try self.statement.resolve(context.compiler, source);
         return result;
     }
 
@@ -40,7 +46,7 @@ pub const Projection = struct {
     // proof can be demanded later at a read, independently of its siblings.
     pub fn proof(self: *const Projection, ordinal: u32) ?*Forward.Proof {
         const uses = self.statement.uses orelse return null;
-        return uses.inputs[ordinal].proof;
+        return uses.inputs[ordinal].source.assignment.proof;
     }
 
     pub fn seen(self: *const Projection, flow: *const Forward, index: u32) ??Type {
@@ -175,7 +181,7 @@ fn evaluate(self: TypeQuery, owner: *Compiler, site: ?*Context) anyerror!void {
         owner.declaration_point = scope.point;
         owner.projection = null;
         if (scope.statement) |stmt| {
-            projection = .{ .statement = stmt, .before = scope.before, .requested_write = 0, .needed = null };
+            projection = .{ .statement = stmt, .before = scope.before, .requested_write = 0 };
             owner.projection = &projection;
         }
         inference.candidate = scope.candidate;
@@ -207,7 +213,7 @@ pub fn run(owner: *Compiler, site: ?*Context, job: Job) anyerror!void {
                 var scope: Site = .{ .point = owner.declaration_point, .header = owner.visibility == .header };
                 if (owner.projection) |p| {
                     scope.statement = p.statement;
-                    scope.before = p.before orelse p.statement.first_position + p.definitions.count();
+                    scope.before = (p.before orelse p.statement.first_position) + p.definitions.count();
                 }
                 if (owner.dependency) |d| scope.candidate = d.candidate;
                 frame.pending.?.scope = scope;

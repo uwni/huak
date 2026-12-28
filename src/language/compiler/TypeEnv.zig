@@ -92,14 +92,13 @@ pub fn borrow(self: TypeEnv) TypeEnv {
 
 /// Retain the entrance to an expression while the indexer discovers its
 /// inputs. A nested loan shares the outer one until an actual flow change.
-pub fn hold(self: *TypeEnv) ?Map {
-    if (self.source != .owned or self.narrowed.count() == 0) return null;
+pub fn hold(self: *TypeEnv) bool {
+    if (self.source != .owned or self.narrowed.count() == 0) return false;
     self.source = .shared;
-    return self.narrowed;
+    return true;
 }
 
-pub fn release(self: *TypeEnv, allocator: std.mem.Allocator, held: ?Map) !void {
-    const original = held orelse return;
+pub fn release(self: *TypeEnv, allocator: std.mem.Allocator, original: Map) !void {
     if (self.source == .shared) self.source = .owned else try self.recycle(allocator, original);
 }
 

@@ -62,7 +62,7 @@ pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) 
         .allow_return = allow_return,
         .result = result,
         .type_only = compiler.forward == .scanning,
-        .shared_locals = if (entry and compiler.projection == null) std.math.maxInt(usize) else 0,
+        .shared_locals = if (entry) std.math.maxInt(usize) else 0,
     };
 }
 
@@ -75,7 +75,7 @@ pub fn deferDefault(self: *Context, err: anyerror) !void {
 }
 
 pub fn effectsOnly(self: *const Context) bool {
-    return self.compiler.forward == .scanning or (self.type_only and self.compiler.projection != null and self.demand == .effects);
+    return self.compiler.forward == .scanning or (self.type_only and self.compiler.projection != null and self.compiler.projection.?.discarded(self.demand));
 }
 
 pub fn infersBindings(self: *const Context) bool {
@@ -119,21 +119,22 @@ pub fn localAllocator(self: *const Context) std.mem.Allocator {
 
 /// Associate each definition, including an iteration variable, with
 /// the expression supplying its type. Scratch queries only borrow reads.
-pub fn writeDemand(self: *Context) !ValueUses.Demand {
+pub fn writeDemand(self: *Context, input: ValueUses.Source) !ValueUses.Demand {
     if (!self.entry) return if (self.result_inference != null) .value else self.demand;
-    if (self.uses) |uses| return uses.begin();
+    if (self.uses) |uses| return uses.begin(self, input);
     if (self.compiler.projection) |probe| return probe.demand();
     return .value;
 }
 
 pub fn establish(self: *Context, write: ValueUses.Demand, binding: Binding, kind: Type) !void {
     if (!self.entry or write != .write) return;
-    if (self.uses) |uses| return uses.establish(TypeEnv.keyOf(binding), write.write);
-    self.capture(write, kind);
+    if (binding.local) try ValueUses.locals(self).?.put(self.localAllocator(), binding.symbol.index, write.write);
+    try self.capture(write, kind);
 }
 
-pub fn capture(self: *Context, write: ValueUses.Demand, kind: Type) void {
+pub fn capture(self: *Context, write: ValueUses.Demand, kind: Type) !void {
     if (write != .write) return;
+    if (self.uses) |uses| return uses.complete(self, write.write);
     if (self.compiler.projection) |probe| if (probe.requested_write == write.write) {
         probe.write_type = kind;
     };
@@ -350,9 +351,7 @@ pub fn stringLiteral(self: *Context, text: []const u8, span: Span) !Ref {
     return self.constant(.{ .string = value }, span);
 }
 
-/// Resolve every lexical use, including an assignment target, against the
-/// same declaration. Re-entering an inferred body only inherits which
-/// globals were declared, never the caller's narrowed view of those globals.
+/// A nested body inherits declared globals without the caller's narrowing.
 pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
     const binding = self.lookup(name, span) orelse return null;
     return try self.resolveBinding(binding, span, .read);
@@ -362,8 +361,8 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum 
     var binding = target;
     const compiler = self.compiler;
     if (self.uses) |uses| {
-        if (if (binding.local) access != .declare and binding.symbol.index < self.shared_locals else access == .read)
-            try uses.read(self.demand, binding);
+        const local = access != .declare and binding.symbol.index < self.shared_locals;
+        if (if (binding.local) local else access == .read) try uses.read(binding);
     }
     if (access == .read and compiler.dependency != null and compiler.forward == .active and !self.effectsOnly()) {
         if (self.typeLimits(binding).get(binding.symbol.index)) |deps| try deps.reuse(compiler);
@@ -391,8 +390,7 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum 
 
 const Inserted = struct { scope: *Expansion, start: usize };
 
-/// Insertion declarations shadow outer names in the definition even
-/// during a loop scan, when nested expansions have no local slots yet.
+/// Insertion scopes also apply during a loop scan, before slot allocation.
 pub fn inserted(self: *Context, name: []const u8, span: Span, outer: ?@import("../scope.zig").Readable) ?Inserted {
     if (outer) |item| if (item == .ordinary and item.ordinary.scope != 0) return null;
     var active = self.expansion;
@@ -409,6 +407,7 @@ pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
     const unit = compiler.environment.unit;
     const readable_ = unit.resolverAt(span.start).readable(unit.scopeAt(span.start), name);
     if (self.inserted(name, span, readable_)) |origin| {
+        if (self.uses) |uses| uses.escape(origin.scope.first_write);
         var symbol = origin.scope.locals.get(origin.start) orelse return null;
         symbol.kind = self.local_types.items[symbol.index];
         symbol.inferable = false;
@@ -422,6 +421,7 @@ pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
                 while (expansion) |scope| : (expansion = scope.parent) {
                     if (scope.definition.index != module) continue;
                     if (scope.definition_locals.get(ordinary.span.start)) |declared| {
+                        if (self.uses) |uses| uses.escape(scope.first_write);
                         var symbol = declared;
                         symbol.kind = self.local_types.items[symbol.index];
                         symbol.inferable = false;

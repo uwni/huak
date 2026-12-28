@@ -22,6 +22,7 @@ pub const Loop = struct {
     break_facts: TypeEnv.Map = .{},
     continues: std.ArrayList(u32) = .empty,
     first_discarded: u32,
+    first_write: u32,
 };
 
 pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
@@ -61,6 +62,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                 return self.fail(span, "{s} is not allowed inside a list comprehension", .{word});
             if (context.loops.items.len == 0) return self.fail(span, "{s} is only valid inside a loop", .{word});
             const loop = context.loops.items[context.loops.items.len - 1];
+            if (context.uses) |uses| uses.escape(loop.first_write);
 
             // Expressions may contain blocks. Discard their unfinished
             // operands before transferring control out of the expression.
@@ -169,7 +171,7 @@ fn joinBranches(self: *Compiler, previous: ?Context.Ref, value: Context.Ref, exp
 
 fn newLoop(context: *Context) !*Loop {
     const loop = try context.localAllocator().create(Loop);
-    loop.* = .{ .first_discarded = context.next_slot };
+    loop.* = .{ .first_discarded = context.next_slot, .first_write = @import("ValueUses.zig").boundary(context) };
     try context.loops.append(context.localAllocator(), loop);
     return loop;
 }
@@ -183,26 +185,20 @@ fn finishLoop(context: *Context, loop: *Loop, continue_target: usize) !void {
     _ = context.loops.pop();
 }
 
-const IterationState = struct {
-    current_slot: u32,
-    head: usize,
-    empty: Context.Ref,
+pub const IterationInput = struct {
+    iterable: ast.Iterable,
+    span: Span,
 
-    fn begin(self: *Compiler, context: *Context, name_span: Span, iterable: ast.Iterable, span: Span) anyerror!IterationState {
-        const binding: Binding = .{ .symbol = context.locals.get(name_span.start).?, .local = true, .declaration = name_span.start };
-        const demand = context.demand;
-        context.demand = try context.writeDemand();
-        defer context.demand = demand;
+    /// A range variable inherits its type from all three bounds. The
+    /// projection consumes the same checked inputs as iterate_init.
+    pub fn compile(input: IterationInput, context: *Context) anyerror!struct { init: bc.Instruction, inputs: Context.Window, kind: Type } {
+        const self = context.compiler;
+        const iterable = input.iterable;
+        const span = input.span;
         const mode: bc.Instruction.IterationSource = switch (iterable) {
             .range => .range,
             .collection => .list,
         };
-        // The range variable inherits its type from all three bounds.
-        // A list element is always dynamic.
-        var inference: symbols.Inference = .{};
-        const infer = context.infersBindings() and !context.type_only and mode == .range;
-        if (infer) inference.begin(self);
-        defer if (infer) inference.end(self, .independent);
         const init: bc.Instruction = .{ .op = .iterate_init, .a = @backingInt(mode) };
         var inputs = context.window();
         const kind: Type = switch (iterable) {
@@ -233,11 +229,32 @@ const IterationState = struct {
                 break :collection_type .any;
             },
         };
+        return .{ .init = init, .inputs = inputs, .kind = kind };
+    }
+};
+
+const IterationState = struct {
+    current_slot: u32,
+    head: usize,
+    empty: Context.Ref,
+
+    fn begin(self: *Compiler, context: *Context, name_span: Span, iterable: ast.Iterable, span: Span) anyerror!IterationState {
+        const binding: Binding = .{ .symbol = context.locals.get(name_span.start).?, .local = true, .declaration = name_span.start };
+        const demand = context.demand;
+        const input: IterationInput = .{ .iterable = iterable, .span = span };
+        context.demand = try context.writeDemand(.{ .iteration = &input });
+        defer context.demand = demand;
+        var inference: symbols.Inference = .{};
+        const infer = context.infersBindings() and !context.type_only and iterable == .range;
+        if (infer) inference.begin(self);
+        defer if (infer) inference.end(self, .independent);
+        const result = try input.compile(context);
+        const kind = result.kind;
         // Iteration state belongs to this activation's locals, not the user
         // variable. Rebinding that variable never changes the next element.
         const current_slot = try context.temporary(kind, span);
         for (1..bc.Instruction.Iteration.slots) |_| _ = try context.temporary(kind, span);
-        const state = try context.emit(init, inputs, span);
+        const state = try context.emit(result.init, result.inputs, span);
         context.locals.getPtr(binding.declaration).?.kind = kind;
         context.locals.getPtr(binding.declaration).?.inferable = false;
         context.local_types.items[binding.symbol.index] = kind;

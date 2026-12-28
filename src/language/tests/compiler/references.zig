@@ -178,7 +178,7 @@ test "forward outputs share local definitions without demanding an unrelated cyc
     const x = compiler.owner.globals.get("x").?.index;
     const statement = compiler.forward.active.initializer(x).?;
     const inputs = statement.uses.?.inputs;
-    for (inputs) |input| try expect(input.detached != null);
+    for (inputs) |input| try expect(input.detached());
     try expect(!statement.answers.contains(1));
     try equal(inputs.len - 1, statement.answers.count());
 }
@@ -204,6 +204,20 @@ test "projection preserves the entrance proof across local writes and changes it
         const globals = build.environments[0].globals;
         try equal(bc.Type.int, globals.get("y").?.kind);
         try expect(globals.get("w").?.kind.isOptional());
+    }
+}
+
+test "loop and branch callbacks use the projected declaration of a local" {
+    inline for (.{ "u:=nope()", "u:any:=false", "u:=nope" }, 0..) |binding, i| {
+        inline for (.{ "while false do ", "if false then " }) |edge| {
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const build = try lower(arena.allocator(), "fn nope()->bool; false; end; t:int? :=none; if false then y end; " ++
+                "x:=block " ++ binding ++ "; t=2; " ++ edge ++
+                "projection.project_scene([],0deg,0deg,0pt,1pt,false,false,0deg,[],false,u,0.1) end; " ++
+                "t end; y:type(x):=2");
+            try equal(i != 0, build.environments[0].globals.get("y").?.kind.isOptional());
+        }
     }
 }
 

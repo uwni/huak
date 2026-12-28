@@ -49,6 +49,7 @@ pub const Expansion = struct {
     locals: std.AutoHashMapUnmanaged(usize, Symbol),
     body: []const *ast.Stmt,
     insertion_parent: ?*Expansion,
+    first_write: u32,
     inserted: bool = false,
 
     /// Both lowering and effect discovery enter the same definition and
@@ -73,6 +74,7 @@ pub const Expansion = struct {
             .locals = saved.locals,
             .body = invocation.body,
             .insertion_parent = saved.insertion,
+            .first_write = @import("ValueUses.zig").boundary(context),
         };
         context.expansion = expansion;
         context.insertion = expansion;
@@ -91,6 +93,7 @@ pub const Expansion = struct {
 
 pub fn compileInsertion(self: *Compiler, context: *Context, expected: ?Type, comptime value_mode: bool, span: Span) anyerror!(if (value_mode) Context.Ref else void) {
     const insertion = context.insertion orelse return self.fail(span, "'...' requires an expand_block definition", .{});
+    if (context.uses) |uses| uses.escape(insertion.first_write);
     const scope = insertion.enter(context);
     defer scope.restore(context);
     const result = if (value_mode)
@@ -142,11 +145,11 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
         .defaults = defaults,
         .variadic = if (layout.rest != null) .any else null,
     }, .expansion, invocation.args, invocation.argument_names);
-    for (params, 0..) |param, i| {
+    for (params, 0..) |*param, i| {
         const slot = layout.slot(i);
-        const write = try context.writeDemand();
+        const write = try context.writeDemand(.{ .parameter = param });
         if (writes) |items| items[slot] = write;
-        kinds[slot] = if (write == .effects and context.type_only and self.projection != null)
+        kinds[slot] = if (context.type_only and self.projection != null and self.projection.?.discarded(write))
             .any
         else
             try self.typeOf(param.annotation.?);

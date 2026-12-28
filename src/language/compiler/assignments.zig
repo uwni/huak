@@ -26,12 +26,11 @@ fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding,
 pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, source: *ast.Stmt) !void {
     const span = source.span;
     const demand = context.demand;
-    const target = context.lookup(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     const probe = if (context.entry) self.projection else null;
     const ordinal = if (probe) |p| p.next_write else 0;
-    const write = try context.writeDemand();
+    const write = try context.writeDemand(.{ .assignment = .{ .body = source } });
+    const target = context.lookup(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     const track = context.entry and context.uses != null;
-    const held = if (track) context.uses.?.open(context, write.write) else null;
     context.demand = write;
     defer context.demand = demand;
     var binding = try context.resolveBinding(target, span, if (declaration) .declare else .write);
@@ -67,7 +66,6 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         binding = try context.resolveBinding(binding, span, .write);
     }
     const initial_write = candidate and binding.symbol.inferable;
-    if (track) try context.uses.?.close(context, write.write, source, held);
     const may_narrow = !declaration and !initial_write and
         (binding.symbol.kind.isOptional() or (binding.symbol.kind.is(.any) and context.effectsOnly()));
     if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
@@ -78,13 +76,13 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     if (initial_write or (binding.local and declaration))
         try context.establish(write, binding, binding.symbol.kind)
     else if (context.entry)
-        context.capture(write, actual.kind);
+        try context.capture(write, actual.kind);
     var proof: ?*Proof = null;
     if (track and (initial_write or may_narrow)) {
         const uses = context.uses.?;
         const flow = self.forward.scanning;
         proof = try flow.remember(binding, initial_write, actual.kind, write.write, uses.deferred == deferred);
-    } else if (may_narrow and write == .effects and probe != null) {
+    } else if (may_narrow and probe != null and probe.?.discarded(write)) {
         proof = probe.?.proof(ordinal);
     } else if (may_narrow and infer and @import("TypeEnv.zig").present(actual.kind) and inference.availability.missing(self) != null) {
         proof = try Proof.create(context.localAllocator(), .{ .established = inference.availability });

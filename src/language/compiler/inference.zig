@@ -49,9 +49,8 @@ pub fn mayInvokeBinding(context: *Context, binding: @import("symbols.zig").Bindi
     const symbol = binding.symbol;
     const known = Forward.observed(compiler, binding) orelse null;
     if (known) |kind| if (!kind.is(.any)) return builtin.Callbacks.callable(kind);
-    const source = if (context.entry and context.uses != null) context.uses.?.types.get(TypeEnv.keyOf(binding)) else null;
-    const proof = if (source) |ordinal|
-        try compiler.forward.scanning.callback(ordinal)
+    const proof = if (@import("ValueUses.zig").origin(context, binding)) |ordinal|
+        try Forward.callback(context, ordinal)
     else if (known == null and !binding.local and symbol.index >= compiler.global_base)
         try Forward.Proof.create(context.localAllocator(), .{ .callback_global = .{ .index = symbol.index, .span = span } })
     else
@@ -65,27 +64,17 @@ pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: 
     defer context.demand = previous;
     const callback = result != null and result.?.callbacks.mayInvoke(slot, .any);
     const track = callback and context.entry and (context.uses != null or context.compiler.projection != null);
-    const ordinal = if (track and context.compiler.projection != null) context.compiler.projection.?.next_write else 0;
-    if (track) context.demand = try context.writeDemand();
+    if (track) context.demand = try context.writeDemand(.{ .argument = .{ .expr = expr, .expected = expected } });
     const actual = try @import("expressions.zig").compileExpressionWithExpected(context.compiler, context, expr, expected);
     try context.compiler.require(expected, actual.kind, expr.span);
-    if (track) context.capture(context.demand, actual.kind);
+    if (track) try context.capture(context.demand, actual.kind);
     if (result) |r| {
         r.observe(slot, actual.kind);
         if (callback and builtin.Callbacks.callable(actual.kind)) {
             if (track and actual.kind.is(.any)) {
-                const proof = if (context.uses) |uses| blk: {
-                    const id = context.demand.write;
-                    const guard = try context.compiler.forward.scanning.callback(id);
-                    uses.inputs.items[id].proof = guard;
-                    break :blk guard;
-                } else context.compiler.projection.?.proof(ordinal);
-                if (proof) |guard| {
-                    r.guard = try TypeEnv.combine(context.localAllocator(), r.guard, guard);
-                    return actual;
-                }
-            }
-            r.invokes_script = true;
+                const guard = try Forward.callback(context, context.demand.write);
+                r.guard = try TypeEnv.combine(context.localAllocator(), r.guard, guard);
+            } else r.invokes_script = true;
         }
     }
     return actual;

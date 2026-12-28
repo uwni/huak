@@ -84,28 +84,16 @@ pub const Statement = struct {
     }
 
     pub fn evaluate(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!void {
-        const memory = owner.query.?.arena.allocator();
         const caller = owner.enterDeclaration(self.source.span.start);
         defer caller.restore(owner);
         var inference: symbols.Inference = .{};
         inference.begin(owner);
         defer inference.end(owner, .independent);
-        const slot = if (self.uses) |uses| uses.inputs[ordinal] else null;
-        const detached = if (slot) |item| item.detached else null;
-        var projection: TypeQuery.Projection = .{
-            .before = if (detached != null) slot.?.position else null,
-            .statement = self,
-            .requested_write = ordinal,
-            .next_write = if (detached != null) ordinal else 0,
-            .needed = if (detached != null) null else if (self.uses) |uses| try uses.request(ordinal, memory) else null,
-        };
+        var projection: TypeQuery.Projection = .{ .statement = self, .requested_write = ordinal };
         owner.projection = &projection;
         var context = Context.init(owner, true, false, .unit);
         context.type_only = true;
-        if (detached != null) try self.uses.?.prepare(&context, ordinal) else context.type_env.narrowed = try self.incoming.clone(memory);
-        const body = &[_]*ast.Stmt{detached orelse self.source};
-        try symbols.collectLocals(owner, &context, body);
-        try statements.compileStatements(owner, &context, body);
+        try ValueUses.Graph.replay(&context);
         const kind = projection.write_type orelse return owner.fail(self.source.span, "unresolved assignment", .{});
         // A nested request can have relocated the answer table.
         self.answers.getPtr(ordinal).?.* = .{ .kind = kind, .availability = inference.availability };
@@ -372,8 +360,10 @@ fn statement(self: *Forward) !*Statement {
     return item;
 }
 
-pub fn callback(self: *Forward, ordinal: u32) !*Proof {
-    return Proof.create(self.owner.build.syntax_allocator, .{ .callback = .{ .statement = try self.statement(), .ordinal = ordinal } });
+pub fn callback(context: *Context, ordinal: u32) !*Proof {
+    const owner = context.compiler;
+    const item = if (owner.projection) |probe| probe.statement else try owner.forward.scanning.statement();
+    return Proof.create(context.localAllocator(), .{ .callback = .{ .statement = item, .ordinal = ordinal } });
 }
 
 pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual: Type, ordinal: u32, closed: bool) !?*Proof {
@@ -385,7 +375,7 @@ pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual:
         return null;
     }
     const proof = try Proof.create(scratch, .{ .write = .{ .statement = item, .ordinal = ordinal } });
-    self.uses.inputs.items[ordinal].proof = proof;
+    self.uses.inputs.items[ordinal].source.assignment.proof = proof;
     return proof;
 }
 
