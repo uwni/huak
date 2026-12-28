@@ -88,7 +88,7 @@ fn matchFunctionTypeArgs(
             break :positional exp_kind;
         };
         const actual = try expressions.compileExpressionWithExpected(self, context, arg, expected);
-        try self.require(expected, actual.kind, arg.span);
+        try self.requireValue(expected, actual, arg.span);
         inputs.append(actual);
     }
     return .{ .inputs = inputs, .pos_seen = pos_seen, .named_supplied = named_supplied, .bound_named = bound_named };

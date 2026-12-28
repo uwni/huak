@@ -147,6 +147,10 @@ pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ Dime
         // A quantity can share a unit with a length or angle, never a bare number.
         if (left.common(right) == null) return error.DimensionMismatch;
         if (comparison) return .boolean;
+        // A successful operation preserves the dimension of either operand.
+        if (left.is(.length) or left.is(.angle)) return left;
+        if (right.is(.length) or right.is(.angle)) return right;
+        if (left.is(.quantity) or right.is(.quantity)) return .quantity;
     }
     const a = left.scalarDimension() orelse return .scalar;
     const b = right.scalarDimension() orelse return .scalar;

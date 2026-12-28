@@ -131,8 +131,8 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
             for (coordinates[0..ins.arity().?.consumed]) |coordinate| {
                 const expr = coordinate.?;
                 const component = try compileExpression(self, context, expr);
-                try self.require(inputs.nextKind(ins), component.kind, expr.span);
-                try inference.coordinate(self, &dimension, component.kind, expr, span);
+                try self.requireValue(inputs.nextKind(ins), component, expr.span);
+                try inference.coordinate(self, &dimension, component.observed(), expr, span);
                 inputs.append(component);
             }
             return context.fixed(ins, inputs, span);
@@ -163,7 +163,7 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
             const key_type = @import("../TypeContract.zig").keyType(object.kind);
             if (key_type == null and !object.kind.is(.any)) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
             const key = try compileExpression(self, context, index.index);
-            if (key_type) |expected_key| try self.require(expected_key, key.kind, index.index.span);
+            if (key_type) |expected_key| try self.requireValue(expected_key, key, index.index.span);
             return context.fixed(.{ .op = .index }, .of(&.{ object, key }), span);
         },
         .slice => |slice| {
@@ -181,7 +181,7 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
                     try compileExpression(self, context, expr)
                 else
                     try context.constant(if (expected_kind.is(.unit)) .unit else .{ .int = 1 }, span);
-                try self.require(expected_kind, value.kind, if (bound) |expr| expr.span else span);
+                try self.requireValue(expected_kind, value, if (bound) |expr| expr.span else span);
                 inputs.append(value);
             }
             return context.fixed(ins, inputs, span);
@@ -223,7 +223,7 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
     var items = context.window();
     for (points.items) |point_| {
         const actual = try compileExpression(self, context, point_);
-        try self.require(if (dimension.is(.any)) .vector else dimension, actual.kind, point_.span);
+        try self.requireValue(if (dimension.is(.any)) .vector else dimension, actual, point_.span);
         if (actual.kind.isVector()) dimension = actual.kind;
         items.append(actual);
     }

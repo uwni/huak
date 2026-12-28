@@ -44,7 +44,7 @@ pub fn compileControl(self: *Compiler, context: *Context, statement_: *ast.Stmt)
             if (context.result_inference != null) {
                 context.inferred_result = specialize.joinResult(self.build.function_types.items, context.inferred_result, actual.kind);
             } else {
-                try self.require(context.result, actual.kind, span);
+                try self.requireValue(context.result, actual, span);
             }
             if (entry > 0) {
                 const kind = expected orelse actual.kind;
@@ -209,16 +209,16 @@ pub const IterationInput = struct {
         const kind: Type = switch (iterable) {
             .range => |range| range_type: {
                 const first = try expressions.compileExpression(self, context, range.start);
-                try self.require(inputs.nextKind(init), first.kind, range.start.span);
+                try self.requireValue(inputs.nextKind(init), first, range.start.span);
                 inputs.append(first);
                 const stop = try expressions.compileExpression(self, context, range.stop.?);
-                try self.require(inputs.nextKind(init), stop.kind, range.stop.?.span);
+                try self.requireValue(inputs.nextKind(init), stop, range.stop.?.span);
                 inputs.append(stop);
                 const step = if (range.step) |expression|
                     try expressions.compileExpression(self, context, expression)
                 else
                     try context.constant(.{ .int = 1 }, span);
-                try self.require(inputs.nextKind(init), step.kind, span);
+                try self.requireValue(inputs.nextKind(init), step, span);
                 inputs.append(step);
                 // Fixed bounds keep their strict checks, even for zero. A
                 // unit on the step alone fixes the axis only when the start
@@ -227,7 +227,7 @@ pub const IterationInput = struct {
                     (first.kind.scalarDimension() != null and specifiesUnit(step.kind));
                 var bound: Type = .any;
                 const values = [_]?*ast.Expr{ range.start, range.stop, range.step };
-                for ([_]Type{ first.kind, stop.kind, step.kind }, values) |part, expr| {
+                for ([_]Type{ first.observed(), stop.observed(), step.observed() }, values) |part, expr| {
                     if (fixed and part.scalarDimension() == null) continue;
                     bound = @import("inference.zig").mergeCoordinate(bound, part, if (fixed) null else expr) orelse
                         return self.incompatibleDimensions(span, bound, part);

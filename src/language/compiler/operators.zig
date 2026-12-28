@@ -53,6 +53,7 @@ pub fn compileOperator(self: *Compiler, context: *Context, expression_: *ast.Exp
                     const op = opcode(unary.op).?;
                     var result = try context.define(.{ .op = op }, operand.window(), if (op == .negate and kind.is(.variable)) .linear else kind, span);
                     result.real = isReal(context, operand);
+                    result.refinement = operand.refinement;
                     return result;
                 },
             }
@@ -118,8 +119,12 @@ fn shortCircuit(self: *Compiler, context: *Context, expr: *ast.Expr, expected: ?
 }
 
 pub fn binary(self: *Compiler, context: *Context, op: bc.Op, left: Context.Ref, right: Context.Ref, span: Span) !Context.Ref {
-    const kind = try binaryType(self, op, left.kind, right.kind, span);
+    const observed = try binaryType(self, op, left.observed(), right.observed(), span);
+    // Unknown input dimensions give the binding a general scalar type
+    // even if the operation itself can only succeed in a particular unit.
+    const kind: Type = if (observed.isScalar() and (left.kind.scalarDimension() == null or right.kind.scalarDimension() == null)) .scalar else observed;
     var result = try context.define(.{ .op = op }, .of(&.{ left, right }), kind, span);
+    if (!observed.eql(kind)) result.refinement = observed.builtinKind();
     result.real = kind.is(.number) and (isReal(context, left) or isReal(context, right));
     return result;
 }

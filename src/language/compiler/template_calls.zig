@@ -128,7 +128,7 @@ fn bindTemplateArgs(
         if (label) |l| try bound_named.append(scratch, l) else pos_seen += 1;
         const expected: ?Type = if (destination < info.layout.fixed()) info.declared_kinds[destination] else info.declared_variadic;
         const actual = try expressions.compileExpressionWithExpected(self, context, argument, expected);
-        if (expected) |exp| try self.require(exp, actual.kind, argument.span);
+        if (expected) |exp| try self.requireValue(exp, actual, argument.span);
         inputs.append(actual);
         binding.slots[destination] = .{ .supplied = actual.kind };
         try slots.append(scratch, try self.narrow(destination, argument.span));

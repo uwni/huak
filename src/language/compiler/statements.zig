@@ -126,7 +126,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
                     const field = try self.recordField(context, object.kind, member.name, target.span);
                     if (field == null and !object.kind.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object.kind), member.name });
                     const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, if (field) |f| f.kind else null);
-                    if (field) |f| try self.require(f.kind, actual.kind, assignment.value.span);
+                    if (field) |f| try self.requireValue(f.kind, actual, assignment.value.span);
                     const name = if (field) |f| f.name else member.name;
                     const index = try context.addConstant(.{ .string = name }, target.span);
                     _ = try context.effect(.{ .op = .set_field, .a = index, .b = if (field) |f| f.slot else 0 }, .of(&.{ object, actual }), span);
@@ -136,7 +136,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
                     const key_type = @import("../TypeContract.zig").keyType(object.kind);
                     if (key_type == null and !object.kind.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
                     const key = try expressions.compileExpression(self, context, index.index);
-                    if (key_type) |expected_key| try self.require(expected_key, key.kind, index.index.span);
+                    if (key_type) |expected_key| try self.requireValue(expected_key, key, index.index.span);
                     const actual = try expressions.compileExpression(self, context, assignment.value);
                     _ = try context.effect(.{ .op = .set_index }, .of(&.{ object, key, actual }), span);
                 },

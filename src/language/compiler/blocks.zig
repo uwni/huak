@@ -203,7 +203,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: Invocati
     defer if (parent) |consumer| consumer.restore(context);
     if (declared_result != null) context.demand = .effects;
     const result = try statements.compileBodyValue(self, context, definition.body, declared_result orelse expected, invocation.definition.span);
-    if (declared_result) |res| try self.require(res, result.kind, definition.result.?.span);
+    if (declared_result) |res| try self.requireValue(res, result, definition.result.?.span);
     if (statements.templateReachesInsertion(definition.body) and statements.definitelyExits(invocation.body)) return result.as(.any);
     const kind = declared_result orelse return result;
     // A matching static type alone does not prove a completed assignment.

@@ -71,7 +71,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
     if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
         try setBindingType(self, context, &binding, name, actual.kind);
         if (infer) try inference.constrain(context, binding);
-    } else try self.require(binding.symbol.kind, actual.kind, value.span);
+    } else try self.requireValue(binding.symbol.kind, actual, value.span);
     if (binding.local and binding.symbol.kind.is(.number) and context.local_types.items[binding.symbol.index].is(.scalar)) {
         // A source-level assignment has its own conversion even when the
         // same local also receives an unconverted value from an iterator.

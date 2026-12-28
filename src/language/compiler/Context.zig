@@ -137,90 +137,14 @@ pub fn capture(self: *Context, write: ValueUses.Demand, kind: Type) !void {
     };
 }
 
-/// The slot holds the value observed at this definition, even if a later
-/// operand rebinds the same name. For leaves, instruction.a at that PC is
-/// the pool or binding index. Joins and type queries have no defining PC.
-pub const Ref = struct {
-    kind: Type,
-    slot: u32,
-    origin: ?Origin = null,
-    real: bool = false,
-    facts: ?*const TypeEnv.Facts = null,
-
-    const Origin = union(Instruction.Source) {
-        register: u32,
-        local: u32,
-        global: u32,
-        constant: u32,
-    };
-
-    pub fn as(self: Ref, kind: Type) Ref {
-        var result = self;
-        result.kind = kind;
-        return result;
-    }
-
-    pub fn join(left: Ref, right: Ref, kind: Type) Ref {
-        std.debug.assert(left.slot == right.slot);
-        return .{ .slot = left.slot, .kind = kind, .real = left.real and right.real };
-    }
-
-    pub fn window(self: Ref) Window {
-        return .{ .base = self.slot, .len = 1 };
-    }
-
-    pub fn withArguments(self: Ref, args: Window) Window {
-        std.debug.assert(self.slot + 1 == args.base);
-        return .{ .base = self.slot, .len = args.len + 1 };
-    }
-};
-
-/// Ordered expression inputs are adjacent. Accumulate arbitrary-length
-/// aggregates and argument lists without retaining a second list of values.
-pub const Window = struct {
-    base: u32,
-    len: u32 = 0,
-
-    pub fn of(refs: []const Ref) Window {
-        var result = refs[0].window();
-        for (refs[1..]) |ref| result.append(ref);
-        return result;
-    }
-
-    pub fn append(self: *Window, ref: Ref) void {
-        std.debug.assert(ref.slot == self.base + self.len);
-        self.len = ref.slot + 1 - self.base;
-    }
-
-    /// Builtin input types selected by the operation's immediate fields.
-    pub fn nextKind(self: Window, ins: Instruction) Type {
-        return Type.fromBuiltin(ins.op.contract().input(ins, self.len).?.kind);
-    }
-
-    pub fn suffix(self: *Window, start: u32) Window {
-        const tail: Window = .{ .base = self.base + start, .len = self.len - start };
-        self.len = start;
-        return tail;
-    }
-};
+const operands = @import("operands.zig");
+pub const Ref = operands.Ref;
+pub const Window = operands.Window;
+pub const Definition = operands.Definition;
 
 pub fn window(self: *const Context) Window {
     return .{ .base = self.next_slot };
 }
-
-pub const Definition = struct {
-    pc: ?u32,
-    values: Window,
-
-    pub fn at(self: Definition, index: u32, kind: Type) Ref {
-        std.debug.assert(index < self.values.len);
-        return .{
-            .kind = kind,
-            .slot = self.values.base + index,
-            .origin = if (self.pc) |pc| .{ .register = pc } else null,
-        };
-    }
-};
 
 pub fn emit(self: *Context, operation: Instruction, inputs: Window, span: Span) !Definition {
     var instruction = operation;

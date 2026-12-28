@@ -333,3 +333,34 @@ test "unit suffixes check dynamic operands before multiplying" {
         try std.testing.expectEqualStrings("expected scalar, received vec2", vm.failure.?.text());
     }
 }
+
+test "a shared unit constrains the value without changing the inferred binding" {
+    const t = std.testing;
+    const Machine = @import("../../Machine.zig");
+    for ([_]bool{ false, true }) |optimize| {
+        const cases = [_]struct { source: []const u8, message: []const u8 }{
+            .{ .source = "fn f(q:quantity)->angle; q+1mm; end", .message = "expected angle, found length" },
+            .{ .source = "fn f(q:quantity)->length; return 1rad-q; end", .message = "expected length, found angle" },
+            .{ .source = "fn f(q:quantity); if false then -(q%1mm)+1rad end; end", .message = "incompatible dimensions: length and angle" },
+            .{ .source = "fn f(q:quantity); math.min(q+q,1); end", .message = "incompatible dimensions: quantity and int" },
+            .{ .source = "fn f(q:quantity); vec2((q+1mm)*2,1rad); end", .message = "vector coordinates have incompatible dimensions" },
+        };
+        for (cases) |case| {
+            var diagnostic: ?Diagnostic = null;
+            try t.expectError(error.LanguageError, compile(t.allocator, case.source, "invalid.huak", .{ .optimize = optimize }, &diagnostic));
+            try t.expectEqualStrings(case.message, diagnostic.?.text());
+        }
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator,
+            \\fn f(q:quantity)->length; q+q; end
+            \\fn g(q:quantity)->angle; a:=q+1mm; a=1rad; a; end
+            \\fn h(q:quantity)->int; a:=q+1mm; a=1; a; end
+            \\ok:=f(1mm)==2mm and g(1mm)==1rad and h(1mm)==1
+        , "valid.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expect(vm.getGlobal("ok").?.boolean);
+    }
+}

@@ -128,10 +128,10 @@ pub fn argument(context: *Context, expr: *ast.Expr, expected: Type, slot: usize,
     const track = callback and context.entry and (context.uses != null or context.compiler.projection != null);
     if (track) context.demand = try context.writeDemand(.{ .argument = .{ .expr = expr, .expected = expected } });
     const actual = try @import("expressions.zig").compileExpressionWithExpected(context.compiler, context, expr, expected);
-    try context.compiler.require(expected, actual.kind, expr.span);
+    try context.compiler.requireValue(expected, actual, expr.span);
     if (track) try context.capture(context.demand, actual.kind);
     if (result) |r| {
-        try r.observe(context.compiler, slot, actual.kind, expr);
+        try r.observe(context.compiler, slot, actual.observed(), expr);
         if (callback and builtin.Callbacks.callable(actual.kind)) {
             if (track and actual.kind.is(.any)) {
                 const guard = try Forward.callback(context, context.demand.write);

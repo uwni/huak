@@ -125,7 +125,7 @@ pub fn compileDefaultBody(
     var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
-    if (kind) |expected| try self.require(expected, actual.kind, expression.span);
+    if (kind) |expected| try self.requireValue(expected, actual, expression.span);
     try typst.checkShows(&context, null);
     if (context.default_state == .deferred) return error.DeferredDefault;
     if (inference.availability.missing(self)) |dep| {
@@ -166,7 +166,7 @@ pub fn compileFunctionBody(
         const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, known_result);
         if (inferring) {
             result = joinResult(self.build.function_types.items, context.inferred_result, actual.kind);
-        } else try self.require(expected, actual.kind, last.span);
+        } else try self.requireValue(expected, actual, last.span);
         _ = try context.effect(.{ .op = .return_value }, actual.window(), last.span);
     } else {
         try statements.compileStatements(self, context, body);
