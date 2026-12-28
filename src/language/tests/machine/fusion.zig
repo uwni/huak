@@ -168,7 +168,8 @@ test "scalar store fusion charges each PC, keeps paid writes and rechecks stale 
             };
             var program = try testing.registerProgram(&.{script(&code)}, &.{.{ .int = 7 }}, &.{}, &.{});
             defer program.deinit();
-            for (2..6) |limit| {
+            // The final budget covers the entire five-PC span.
+            for ([_]usize{ 2, 3, 4, 5, 25 }) |limit| {
                 var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
                 defer vm.deinit();
                 try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
