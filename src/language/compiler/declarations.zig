@@ -13,6 +13,7 @@ const specialize = @import("specialize.zig");
 
 pub const Function = struct {
     statement: *ast.Stmt,
+    availability: symbols.Availability = .{},
     state: union(enum) { pending, resolving, declared, inferring, waiting: symbols.Dependency, complete } = .pending,
 
     fn inferred(self: Function) bool {
@@ -23,7 +24,7 @@ pub const Function = struct {
 
 pub const Record = struct {
     statement: *ast.Stmt,
-    state: enum { pending, resolving, complete } = .pending,
+    state: union(enum) { pending, resolving, complete: symbols.Availability } = .pending,
 };
 
 /// Register a complete signature before following any body edges. Recursive
@@ -115,15 +116,21 @@ pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
     const decl = &self.records.items[index - base];
     const structure = decl.statement.value.structure;
     switch (decl.state) {
-        .complete => return records[index],
+        .complete => |availability| {
+            try availability.reuse(self);
+            return records[index];
+        },
         .resolving => return self.fail(span, "cyclic type dependency in fields of '{s}'", .{structure.name}),
         .pending => decl.state = .resolving,
     }
     const caller = self.enter(self.owner);
     defer self.environment = caller;
-    const prior_header = self.header;
-    self.header = true;
-    defer self.header = prior_header;
+    const prior = self.visibility;
+    self.visibility = .header;
+    defer self.visibility = prior;
+    var inference: symbols.Inference = .{};
+    inference.begin(self);
+    defer inference.end(self, .signature);
     const fields = try self.allocator.alloc(bc.RecordField, structure.fields.len);
     for (structure.fields, fields, 0..) |field, *destination, i| {
         for (structure.fields[0..i]) |previous| if (std.mem.eql(u8, previous.name, field.name))
@@ -137,7 +144,7 @@ pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
         };
     }
     records[index].fields = fields;
-    decl.state = .complete;
+    decl.state = .{ .complete = inference.availability.asSignature() };
     return records[index];
 }
 
@@ -154,13 +161,16 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     switch (decl.state) {
         .pending => decl.state = .resolving,
         .resolving => return self.fail(span, "cyclic type dependency in signature of '{s}'", .{f.name}),
-        .declared, .complete, .inferring, .waiting => return,
+        .declared, .complete, .inferring, .waiting => return decl.availability.reuse(self),
     }
     const caller = self.enter(self.owner);
     defer self.environment = caller;
-    const prior_header = self.header;
-    self.header = true;
-    defer self.header = prior_header;
+    const prior = self.visibility;
+    self.visibility = .header;
+    defer self.visibility = prior;
+    var inference: symbols.Inference = .{};
+    inference.begin(self);
+    defer inference.end(self, .signature);
     // Never hold a pointer into output while resolving a nested declaration.
     var callee = self.output.items[slot];
     const layout = ast.ParameterLayout.init(f.params);
@@ -197,6 +207,7 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
         } else if (!decl.inferred()) callee.result = try self.typeOf(annotation);
     }
     self.output.items[slot] = callee;
+    decl.availability = inference.availability.asSignature();
     decl.state = .declared;
 }
 
@@ -242,9 +253,9 @@ fn compileBody(self: *Compiler, slot: usize) anyerror!void {
     const callee = self.output.items[slot];
     const inferred = decl.inferred();
     if (inferred) decl.state = .inferring;
-    const header = self.header;
-    self.header = false;
-    defer self.header = header;
+    const visibility = self.visibility;
+    self.visibility = .script;
+    defer self.visibility = visibility;
     var inference: symbols.Inference = .{};
     inference.begin(self);
     defer inference.end(self, .dependent);
@@ -261,6 +272,7 @@ fn compileBody(self: *Compiler, slot: usize) anyerror!void {
     }
     try pool.publish(self, body.code, body.locations);
     body.install(self, slot);
+    decl.availability.merge(inference.availability);
     decl.state = .complete;
 }
 

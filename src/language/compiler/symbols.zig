@@ -14,6 +14,26 @@ const Context = @import("Context.zig");
 
 pub const Symbol = struct { index: u32, kind: Type, readonly: bool = false, inferable: bool = false, header_visible: bool = true, available_after: usize = 0 };
 
+/// A template parameter list can be requested from a script or a header.
+/// Keep the first dependency that rules out header use, including a cached
+/// nested template. The parameter types themselves are independent of it.
+pub const Visibility = union(enum) {
+    script,
+    header,
+    template: *?Dependency,
+
+    pub fn check(self: Visibility, compiler: *Compiler, use: Dependency) !void {
+        if (use.index < compiler.global_base) return;
+        switch (self) {
+            .script => {},
+            .header => return use.unknown(compiler),
+            .template => |first| if (first.* == null) {
+                first.* = use;
+            },
+        }
+    }
+};
+
 /// One still-unresolved global suffices to invalidate an inferred body.
 /// The next demand retries only after that declaration has a real type.
 pub const Dependency = struct {
@@ -22,6 +42,10 @@ pub const Dependency = struct {
 
     pub fn ready(self: Dependency, compiler: *Compiler) bool {
         if (self.index < compiler.global_base or compiler.globals_ready) return true;
+        if (compiler.declaration_point) |point| {
+            if (compiler.global_annotations.contains(self.index)) return true;
+            if (compiler.forward == .active and compiler.forward.active.availableAfter(self.index) <= point) return true;
+        }
         const name = compiler.global_names.items[self.index - compiler.global_base];
         return !compiler.owner.globals.get(name).?.inferable;
     }
@@ -39,26 +63,93 @@ pub const Dependency = struct {
     }
 };
 
+/// A forward query can already see a write that the real script has not
+/// reached. Its type is final, but reusing it must respect the same scope.
+/// Script prefixes are ordered, so the last required write covers all
+/// earlier ones. Only forward dependencies need storage for the source.
+pub const Availability = struct {
+    const Requirement = struct { use: Dependency, after: usize };
+    const Limit = ?*const Requirement;
+
+    // A signature must be known even in an ordinary call. An inferred
+    // body can wait, unless the caller itself needs a type immediately.
+    signature: Limit = null,
+    body: Limit = null,
+
+    fn latest(a: Limit, b: Limit) Limit {
+        const first = a orelse return b;
+        const second = b orelse return first;
+        return if (first.after >= second.after) first else second;
+    }
+
+    pub fn record(self: *Availability, allocator: std.mem.Allocator, use: Dependency, after: usize, mandatory: bool) !void {
+        const slot = if (mandatory) &self.signature else &self.body;
+        if (slot.*) |prior| if (prior.after >= after) return;
+        const requirement = try allocator.create(Requirement);
+        requirement.* = .{ .use = use, .after = after };
+        slot.* = requirement;
+    }
+
+    pub fn asSignature(self: Availability) Availability {
+        return .{ .signature = latest(self.signature, self.body) };
+    }
+
+    pub fn merge(self: *Availability, other: Availability) void {
+        self.signature = latest(self.signature, other.signature);
+        self.body = latest(self.body, other.body);
+    }
+
+    pub fn reuse(self: Availability, compiler: *Compiler) !void {
+        const limit = self.signature orelse self.body orelse return;
+        if (limit.use.index < compiler.global_base or compiler.globals_ready) return;
+        if (self.signature) |req| if (!req.use.ready(compiler)) return req.use.unknown(compiler);
+        const scope = compiler.dependency orelse return;
+        if (self.body) |req| if (!req.use.ready(compiler)) return req.use.observe(compiler);
+        scope.availability.merge(self);
+    }
+};
+
 /// Nested calls, function values, and type queries share the same lexical
 /// demand chain. An annotated default can wait independently of its owner.
 pub const Inference = struct {
     parent: ?*Inference = null,
     waiting: ?Dependency = null,
+    availability: Availability = .{},
 
     pub fn begin(self: *Inference, compiler: *Compiler) void {
         self.parent = compiler.dependency;
         compiler.dependency = self;
     }
 
-    pub fn end(self: *Inference, compiler: *Compiler, result: enum { independent, dependent }) void {
+    pub fn end(self: *Inference, compiler: *Compiler, result: enum { independent, dependent, signature }) void {
         compiler.dependency = self.parent;
-        if (result == .dependent) if (self.waiting) |dep| dep.observe(compiler);
+        if (result == .independent) return;
+        const parent = self.parent orelse return;
+        if (self.waiting) |dep| dep.observe(compiler);
+        parent.availability.merge(if (result == .signature) self.availability.asSignature() else self.availability);
     }
 };
 
 const Names = std.StringHashMapUnmanaged(Symbol);
 
-pub const Binding = struct { symbol: Symbol, local: bool, declaration: usize = 0, module: ?u32 = null, initializer: ?u32 = null };
+pub const Binding = struct {
+    symbol: Symbol,
+    local: bool,
+    declaration: usize = 0,
+    module: ?u32 = null,
+    initializer: ?u32 = null,
+
+    /// During a scan we record evidence of presence even if the target's
+    /// declaration is still pending. Only an actual optional type can use it.
+    pub fn mayNarrow(self: Binding, compiler: *Compiler) bool {
+        const kind = self.symbol.kind;
+        if (kind.isOptional()) return true;
+        if (compiler.forward != .scanning or !kind.is(.any)) return false;
+        if (self.symbol.inferable) return true;
+        const flow = compiler.forward.scanning;
+        return if (self.local) flow.locals.contains(self.declaration) else flow.inferred.contains(self.symbol.index);
+    }
+};
 
 pub const Environment = struct {
     globals: Names = .{},
@@ -115,7 +206,6 @@ pub fn collectGlobals(self: *Compiler, statements: []const *ast.Stmt) !void {
 
 pub fn entryContext(self: *Compiler) !Context {
     var entry = Context.init(self, true, false, .unit);
-    entry.type_only = self.forward == .scanning;
     try collectLocals(self, &entry, self.owner.unit.script.statements);
     if (!entry.type_only) for (self.parameters.items) |*param| {
         _ = try resolveGlobal(self, null, param.global, param.span);
@@ -145,34 +235,27 @@ pub fn setGlobalType(self: *Compiler, name: []const u8, kind: Type) void {
 /// uses share the same result, including repeated edges in a dependency DAG.
 pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span) anyerror!?Type {
     const pending = self.global_annotations.getPtr(index) orelse return null;
+    if (self.forward == .scanning) {
+        // Capture the declaration environment once. Even at the declaration
+        // the annotation can refer to another, independent later signature.
+        if (context) |entry| {
+            if (self.forward.scanning.owner.global_annotations.getPtr(index)) |real|
+                real.scope = try entry.type_env.globals(self.build.syntax_allocator);
+        }
+        return null;
+    }
     const name = self.global_names.items[index - self.global_base];
     if (pending.resolving) return self.fail(span, "cyclic type dependency in declaration of '{s}'", .{name});
     pending.resolving = true;
-    const caller = self.enter(self.owner);
-    defer self.environment = caller;
+    const readonly = self.owner.globals.get(name).?.readonly;
+    const caller = self.enterDeclaration(if (readonly) 0 else pending.start);
+    defer caller.restore(self);
     var site: Context = undefined;
     var scope = context;
-    if (!self.owner.globals.get(name).?.readonly and self.first_flow < pending.start) {
-        if (self.forward == .scanning) {
-            // An earlier call can ask for the very declaration we are
-            // seeking. Its provisional signature stays inside the scan.
-            const entry = context orelse {
-                pending.resolving = false;
-                return Type.any;
-            };
-            if (self.forward.scanning.owner.global_annotations.getPtr(index)) |real|
-                real.scope = try entry.type_env.globals(self.build.syntax_allocator);
-        } else if (context == null) {
-            site = try @import("Forward.zig").before(self, pending);
-            scope = &site;
-        }
+    if (context == null and !readonly and self.first_flow < pending.start) {
+        site = try @import("Forward.zig").before(self, pending);
+        scope = &site;
     }
-    const header = self.header;
-    self.header = false;
-    defer self.header = header;
-    const dependency = self.dependency;
-    self.dependency = null;
-    defer self.dependency = dependency;
     const kind = try self.typeOfInContext(scope, pending.annotation);
     setGlobalType(self, name, kind);
     _ = self.global_annotations.remove(index);

@@ -60,13 +60,16 @@ fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding,
 }
 
 fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, span: Span) !void {
-    var binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
+    var binding = try context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
     if (!declaration and binding.local and span.start < binding.symbol.available_after)
         return self.fail(span, "local variable assigned before its declaration", .{});
     if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
     const initial_write = context.entry and !binding.local and !binding.symbol.header_visible and binding.symbol.inferable;
+    // A fixed local type is already portable, except function signatures
+    // interned in the scan's private table.
+    const local_source = declaration and binding.local and (binding.symbol.inferable or binding.symbol.kind.unwrap().functionIndex() != null);
     const track = self.forward == .scanning and context.entry and
-        (initial_write or (declaration and binding.local) or (!declaration and binding.symbol.kind.isOptional()));
+        (initial_write or local_source or (!declaration and binding.mayNarrow(self)));
     var capture: @import("Forward.zig").Capture = .{ .parent = context.capture, .position = span.start };
     if (track) context.capture = &capture;
     defer context.capture = capture.parent;
@@ -76,9 +79,6 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
         } else if (!binding.local and declaration and annotation != null) {
             _ = try symbols.resolveGlobal(self, context, binding.symbol.index, span);
             binding.symbol = self.environment.globals.get(name).?;
-        } else if (!binding.local and !declaration) {
-            const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
-            use.observe(self);
         }
     }
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
@@ -89,7 +89,7 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
         try expressions.compileExpressionWithExpected(self, context, value, expected);
     // The first script write establishes an unannotated global's type.
     // Function bodies and defaults never define their module's bindings.
-    if ((declaration or initial_write) and binding.symbol.inferable) {
+    if ((declaration or initial_write) and annotation == null and binding.symbol.inferable) {
         setBindingType(self, context, &binding, name, actual.kind);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);
@@ -97,7 +97,7 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
         try self.forward.scanning.remember(capture, binding, value, annotation, span.end, declaration or initial_write, actual.kind)
     else
         null;
-    try context.type_env.onAssign(self.build.syntax_allocator, binding, actual.kind, declaration, proof);
+    try context.type_env.onAssign(self, binding, actual.kind, declaration, proof);
 }
 
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
@@ -131,7 +131,7 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
             }
         },
         .mixfix_binding => |binding| {
-            if (binding.target.namespace == null) if (context.resolve(binding.target.name, span)) |value| {
+            if (binding.target.namespace == null) if (try context.resolve(binding.target.name, span)) |value| {
                 try self.require(.function, value.symbol.kind, span);
                 if (value.local and span.start < value.symbol.available_after)
                     return self.fail(span, "mixfix function used before its declaration is complete", .{});
@@ -175,7 +175,7 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
             }
         },
         .list_append => |append| {
-            const binding = context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
+            const binding = try context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
             if (binding.symbol.readonly and binding.module == null) return self.fail(span, "cannot modify readonly parameter '{s}'", .{append.name});
             const list = try context.load(binding, span);
             try self.require(bc.Op.list_append.fixedInput(0), list.kind, span);

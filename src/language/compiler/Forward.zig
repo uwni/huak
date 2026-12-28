@@ -24,7 +24,7 @@ next: usize = 0,
 inferred: std.AutoHashMapUnmanaged(u32, *Write) = .{},
 locals: std.AutoHashMapUnmanaged(usize, *Write) = .{},
 
-/// Accumulate only the bindings actually read by a pending expression.
+/// Accumulate only the lexical bindings used by a pending expression.
 /// A nested expression owns its declarations. Its enclosing writes only
 /// need facts about names defined before their own source ranges.
 pub const Capture = struct {
@@ -39,7 +39,7 @@ pub const Capture = struct {
         narrowing: ??*Proof,
     });
 
-    pub fn read(self: *Capture, context: *Context, binding: symbols.Binding) !void {
+    pub fn bind(self: *Capture, context: *Context, binding: symbols.Binding) !void {
         const key = TypeEnv.keyOf(binding);
         const fact = context.type_env.narrowed.get(key);
         if (!binding.local and fact == null) return;
@@ -68,23 +68,22 @@ const Write = struct {
     inputs: Capture.Inputs,
     state: union(enum) { pending, resolving, resolved: Type } = .pending,
 
-    fn resolve(self: *Write, owner: *Compiler) anyerror!Type {
+    fn resolve(self: *Write, owner: *Compiler, expected: ?Type) anyerror!Type {
         switch (self.state) {
             .pending => self.state = .resolving,
             .resolving => return owner.fail(self.value.span, "cyclic type dependency in assignment", .{}),
             .resolved => |kind| return kind,
         }
-        const caller = owner.enter(owner.owner);
-        defer owner.environment = caller;
+        const caller = owner.enterDeclaration(self.value.span.start);
+        defer caller.restore(owner);
         const scratch = owner.build.syntax_allocator;
         var context = Context.init(owner, true, false, .unit);
-        context.declaration_point = self.value.span.start;
         var inputs = self.inputs.iterator();
         while (inputs.next()) |item| {
             var key = item.key_ptr.*;
             const input = item.value_ptr;
             if (key.local) {
-                const kind = if (input.source) |write| try write.resolve(owner) else input.kind;
+                const kind = if (input.source) |write| try write.resolve(owner, null) else input.kind;
                 key.index = try context.temporary(kind, self.value.span);
                 try context.locals.put(scratch, input.declaration, .{ .kind = kind, .index = key.index });
             }
@@ -93,7 +92,7 @@ const Write = struct {
         const kind = if (self.annotation) |annotation|
             try owner.typeOfInContext(&context, annotation)
         else
-            try @import("specialize.zig").evalTypeOf(owner, &context, self.value);
+            try @import("specialize.zig").evalTypeOf(owner, &context, self.value, expected);
         self.state = .{ .resolved = kind };
         return kind;
     }
@@ -105,11 +104,11 @@ pub const Proof = union(enum) {
     both: struct { left: *Proof, right: *Proof },
     known: bool,
 
-    pub fn resolve(self: *Proof, owner: *Compiler) anyerror!bool {
+    pub fn resolve(self: *Proof, owner: *Compiler, target: Type) anyerror!bool {
         const present = switch (self.*) {
             .known => |ok| return ok,
-            .write => |write| TypeEnv.present(try write.resolve(owner)),
-            .both => |pair| try pair.left.resolve(owner) and try pair.right.resolve(owner),
+            .write => |write| TypeEnv.present(try write.resolve(owner, target)),
+            .both => |pair| try pair.left.resolve(owner, target) and try pair.right.resolve(owner, target),
         };
         self.* = .{ .known = present };
         return present;
@@ -177,7 +176,6 @@ pub fn before(owner: *Compiler, pending: *symbols.GlobalAnnotation) anyerror!Con
         try statements.compileStatements(&flow.compiler, &flow.entry, &.{statement});
     }
     var context = Context.init(owner, true, false, .unit);
-    context.declaration_point = pending.start;
     context.type_env.restore(pending.scope orelse try flow.entry.type_env.globals(flow.build.syntax_allocator));
     return context;
 }
@@ -199,8 +197,14 @@ pub fn remember(self: *Forward, capture: Capture, binding: symbols.Binding, valu
     return proof;
 }
 
-pub fn inferredBefore(self: *Forward, index: u32, point: usize) anyerror!?Type {
-    const init = self.inferred.get(index) orelse return null;
+pub fn availableAfter(self: *Forward, index: u32) usize {
+    const init = self.inferred.get(index) orelse return std.math.maxInt(usize);
+    return init.after;
+}
+
+pub fn inferredBefore(self: *Forward, use: symbols.Dependency, point: usize, mandatory: bool) anyerror!?Type {
+    const init = self.inferred.get(use.index) orelse return null;
     if (init.after > point) return null;
-    return try init.resolve(self.owner);
+    if (self.owner.dependency) |scope| try scope.availability.record(self.build.syntax_allocator, use, init.after, mandatory);
+    return try init.resolve(self.owner, null);
 }

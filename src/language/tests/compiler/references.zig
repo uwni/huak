@@ -41,7 +41,7 @@ test "type queries allocate no persistent literal payloads" {
     compiler.allocator = std.testing.failing_allocator;
     compiler.build.allocator = std.testing.failing_allocator;
     const expr = compiler.environment.unit.script.statements[0].value.expression;
-    const result = try @import("../../compiler/specialize.zig").evalTypeOf(&compiler, null, expr);
+    const result = try @import("../../compiler/specialize.zig").evalTypeOf(&compiler, null, expr, null);
     try equal(bc.Type.text, result);
     try equal(0, compiler.constants.items.len);
 }
@@ -64,7 +64,7 @@ test "expand_block defaults retain payloads only when emitted" {
         compiler.build.allocator = std.testing.failing_allocator;
         const body = compiler.environment.unit.script.statements;
         const specialize = @import("../../compiler/specialize.zig");
-        try equal(bc.Type.int, try specialize.evalTypeOf(&compiler, null, body[1].value.expression));
+        try equal(bc.Type.int, try specialize.evalTypeOf(&compiler, null, body[1].value.expression, null));
         try equal(0, compiler.constants.items.len);
         var context = Context.init(&compiler, false, true, .unit);
         const actual = try expressions.compileExpression(&compiler, &context, body[2].value.expression);

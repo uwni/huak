@@ -121,7 +121,7 @@ fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, input
         } else false;
         if (repeated) continue;
         const read: TypstRead = .{
-            .binding = context.resolve(use.name, use.span) orelse {
+            .binding = try context.resolve(use.name, use.span) orelse {
                 if (block.rebound) continue;
                 return self.fail(use.span, unreadable_typst_value, .{use.name});
             },
@@ -149,7 +149,7 @@ const ShowBase = struct { binding: Binding, taken: usize };
 /// The remaining segments name members of that typ.module.
 pub fn typstShowBase(self: *Compiler, context: *Context, path: []const ast.ExportName, site: Span) !ShowBase {
     const first = path[0];
-    const base: ShowBase = if (context.resolve(first.name, site)) |binding| .{ .binding = binding, .taken = 1 } else found: {
+    const base: ShowBase = if (try context.resolve(first.name, site)) |binding| .{ .binding = binding, .taken = 1 } else found: {
         var module = modules.imported(self, first.name, site) orelse return self.fail(first.span, unreadable_show, .{first.name});
         const unit = self.environment.unit;
         const initializer = unit.resolverAt(site.start).namespaceInitializer(unit.scopeAt(site.start), first.name);

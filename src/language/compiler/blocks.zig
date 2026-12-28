@@ -92,7 +92,7 @@ pub fn compileExpansion(self: *Compiler, context: *Context, invocation: @FieldTy
         .positional_count = layout.positional,
         .defaults = defaults,
         .variadic = if (layout.rest != null) .any else null,
-    }, invocation.args, invocation.argument_names);
+    }, .expansion, invocation.args, invocation.argument_names);
     for (params, 0..) |param, i| {
         const slot = layout.slot(i);
         kinds[slot] = try self.typeOf(param.annotation.?);

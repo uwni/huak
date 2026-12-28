@@ -1,6 +1,5 @@
-//! Call-site monomorphization calls: invoking polymorphic templates,
-//! target-typed instantiation, `.with(...)` partial application on templates,
-//! and mixfix arity checking.
+//! Resolve template parameters for direct calls, target-typed function
+//! values, and partial application with .with(...).
 const std = @import("std");
 const ast = @import("../ast.zig");
 const source = @import("../source.zig");
@@ -16,9 +15,12 @@ const calls = @import("calls.zig");
 const modules = @import("modules.zig");
 const specialize = @import("specialize.zig");
 const defaults = @import("template_defaults.zig");
+const symbols = @import("symbols.zig");
 const ungroup = ast.ungroup;
 
 pub const TemplateParams = struct {
+    script_use: ?symbols.Dependency,
+    availability: symbols.Availability,
     layout: ast.ParameterLayout,
     names: []const []const u8,
     declared_kinds: []const ?Type,
@@ -27,7 +29,11 @@ pub const TemplateParams = struct {
 };
 
 fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: Span) !*const TemplateParams {
-    if (template.parameters) |params| return params;
+    if (template.parameters) |params| {
+        if (params.script_use) |use| try self.visibility.check(self, use);
+        try params.availability.reuse(self);
+        return params;
+    }
     const function = template.statement.value.function;
     if (template.resolving_parameters)
         return self.fail(span, "cyclic type dependency in signature of '{s}'", .{function.name});
@@ -46,9 +52,13 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
     defer self.environment = saved_env;
     // Parameter types are shared by every specialization, independently
     // of the body that made the first request.
-    const dependency = self.dependency;
-    self.dependency = null;
-    defer self.dependency = dependency;
+    var inference: symbols.Inference = .{};
+    inference.begin(self);
+    defer inference.end(self, .signature);
+    const visibility = self.visibility;
+    var script_use: ?symbols.Dependency = null;
+    if (visibility != .header) self.visibility = .{ .template = &script_use };
+    defer self.visibility = visibility;
     for (0..fixed) |slot| {
         const param = layout.at(slot);
         names[slot] = param.name;
@@ -60,8 +70,12 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
         declared_variadic = try self.typeOf(function.params[vi].annotation.?);
     }
 
+    if (inference.waiting) |dep| return dep.unknown(self);
     const params = try syntax.create(TemplateParams);
+    if (script_use) |use| try visibility.check(self, use);
     params.* = .{
+        .script_use = script_use,
+        .availability = inference.availability.asSignature(),
         .layout = layout,
         .names = names,
         .declared_kinds = declared_kinds,
@@ -156,7 +170,7 @@ pub fn compileTemplateCall(
     const instantiated = try specialize.instantiate(self, template_id, slot_types, span);
     const callee = instantiated.descriptor;
     const callee_params = arguments.Parameters.bytecode(callee);
-    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.layout.fixed()], &bound.slots, bound.inputs, callee_params, instantiated, call.name, span);
+    const inputs = try calls.emitMissingAndPermute(self, context, Type, bound.binding.slots[0..info.layout.fixed()], &bound.slots, bound.inputs, callee_params, .{ .specialization = instantiated }, call.name, span);
     const index = try context.immediate(context.code.len, .{ .call = instantiated }, span);
     return context.define(.{ .op = .call, .a = index, .b = inputs.len }, inputs, callee.result, span);
 }
@@ -167,7 +181,7 @@ pub fn resolveTemplateReceiver(self: *Compiler, context: *Context, expr_: *ast.E
     const expr = ungroup(expr_);
     switch (expr.value) {
         .name => |name| {
-            if (context.resolve(name, expr.span) != null) return null;
+            if (context.lookup(name, expr.span) != null) return null;
             const resolved = self.environment.unit.resolverAt(expr.span.start).callable(self.environment.unit.scopeAt(expr.span.start), name);
             if (resolved.shadowed) return null;
             const target = modules.callTarget(self, name, resolved.member) orelse return null;

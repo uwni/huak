@@ -111,7 +111,7 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
 
 /// A name: a binding, a named constant, or a callable target as a function value.
 fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?Type, span: Span) anyerror!Context.Ref {
-    if (context.resolve(name, span)) |binding| return context.load(binding, span);
+    if (try context.resolve(name, span)) |binding| return context.load(binding, span);
     if (modules.imported(self, name, span) != null) return self.fail(span, "module namespace '{s}' is not a readable value", .{name});
     if (namedConstant(name)) |value| return context.constant(value, span);
     const resolved = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), name);

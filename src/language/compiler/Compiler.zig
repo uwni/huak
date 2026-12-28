@@ -37,7 +37,10 @@ functions: std.ArrayList(declarations.Function) = .empty,
 records: std.ArrayList(declarations.Record) = .empty,
 pending_bodies: std.ArrayList(declarations.PendingBody) = .empty,
 dependency: ?*symbols.Inference = null,
-header: bool = false,
+visibility: symbols.Visibility = .script,
+/// A declaration query can enter an inferred body with its own locals and
+/// flow facts. The set of global declarations already available stays put.
+declaration_point: ?usize = null,
 globals_ready: bool = false,
 output: std.ArrayList(bc.Function) = .empty,
 output_locations: std.ArrayList([]bc.Location) = .empty,
@@ -67,6 +70,36 @@ pub fn enter(self: *Compiler, scope: *Environment) *Environment {
     return previous;
 }
 
+/// A script declaration establishes its own type, regardless of the header,
+/// module, or inferred body that requested it. Its dependencies must be
+/// satisfied at this point and do not leak into the requester's scope.
+const Caller = struct {
+    environment: *Environment,
+    point: ?usize,
+    visibility: symbols.Visibility,
+    dependency: ?*symbols.Inference,
+
+    pub fn restore(saved: Caller, compiler: *Compiler) void {
+        compiler.environment = saved.environment;
+        compiler.declaration_point = saved.point;
+        compiler.visibility = saved.visibility;
+        compiler.dependency = saved.dependency;
+    }
+};
+
+pub fn enterDeclaration(self: *Compiler, point: usize) Caller {
+    const saved: Caller = .{
+        .environment = self.enter(self.owner),
+        .point = self.declaration_point,
+        .visibility = self.visibility,
+        .dependency = self.dependency,
+    };
+    self.declaration_point = point;
+    self.visibility = .script;
+    self.dependency = null;
+    return saved;
+}
+
 pub fn fail(self: *Compiler, span: Span, comptime format: []const u8, args: anytype) error{LanguageError} {
     const detail = Diagnostic.set(self.diagnostic, span, format, args);
     detail.setSource(self.environment.unit.name, self.environment.unit.source_text);
@@ -84,6 +117,14 @@ pub fn typeOf(self: *Compiler, annotation: ast.Annotation) anyerror!Type {
 }
 
 pub fn typeOfInContext(self: *Compiler, context: ?*Context, annotation: ast.Annotation) anyerror!Type {
+    if (self.forward == .scanning and annotation.value == .type_of) {
+        // A scan records lexical inputs and control flow only. Optionality
+        // and type validity belong to the query at the declaration point.
+        if (context) |ctx| if (ctx.capture != null) {
+            _ = try specialize.evalTypeOf(self, ctx, annotation.value.type_of, null);
+        };
+        return .any;
+    }
     const base = try baseTypeOf(self, context, annotation);
     if (!annotation.optional) return base;
     if (base.optionalOf()) |opt| return opt;
@@ -94,7 +135,7 @@ pub fn typeOfInContext(self: *Compiler, context: ?*Context, annotation: ast.Anno
 fn baseTypeOf(self: *Compiler, context: ?*Context, annotation: ast.Annotation) anyerror!Type {
     switch (annotation.value) {
         .inferred => return self.fail(annotation.span, "'_' is only valid as an inferred function return type", .{}),
-        .type_of => |expr| return specialize.evalTypeOf(self, context, expr),
+        .type_of => |expr| return specialize.evalTypeOf(self, context, expr, null),
         .function => |sig_ann| {
             const syntax = self.build.syntax_allocator;
             var fixed_count: usize = 0;

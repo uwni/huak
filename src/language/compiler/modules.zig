@@ -45,7 +45,7 @@ pub fn moduleInitializer(self: *const Compiler, expression: *ast.Expr) ?u32 {
 
 pub fn defaultNamespace(self: *const Compiler, context: *Context, name: []const u8, span: Span) ?builtin.Namespace {
     const native = builtin.Namespace.parse(name) orelse return null;
-    return if (self.environment.unit.resolverAt(span.start).readable(self.environment.unit.scopeAt(span.start), name) == null and context.resolve(name, span) == null) native else null;
+    return if (self.environment.unit.resolverAt(span.start).readable(self.environment.unit.scopeAt(span.start), name) == null and context.lookup(name, span) == null) native else null;
 }
 
 fn prelude(self: *const Compiler, name: []const u8) ?builtin.Signature {

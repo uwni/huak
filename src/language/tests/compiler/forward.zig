@@ -24,6 +24,77 @@ const narrowed = "x:int? := none; x=1; y:type(x):=2; ";
 const watch = "fn watch(v:type(y)) -> type(v); v; end; ";
 const early = "if false then watch(1) end; ";
 
+test "declaration points remain visible through inferred calls and function values" {
+    const prefix = "param p:type(y)=2; ";
+    const use = "x:=1; y:type(read()):=2; answer:int:=p+y";
+    const cases = [_][]const u8{
+        prefix ++ "fn read()->_; x; end; " ++ use,
+        prefix ++ "fn source()->_; x; end; fn read()->_; source(); end; " ++ use,
+        prefix ++ "fn source(v)->_; x; end; fn read()->_; source(1); end; " ++ use,
+        prefix ++ "fn read(v)->_; x; end; x:=1; y:type(read(1)):=2; answer:int:=p+y",
+        prefix ++ "fn source()->_; x; end; fn read()->_; f:=source; f(); end; " ++ use,
+        prefix ++ "fn read()->_; x; end; x:=1; f:=read; y:type(f()):=2; answer:int:=p+y",
+        prefix ++ "fn read()->_; x; end; x:=1; r:=read(); y:type(r):=2; answer:int:=p+y",
+        prefix ++ "fn read(a=x)->_; a; end; " ++ use,
+        prefix ++ "fn read()->_; x; end; x:type(z):=1; y:type(read()):=2; z:type(0):=1; answer:int:=p+y",
+        "fn read()->_; x; end; if false then read() end; " ++ watch ++ early ++ "x:=1; y:type(read()):=2; answer:int:=watch(y)+2",
+        "fn read(a)->_; x; end; if false then read(0) end; " ++ watch ++ early ++ "x:=1; y:type(read(1)):=2; answer:int:=watch(y)+2",
+    };
+    for (modes) |optimize| for (cases) |input| {
+        var program = try compile(input, .{ .optimize = optimize });
+        defer program.deinit();
+        try t.expectEqual(bc.Type.int, global(&program, "y"));
+        try expectAnswer(&program, 4);
+    };
+}
+
+test "a pending assignment target can narrow only after its declaration type resolves" {
+    const cases = [_][]const u8{
+        "x:type(z)? := none; x=1; y:type(x):=2; z:type(0):=1; ",
+        "seed:int? := none; x:type(z):=none; x=1; y:type(x):=2; z:type(seed):=none; ",
+        "seed:int? := none; x:type(z):=none; while x==none do x=1 end; y:type(x):=2; z:type(seed):=none; ",
+        "seed:int? := none; fn get()->type(z); none; end; x:=get(); x=1; y:type(x):=2; z:type(seed):=none; ",
+        "seed:int? := none; x:type(z):=none; if true then x=1 else x=2 end; y:type(x):=2; z:type(seed):=none; ",
+    };
+    for (modes) |optimize| for ([_][]const u8{ "", early, "param p:type(y)=1; " }) |prefix| for (cases) |body| {
+        const input = try std.mem.concat(t.allocator, u8, &.{ watch, prefix, body, "answer:int:=watch(y)" });
+        defer t.allocator.free(input);
+        var program = try compile(input, .{ .optimize = optimize });
+        defer program.deinit();
+        try t.expect(global(&program, "x").isOptional());
+        try t.expectEqual(bc.Type.int, global(&program, "y"));
+        try expectAnswer(&program, 2);
+    };
+}
+
+test "a forward assignment or argument specializes function values at the real target type" {
+    const prefix = "param p:type(y)=2; fn id(a)->_; a; end; fn typed(a:int)->int; a; end; ";
+    const cases = [_][]const u8{
+        prefix ++ "x:type(z):=id; y:type(x(1)):=2; z:type(typed):=typed; answer:int:=y",
+        prefix ++ "x:type(z)? :=none; x=id; y:type(x(1)):=2; z:type(typed):=typed; answer:int:=y",
+        prefix ++ "fn apply(f:type(typed))->int; f(1); end; x:=apply(id); y:type(x):=2; answer:int:=y",
+        prefix ++ "fn apply(f:type(typed),z)->int; f(z); end; x:=apply(id,1); y:type(x):=2; answer:int:=y",
+        prefix ++ "x:int? :=none; if true then f:type(typed):=id; x=f(1) else x=2 end; y:type(x):=2; answer:int:=y",
+    };
+    for (modes) |optimize| for (cases) |input| {
+        var program = try compile(input, .{ .optimize = optimize });
+        defer program.deinit();
+        try t.expectEqual(bc.Type.int, global(&program, "y"));
+        try expectAnswer(&program, 2);
+    };
+}
+
+test "a type query preserves lexical bindings even when an outer local is only assigned" {
+    const prefix = "param p:type(y)=1; if true then r:=3; x=block ";
+    const suffix = "; 1 end end; x:=1; y:type(x):=2; answer:=p+y";
+    for (modes) |optimize| for ([_][]const u8{ prefix ++ "r=1" ++ suffix, prefix ++ "r=r+1" ++ suffix }) |input| {
+        var program = try compile(input, .{ .optimize = optimize });
+        defer program.deinit();
+        try t.expectEqual(bc.Type.int, global(&program, "y"));
+        try expectAnswer(&program, 3);
+    };
+}
+
 test "early calls, function values and notations see the declaration's narrowed type" {
     const same = "answer:int:=watch(y)";
     const next = "fn watch(v:type(y))->int; v+1; end; answer:=watch(y)";
@@ -65,6 +136,11 @@ test "independent later signatures contribute to the same flow proof on every su
         "r:=infer(1); x=r",
         "x=via(infer(1))",
         "if true then r:=via(1); x=r else x=1 end",
+        "if true then r:=3; x=block r=1; via(1) end else x=2 end",
+        "if true then r:=3; x=block r=r+1; via(1) end else x=2 end",
+        "if true then r:=3; s:type(r):=via(1); x=s else x=2 end",
+        "if true then r:type(z)? := none; r=1; x=r else x=1 end",
+        "if true then r:type(z)? := none; r=1; t:type(r):=1; x=t else x=1 end",
         "if true then r:=via(1); x=r else r:=fixed(1); x=r end",
         "if true then r:=via(1); if false then x=r else t:=r; x=t end else x=infer(1) end",
         comptime blk: {
@@ -93,6 +169,11 @@ test "forward types preserve assignment and call diagnostics, declaration cycles
         .{ .input = watch ++ early ++ narrowed ++ bad, .message = message, .at = "none" },
         .{ .input = watch ++ "if false then watch(none) end; " ++ narrowed, .message = message, .at = "none" },
         .{ .input = watch ++ early ++ "y:type(x):=2; x:=1", .message = "cannot take type(...) of 'x'", .at = "x" },
+        .{ .input = "param p:type(y)=2; fn read()->_; x; end; y:type(read()):=2; x:=1", .message = "cannot take type(...) of 'x'", .at = "x" },
+        .{ .input = "param p:type(y)=2; fn read(a)->_; x; end; y:type(read(1)):=2; x:=1", .message = "cannot take type(...) of 'x'", .at = "x" },
+        .{ .input = "param p:type(y)=2; fn read()->_; x; end; x:int? :=none; x=1; y:type(read()):=2", .message = "command-line parameters support", .at = "type(y)" },
+        .{ .input = "param p:type(y)=2; fn empty(); end; x:int? :=none; x=1; empty(); y:type(x):=2", .message = "command-line parameters support", .at = "type(y)" },
+        .{ .input = watch ++ early ++ "x:type(z)? :=none; x=1; y:type(x):=2; z:any:=1", .message = "type 'any' cannot be optional", .at = "type(z)?" },
         .{ .input = watch ++ early ++ "x:int? := none; x=1; y:type(watch(1)):=2", .message = "cyclic type dependency", .at = "watch(1)" },
         .{ .input = watch ++ early ++ "x:int? := none; x=watch(1); y:type(x):=2", .message = "cyclic type dependency", .at = "watch(1)" },
         .{ .input = watch ++ early ++ "x:int? := none; d:any:=1; x=d; y:type(x):=2; answer:int:=watch(y)", .message = "expected int, found int?", .at = "watch(y)" },
@@ -111,6 +192,65 @@ test "forward types preserve assignment and call diagnostics, declaration cycles
         try t.expectError(error.LanguageError, compiler.check(t.allocator, case.input, "cycle.huak", options, &checked));
         try t.expectEqualStrings(d.text(), checked.?.text());
         try t.expectEqualDeep(d.span, checked.?.span);
+    };
+}
+
+test "template parameter visibility is independent of the first use" {
+    const script = "x:=1; fn f(a,b:type(x))->type(b); b; end; ";
+    const header = "fn g(w:type(f(1,2)))->int; w; end; answer:=g(2)";
+    const good = [_][]const u8{
+        script ++ "answer:=f(1,2)",
+        "x:int:=1; fn f(a,b:type(x))->type(b); b; end; temp:=f(1,2); " ++ header,
+    };
+    const bad = [_][]const u8{
+        script ++ header,
+        script ++ "temp:=f(1,2); " ++ header,
+        script ++ "if false then f(1,2) end; " ++ header,
+        script ++ "v:=f.with(1); " ++ header,
+        script ++ "v:fn(int,int)->int:=f; " ++ header,
+        script ++ "fn h(a,b:type(f(1,2)))->int; b; end; temp:=h(1,2); fn g(w:type(h(1,2)))->int; w; end; answer:=g(2)",
+    };
+    for (modes) |optimize| {
+        for (good) |input| {
+            var program = try compile(input, .{ .optimize = optimize });
+            defer program.deinit();
+            try expectAnswer(&program, 2);
+        }
+        for (bad) |input| {
+            var diagnostic: ?compiler.Diagnostic = null;
+            const options: compiler.CompileOptions = .{ .optimize = optimize };
+            try t.expectError(error.LanguageError, compiler.compile(t.allocator, input, "header.huak", options, &diagnostic));
+            const d = diagnostic.?;
+            errdefer std.debug.print("{s} at {d} in {s}\n", .{ d.text(), d.span.start, input });
+            try t.expect(std.mem.startsWith(u8, d.text(), "cannot take type(...) of 'x'"));
+            try t.expectEqualStrings("x", input[d.span.start..d.span.end]);
+        }
+    }
+}
+
+test "a later declaration cannot lend an early query its inferred globals" {
+    const ordinary = "fn read()->_; x; end; ";
+    const cases = [_][]const u8{
+        ordinary ++ "z:type(read()):=1; x:=1; y:type(read()):=2",
+        ordinary ++ "fn h(v:type(read()))->int; v; end; if false then h(2) end; x:=1; y:type(h(2)):=2",
+        ordinary ++ "struct Box(v:type(read())) end; if false then Box(2) end; x:=1; y:type(Box(2).v):=2",
+        ordinary ++ "fn f(a=read())->type(a); a; end; if false then f() end; x:=1; y:type(f()):=2",
+        "fn f(a=x)->type(a); a; end; if false then f() end; x:=1; y:type(f()):=2",
+        "fn f(a)->type(x); a; end; if false then f(1) end; x:=1; y:type(f(1)):=2",
+        "fn f(a)->_; x; end; fn g(a)->_; f(a)+f(a); end; z:type(g(1)):=1; x:=1; y:type(g(1)):=2",
+        "fn f(a,b:type(x))->type(b); b; end; if false then f(1,2) end; x:=1; y:type(f(1,2)):=2",
+        "fn f(a,b:type(z),c:type(x))->type(b); b; end; z:=1; if false then f(1,2,3) end; x:=1; y:type(f(1,2,3)):=2",
+    };
+    for (modes) |optimize| for ([_][]const u8{ "", "param p:type(y)=2; " }) |prefix| for (cases) |body| {
+        const input = try std.mem.concat(t.allocator, u8, &.{ prefix, body });
+        defer t.allocator.free(input);
+        var diagnostic: ?compiler.Diagnostic = null;
+        const options: compiler.CompileOptions = .{ .optimize = optimize };
+        errdefer std.debug.print("query in {s}\n", .{input});
+        try t.expectError(error.LanguageError, compiler.compile(t.allocator, input, "late.huak", options, &diagnostic));
+        const d = diagnostic.?;
+        try t.expect(std.mem.startsWith(u8, d.text(), "cannot take type(...) of 'x'"));
+        try t.expectEqualStrings("x", input[d.span.start..d.span.end]);
     };
 }
 

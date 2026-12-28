@@ -33,7 +33,6 @@ result: Type,
 infer_result: bool = false,
 inferred_result: ?Type = null,
 type_only: bool = false,
-declaration_point: ?usize = null,
 capture: ?*@import("Forward.zig").Capture = null,
 pending: ?*Pool = null,
 require_known_globals: bool = false,
@@ -48,7 +47,7 @@ insertion: ?*Expansion = null,
 typst_reads: std.ArrayList(TypstRead) = .empty,
 
 pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) Context {
-    return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result };
+    return .{ .compiler = compiler, .entry = entry, .allow_return = allow_return, .result = result, .type_only = compiler.forward == .scanning };
 }
 
 /// The slot holds the value observed at this definition, even if a later
@@ -258,7 +257,37 @@ pub fn stringLiteral(self: *Context, text: []const u8, span: Span) !Ref {
     return self.constant(.{ .string = value }, span);
 }
 
-pub fn resolve(self: *Context, name: []const u8, span: Span) ?Binding {
+/// Resolve every lexical use, including an assignment target, against the
+/// same declaration. Re-entering an inferred body only inherits which
+/// globals were declared, never the caller's narrowed view of those globals.
+pub fn resolve(self: *Context, name: []const u8, span: Span) anyerror!?Binding {
+    var binding = self.lookup(name, span) orelse return null;
+    if (self.capture) |capture| try capture.bind(self, binding);
+    const compiler = self.compiler;
+    if (binding.local or compiler.forward == .scanning) return binding;
+    const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
+    if (self.type_only and !binding.symbol.header_visible) try compiler.visibility.check(compiler, use);
+    if (!binding.symbol.inferable) return binding;
+    const required = self.type_only or self.require_known_globals;
+    if (required or compiler.declaration_point != null) {
+        const kind = if (binding.symbol.header_visible)
+            try symbols.resolveGlobal(compiler, null, use.index, span)
+        else if (compiler.forward == .active and compiler.declaration_point != null)
+            try compiler.forward.active.inferredBefore(use, compiler.declaration_point.?, required)
+        else
+            null;
+        if (kind) |known| {
+            binding.symbol.kind = known;
+            binding.symbol.inferable = false;
+            return binding;
+        }
+        if (required) return use.unknown(compiler);
+    }
+    use.observe(compiler);
+    return binding;
+}
+
+pub fn lookup(self: *Context, name: []const u8, span: Span) ?Binding {
     const compiler = self.compiler;
     const unit = compiler.environment.unit;
     const readable_ = unit.resolverAt(span.start).readable(unit.scopeAt(span.start), name);
@@ -314,26 +343,10 @@ pub fn temporary(self: *Context, kind: Type, span: Span) !u32 {
     return index;
 }
 pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
-    if (self.capture) |capture| try capture.read(self, binding);
     if (binding.local and span.start < binding.symbol.available_after)
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);
-    var resolved = binding;
-    if (!binding.local) {
-        const compiler = self.compiler;
-        const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
-        if (self.type_only and compiler.header and !binding.symbol.header_visible and use.index >= compiler.global_base) return use.unknown(compiler);
-        if (binding.symbol.inferable) {
-            if ((self.type_only and !self.entry) or self.require_known_globals) {
-                const kind = if (!binding.symbol.header_visible and self.declaration_point != null)
-                    try compiler.forward.active.inferredBefore(use.index, self.declaration_point.?)
-                else
-                    try symbols.resolveGlobal(compiler, null, use.index, span);
-                resolved.symbol.kind = kind orelse return use.unknown(compiler);
-            } else use.observe(compiler);
-        }
-    }
-    return self.read(if (binding.local) .local else .global, binding.symbol.index, try self.type_env.typeOf(self.compiler, resolved), span);
+    return self.read(if (binding.local) .local else .global, binding.symbol.index, try self.type_env.typeOf(self.compiler, binding), span);
 }
 pub fn checkImport(self: *Context, module: u32, initializer: ?u32, span: Span) !void {
     if (initializer) |owner| if (owner != module) {

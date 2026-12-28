@@ -50,6 +50,15 @@ pub fn supplyError(
     };
 }
 
+/// A declaration owns its literals for the lifetime of the program. An
+/// expansion creates literals in the caller. A template retains its defaults
+/// when the selected specialization is first published.
+const Defaults = union(enum) {
+    declaration,
+    expansion,
+    specialization: *@import("specialize.zig").Specialization,
+};
+
 /// Extend the supplied window with defaults and permute to parameter order.
 pub fn emitMissingAndPermute(
     self: *Compiler,
@@ -59,7 +68,7 @@ pub fn emitMissingAndPermute(
     slots: *std.ArrayList(u32),
     supplied: Context.Window,
     parameters: arguments.Parameters,
-    generated: ?*@import("specialize.zig").Specialization,
+    defaults: Defaults,
     callee_name: []const u8,
     span: Span,
 ) !Context.Window {
@@ -68,16 +77,19 @@ pub fn emitMissingAndPermute(
         if (slot != .empty) continue;
         const value = switch (parameters.missing(index)) {
             .call => |callee| blk: {
-                const target = if (generated) |instance| try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = callee } }, span) else callee;
+                const target = switch (defaults) {
+                    .specialization => |instance| try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = callee } }, span),
+                    .declaration => callee,
+                    .expansion => unreachable,
+                };
                 break :blk try context.define(.{ .op = .call, .a = target }, context.window(), parameters.kind(index), span);
             },
             .constant => |default| blk: {
-                // A concrete declaration already owns the literal. A
-                // specialization retains its own when it is published.
-                const k = try context.immediate(context.code.len, if (generated) |instance|
-                    .{ .default = .{ .callee = instance, .slot = try self.narrow(index, span) } }
-                else
-                    .{ .constant = default }, span);
+                const k = switch (defaults) {
+                    .declaration => try context.immediate(context.code.len, .{ .constant = default }, span),
+                    .expansion => try context.addConstant(default, span),
+                    .specialization => |instance| try context.immediate(context.code.len, .{ .default = .{ .callee = instance, .slot = try self.narrow(index, span) } }, span),
+                };
                 break :blk try context.read(.constant, k, default.valueType(), span);
             },
             .omitted => try context.constant(.omitted, span),
@@ -151,7 +163,7 @@ fn compileRecordCall(self: *Compiler, context: *Context, index: u32, call: @Fiel
 fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@FieldType(ast.Expr, "value"), "call"), skip: usize, parameters: arguments.Parameters, refinement: ?*inference.Result, span: Span) anyerror!Context.Window {
     const args = call.args[skip..];
     const labels = if (call.argument_names.len == 0) &.{} else call.argument_names[skip..];
-    var order = try ArgumentOrder.init(self, parameters, args, labels);
+    var order = try ArgumentOrder.init(self, parameters, .declaration, args, labels);
     return order.compile(self, context, call.name, args, refinement, span);
 }
 
@@ -159,12 +171,13 @@ fn compileBoundArguments(self: *Compiler, context: *Context, call: @FieldType(@F
 /// need program storage. Report a bad label only after evaluating its prefix.
 pub const ArgumentOrder = struct {
     binding: arguments.Binding(void),
+    defaults: Defaults,
     slots: std.ArrayList(u32) = .empty,
     failure: ?struct { err: SupplyError, label: ?[]const u8 } = null,
 
-    pub fn init(compiler: *Compiler, parameters: arguments.Parameters, args: []const *ast.Expr, labels: []const ?[]const u8) !ArgumentOrder {
+    pub fn init(compiler: *Compiler, parameters: arguments.Parameters, defaults: Defaults, args: []const *ast.Expr, labels: []const ?[]const u8) !ArgumentOrder {
         const syntax = compiler.build.syntax_allocator;
-        var order: ArgumentOrder = .{ .binding = try .init(syntax, parameters, &.{}, args.len, labels) };
+        var order: ArgumentOrder = .{ .binding = try .init(syntax, parameters, &.{}, args.len, labels), .defaults = defaults };
         for (args, 0..) |argument, i| {
             const label = if (labels.len == 0) null else labels[i];
             const slot = order.binding.supply(label, {}) catch |err| {
@@ -187,7 +200,7 @@ pub const ArgumentOrder = struct {
             inputs.append(value);
         }
         if (order.failure) |bad| return supplyError(compiler, bad.err, bad.label, name, args[order.slots.items.len].span);
-        return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, null, name, span);
+        return emitMissingAndPermute(compiler, context, void, binding.slots[0..binding.count], &order.slots, inputs, binding.params, order.defaults, name, span);
     }
 };
 
@@ -224,7 +237,7 @@ pub fn compileCallExpression(self: *Compiler, context: *Context, call: @FieldTyp
         return compileResolvedCall(self, context, .{ .module = module_index, .initializer = modules.moduleInitializer(self, call.args[0]), .target = exposed.target }, call, 1, span);
     };
     const scoped_call = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), call.name);
-    if (context.resolve(call.name, span)) |binding| {
+    if (try context.resolve(call.name, span)) |binding| {
         const callee = try context.load(binding, span);
         if (!callee.kind.isCallable() and !callee.kind.is(.any)) return self.fail(span, "binding '{s}' is not callable", .{call.name});
         return function_values.callFunctionValue(self, context, callee, call, 0, span);

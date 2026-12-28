@@ -12,6 +12,7 @@ const specialize = @import("specialize.zig");
 const declarations = @import("declarations.zig");
 const function_types = @import("../function_types.zig");
 const evaluation = @import("evaluation.zig");
+const symbols = @import("symbols.zig");
 
 pub const Expression = struct {
     body: Context.Body,
@@ -66,13 +67,19 @@ pub const Defaults = union(enum) {
 pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Span) anyerror![]const ?*Candidate {
     const f = template.statement.value.function;
     switch (template.defaults) {
-        .resolved => |items| return items,
+        .resolved => |items| {
+            try template.default_availability.reuse(compiler);
+            return items;
+        },
         .resolving => return compiler.fail(span, "cyclic type dependency in defaults of '{s}'", .{f.name}),
         .pending => template.defaults = .resolving,
     }
     const saved = compiler.enter(compiler.build.environments[template.module]);
     defer compiler.environment = saved;
     const syntax = compiler.build.syntax_allocator;
+    var inference: symbols.Inference = .{};
+    inference.begin(compiler);
+    defer inference.end(compiler, .signature);
     const info = template.parameters.?;
     var items: []?*Candidate = &.{};
     for (f.params, 0..) |param, i| {
@@ -98,6 +105,7 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
         }
         items[slot] = candidate;
     }
+    template.default_availability = inference.availability.asSignature();
     template.defaults = .{ .resolved = items };
     return items;
 }

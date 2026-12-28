@@ -27,6 +27,7 @@ pub const Specialization = struct {
     key: []const Type,
     template: u32,
     descriptor: bc.Function,
+    availability: symbols.Availability = .{},
     signature: union(enum) { resolving, inferring, waiting: symbols.Dependency, resolved } = .resolving,
     index: ?u32 = null,
     body: ?Context.Body = null,
@@ -67,12 +68,13 @@ pub const Template = struct {
     parameters: ?*const @import("template_calls.zig").TemplateParams = null,
     resolving_parameters: bool = false,
     defaults: defaults.Defaults = .pending,
+    default_availability: symbols.Availability = .{},
     specializations: std.ArrayList(*Specialization) = .empty,
 };
 
 /// Evaluate the static type of `expr` without emitting bytecode. A nested
 /// specialization can finish inference here and wait for a real caller.
-pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror!Type {
+pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr, expected: ?Type) anyerror!Type {
     var query: symbols.Inference = .{};
     query.begin(self);
     defer query.end(self, .dependent);
@@ -81,7 +83,6 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     scratch.block_depth = 1;
     if (context) |ctx| {
         scratch.expansion = ctx.expansion;
-        scratch.declaration_point = ctx.declaration_point;
         scratch.capture = ctx.capture;
         scratch.locals = try ctx.locals.clone(self.build.syntax_allocator);
         try scratch.local_types.appendSlice(self.build.syntax_allocator, ctx.local_types.items);
@@ -89,10 +90,10 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     }
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
-    const value = try expressions.compileExpression(self, &scratch, expr);
+    const value = try expressions.compileExpressionWithExpected(self, &scratch, expr, expected);
     // A provisional result can stay inside a body which will be retried.
     // Never intern it as the type of a permanent declaration.
-    if (query.parent == null or self.header) {
+    if (query.parent == null or self.visibility == .header) {
         if (query.waiting) |dep| return dep.unknown(self);
     }
     return value.kind;
@@ -109,7 +110,7 @@ pub fn compileDefaultBody(
 ) anyerror!struct { body: Context.Body, kind: Type, deferred: bool } {
     var inference: symbols.Inference = .{};
     inference.begin(self);
-    defer inference.end(self, .independent);
+    defer inference.end(self, if (kind == null) .signature else .independent);
     var context = Context.init(self, false, false, kind orelse .any);
     context.pending = pool;
     context.require_known_globals = kind == null;
@@ -200,6 +201,8 @@ pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, 
 
     for (template.specializations.items) |spec| {
         if (!sameKey(spec.key, slot_types)) continue;
+        try template.default_availability.reuse(self);
+        try spec.availability.reuse(self);
         return switch (spec.signature) {
             .resolved => spec,
             .waiting => |dep| blk: {
@@ -261,12 +264,12 @@ fn lowerInstance(self: *Compiler, instance: *Specialization, call_span: Span) an
         return self.fail(call_span, "polymorphic instantiation depth exceeds {d} for '{s}'", .{ max_instantiation_depth, function.name });
 
     const saved_env = self.enter(self.build.environments[template.module]);
-    const header = self.header;
-    self.header = false;
+    const visibility = self.visibility;
+    self.visibility = .script;
     self.instantiation_depth += 1;
     defer {
         self.environment = saved_env;
-        self.header = header;
+        self.visibility = visibility;
         self.instantiation_depth -= 1;
     }
 
@@ -279,8 +282,7 @@ fn lowerInstance(self: *Compiler, instance: *Specialization, call_span: Span) an
     // Declare parameter locals before resolving `-> type(expr)` so parameters are in scope.
     var inference: symbols.Inference = .{};
     inference.begin(self);
-    var stable_result = false;
-    defer inference.end(self, if (stable_result) .independent else .dependent);
+    defer inference.end(self, .dependent);
     var context = Context.init(self, false, true, .unit);
     context.pending = &instance.pool;
     try declarations.declareParameters(self, &context, template.parameters.?.layout, instance.descriptor.parameters);
@@ -290,7 +292,14 @@ fn lowerInstance(self: *Compiler, instance: *Specialization, call_span: Span) an
         else => try self.typeOfInContext(&context, ann),
     } else Type.unit;
     if (known_result) |res| instance.descriptor.result = res;
-    stable_result = known_result != null and inference.waiting == null;
+    const stable_result = known_result != null and inference.waiting == null;
+    // A declared result depends on its own type expression. Only an
+    // inferred result also inherits the demands of the body below.
+    const contract = inference;
+    defer if (stable_result) {
+        inference = contract;
+    };
+    instance.availability = contract.availability;
     instance.signature = if (known_result != null) .resolved else .inferring;
 
     instance.descriptor.result = try compileFunctionBody(self, &context, statement, known_result);
@@ -302,6 +311,7 @@ fn lowerInstance(self: *Compiler, instance: *Specialization, call_span: Span) an
         return;
     }
     instance.body = context.finish();
+    if (!stable_result) instance.availability = inference.availability;
     instance.signature = .resolved;
     if (instance.index) |index| self.output.items[index - self.function_base].result = instance.descriptor.result;
 }

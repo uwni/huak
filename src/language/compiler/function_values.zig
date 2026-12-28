@@ -16,6 +16,9 @@ const template_calls = @import("template_calls.zig");
 const CallTarget = modules.CallTarget;
 
 pub fn functionValue(self: *Compiler, context: *Context, target: CallTarget, expected: ?Type, span: Span) anyerror!Context.Ref {
+    // Taking a function value has no effects. A flow scan cannot choose a
+    // specialization until its target signature is resolved by the query.
+    if (self.forward == .scanning) return context.read(.constant, 0, .any, span);
     switch (target) {
         .function => |index| {
             const function = try declarations.function(self, index, span);

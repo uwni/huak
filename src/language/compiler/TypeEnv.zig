@@ -46,7 +46,7 @@ pub fn typeOf(self: *const TypeEnv, compiler: *Compiler, binding: Binding) !Type
     const proof = self.narrowed.get(keyOf(binding)) orelse return kind;
     if (proof) |pending| {
         if (compiler.forward == .scanning) return Type.any;
-        if (!try pending.resolve(compiler)) return kind;
+        if (!try pending.resolve(compiler, kind)) return kind;
     }
     return kind.unwrap();
 }
@@ -80,10 +80,11 @@ pub fn present(actual: Type) bool {
 /// Declarations (`x: T? := v`) preserve the explicit optional annotation;
 /// reassignments (`x = v`) narrow when given a non-optional non-none value
 /// and widen back to `T?` otherwise.
-pub fn onAssign(self: *TypeEnv, allocator: std.mem.Allocator, binding: Binding, actual: Type, is_declaration: bool, proof: ?*Proof) !void {
+pub fn onAssign(self: *TypeEnv, compiler: *Compiler, binding: Binding, actual: Type, is_declaration: bool, proof: ?*Proof) !void {
     if (is_declaration) return;
+    const allocator = compiler.build.syntax_allocator;
     const key = keyOf(binding);
-    if (!binding.symbol.kind.isOptional()) {
+    if (!binding.mayNarrow(compiler)) {
         _ = self.narrowed.remove(key);
         return;
     }
@@ -129,7 +130,7 @@ const InvalidationVisitor = struct {
         switch (node) {
             .statement => |stmt| switch (stmt.value) {
                 .assignment => |assignment| if (!assignment.declaration) {
-                    if (v.ctx.resolve(assignment.name, stmt.span)) |binding| {
+                    if (v.ctx.lookup(assignment.name, stmt.span)) |binding| {
                         _ = v.env.narrowed.remove(keyOf(binding));
                     }
                 },
@@ -176,9 +177,9 @@ pub fn extractFacts(compiler: *Compiler, context: *Context, expression_: *ast.Ex
                 const left = ungroup(binary_.left);
                 const right = ungroup(binary_.right);
                 const candidate = if (left.value == .name and right.value == .none) left else if (right.value == .name and left.value == .none) right else return .{};
-                const binding = context.resolve(candidate.value.name, candidate.span) orelse return .{};
+                const binding = try context.resolve(candidate.value.name, candidate.span) orelse return .{};
                 if (binding.local and candidate.span.start < binding.symbol.available_after) return .{};
-                if (!binding.symbol.kind.isOptional()) return .{};
+                if (!binding.mayNarrow(compiler)) return .{};
                 const items = try alloc.dupe(Key, &.{keyOf(binding)});
                 return if (binary_.op == .not_equal) .{ .when_true = items } else .{ .when_false = items };
             },

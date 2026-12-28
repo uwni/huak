@@ -37,6 +37,33 @@ test "parameter defaults infer supported types without changing explicit annotat
     }
 }
 
+test "expansion literals survive syntax storage in direct and pending bodies" {
+    const definitions =
+        \\expand_block wrap(data:dict={"key":["default"]}); ...; data; end
+        \\expand_block word(data:string="text"); ...; data; end
+        \\
+    ;
+    const bodies = [_][]const u8{
+        "result:=wrap() do end; text:=word() do end",
+        "fn f()->_; wrap() do end; end; fn g()->_; word() do end; end; result:=f(); text:=g()",
+        "fn f(x:int)->dict; wrap() do end; end; fn g(x:int)->string; word() do end; end; result:=f(1); text:=g(1)",
+        "fn f(x)->dict; wrap() do end; end; fn g(x)->string; word() do end; end; result:=f(1); text:=g(1)",
+    };
+    for ([_]bool{ false, true }) |optimize| for (bodies) |body| {
+        const input = try std.mem.concat(std.testing.allocator, u8, &.{ definitions, body });
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "wrap.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        const result = vm.getGlobal("result").?.dict.entries.get("key").?.list.get(0);
+        try std.testing.expectEqualStrings("default", result.string);
+        try std.testing.expectEqualStrings("text", vm.getGlobal("text").?.string);
+    };
+}
+
 test "deferred calls share their declaration's immutable defaults" {
     const input =
         \\fn pick(a:list=[1,2,3]; k:int=0) -> list; a; end
