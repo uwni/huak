@@ -33,6 +33,20 @@ test "collection counts include reachable endpoints without signed or target-wid
     try t.expectEqual(std.math.cast(usize, @as(u64, 1) << 32), count(0, std.math.maxInt(u32), 1));
 }
 
+test "len checks the signed range of zero-sized list columns" {
+    if (@bitSizeOf(usize) < 64) return error.SkipZigTest;
+    const source = "a:=[none]; for i in 1:62 do a+=a end; fit:=len(a); a+=a; result:=len(a)";
+    for ([_]bool{ false, true }) |optimize| {
+        var p = try compile(source, optimize);
+        defer p.deinit();
+        var vm = try Machine.init(t.allocator, &p, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(@as(i64, 1) << 62, vm.getGlobal("fit").?.int);
+        try t.expectEqualStrings("list length exceeds the index range", vm.failure.?.text());
+    }
+}
+
 test "collection hints size a single comprehension from the first real tag and private iterator" {
     const input =
         \\param n:int=3

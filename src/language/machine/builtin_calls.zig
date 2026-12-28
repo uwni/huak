@@ -10,6 +10,7 @@ const validation = @import("validation.zig");
 const failures = @import("failures.zig");
 const templates = @import("templates.zig");
 const aggregates = @import("aggregates.zig");
+const lists = @import("lists.zig");
 const testing = @import("../tests/machine/testing.zig");
 const Error = Machine.Error;
 const ins = testing.ins;
@@ -133,7 +134,7 @@ fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value
         .panic => return failures.report(self, builtin.arguments(.panic, args).message.string, "panic", .{}),
         .len => switch (builtin.arguments(.len, args).value) {
             .string => |text| return .{ .int = @intCast(std.unicode.utf8CountCodepoints(text) catch return self.fail("len requires valid UTF-8", .{})) },
-            .list => |list| return .{ .int = @intCast(list.len()) },
+            .list => |list| return .{ .int = try lists.lengthAsInt(self, list) },
             .dict => |dict| return .{ .int = @intCast(dict.entries.count()) },
             else => {},
         },

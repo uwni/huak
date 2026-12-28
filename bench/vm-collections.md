@@ -51,7 +51,11 @@ marker or insufficient remaining edge budget disables the hint. For a
 list the original length must still match. The next advance remains
 responsible for diagnosing any structural change.
 
-If the current length is `n`, let `g` be the standard array growth
+Zero-sized elements such as `none` use no payload storage. Their column
+can grow beyond the signed integer range on a 64-bit host. Both `len` and
+open-ended slices check that conversion before using the length.
+
+For a nonzero payload and length `n`, let `g` be the standard array growth
 capacity for `n + 1`. When an append grows a nonempty full column
 without changing its representation, capacity is at least
 `n + floor((g - n) / 2)` and at most `g`. Within these bounds the hint
@@ -63,7 +67,9 @@ append with a different tag reserves exactly `n + 1` mixed slots
 before publishing the new column. This promotion happens at most once.
 
 A complete first batch has a known length. Fresh lists allocate that many
-slots even when a mixed input matches the default empty column's tag.
+slots for nonzero payloads even when a mixed input matches the default
+empty column's tag. An immediate append can therefore need a new buffer
+while the old one is still live.
 Further appends to a mixed column skip the input tag scan. Promotion and
 appending a typed column to a mixed list share one boxing loop. Self-append
 reads through the shared header after reserving the destination.

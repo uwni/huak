@@ -86,6 +86,11 @@ pub fn allocateList(self: *Machine, items: types.List) Error!Value {
     return .{ .list = .{ .owned = list } };
 }
 
+/// A zero-sized payload can have more entries than a Huak integer can count.
+pub fn lengthAsInt(self: *Machine, list: types.List) Error!i64 {
+    return std.math.cast(i64, list.len()) orelse self.fail("list length exceeds the index range", .{});
+}
+
 pub inline fn listIndex(self: *Machine, index: i64, length: usize) Error!usize {
     if (index < 0 or @as(u64, @intCast(index)) >= length)
         return self.fail("list index {d} is outside length {d}", .{ index, length });
@@ -97,7 +102,7 @@ pub fn sliceList(self: *Machine, object: Value, start: Value, stop: ?Value, step
     if (start != .int or step != .int or (stop != null and stop.? != .int))
         return self.fail("list slice bounds and step must be int", .{});
     const end = stop orelse blk: {
-        const length = std.math.cast(i64, items.len()) orelse return self.fail("list length exceeds the index range", .{});
+        const length = try lengthAsInt(self, items);
         if (start.int < 0 or start.int > length)
             return self.fail("list slice start {d} is outside length {d}", .{ start.int, items.len() });
         break :blk Value{ .int = length - 1 };
