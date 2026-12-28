@@ -257,10 +257,8 @@ pub const Mode = enum {
             .unallocated, .dead => false,
             .tagged => true,
             .to_number, .to_length, .to_angle => op == .store_local or op == .store_global or op == .return_value,
-            else => blk: {
-                const tags = mode.inputs().?;
-                break :blk if (tags[0] == tags[1]) op.info().numeric != .unsupported else op.info().binaryNumeric();
-            },
+            .int, .number, .quantity, .float, .length, .angle => op.info().numeric != .unsupported,
+            else => op.info().binaryNumeric(),
         };
     }
 };
