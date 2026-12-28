@@ -1,5 +1,8 @@
-//! Refine the declared result while each argument's lexical environment
-//! and narrowing are still current. This accumulator lives for one call.
+//! Check relationships between arguments and refine the result as each
+//! argument is lowered in its own lexical and flow environment.
+const ast = @import("../ast.zig");
+const Span = @import("../source.zig").Span;
+const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
 const Forward = @import("Forward.zig");
@@ -20,10 +23,26 @@ pub const Result = struct {
 
     /// Slots are formal indices. Only explicit actuals contribute facts.
     /// Positional slots arrive in order even when named arguments follow.
-    pub fn observe(self: *Result, slot: usize, actual: Type) void {
+    fn observe(self: *Result, compiler: *Compiler, slot: usize, actual: Type, expr: *ast.Expr) !void {
         switch (self.id) {
             .copy, .reverse, .closed => self.kind = actual,
-            .unit, .lerp, .apply => if (self.kind.is(.any) and actual.isVector()) {
+            .vec2, .vec3 => try coordinate(compiler, &self.first, actual, expr, expr.span),
+            .min, .max, .atan2 => {
+                if (incompatible(self.first, actual)) return compiler.fail(expr.span, "incompatible dimensions: {f} and {f}", .{ compiler.fmtType(self.first), compiler.fmtType(actual) });
+                self.first = actual;
+            },
+            .sqrt => if (actual.scalarDimension()) |d| {
+                _ = @import("drawing").units.Unary.sqrt.resultDimension(d) catch |err| switch (err) {
+                    error.InvalidPower => return compiler.fail(expr.span, "square root requires even dimension exponents", .{}),
+                    else => return err,
+                };
+            },
+            .dot, .lerp => if (actual.isVector()) {
+                if (self.first.isVector()) try compiler.require(self.first, actual, expr.span);
+                self.first = actual;
+                if (self.kind.is(.any)) self.kind = actual;
+            },
+            .unit, .apply => if (self.kind.is(.any) and actual.isVector()) {
                 self.kind = actual;
             },
             .rectangle, .circle, .ellipse, .arc, .bezier, .path => {
@@ -41,10 +60,33 @@ pub const Result = struct {
     }
 };
 
+fn incompatible(a: Type, b: Type) bool {
+    return a.isScalar() and b.isScalar() and a.common(b) == null;
+}
+
+/// A dimensionless zero can join any unit. A scalar expression whose
+/// value is unknown may still be zero, so leave that check to makeVector.
+/// Keep a specific unit across an intervening generic quantity.
+pub fn coordinate(compiler: *Compiler, known: *Type, actual: Type, expr: *ast.Expr, span: Span) !void {
+    if (actual.is(.any) or actual.is(.scalar)) return;
+    if (Type.number.accepts(actual) and !nonzeroLiteral(expr)) return;
+    if (incompatible(known.*, actual)) return compiler.fail(span, "vector coordinates have incompatible dimensions", .{});
+    if (known.is(.any) or known.is(.quantity)) known.* = actual;
+}
+
+fn nonzeroLiteral(expr: *ast.Expr) bool {
+    return switch (ast.ungroup(expr).value) {
+        .integer => |value| value != 0,
+        .float => |value| value != 0,
+        .unary => |unary| unary.op != .logical_not and nonzeroLiteral(unary.operand),
+        else => false,
+    };
+}
+
 /// Inspecting a back edge must not trigger diagnostics out of order.
 /// A global contract belongs to its declaration, whether or not a
 /// preceding use already requested it.
-pub fn mayInvokeBinding(context: *Context, binding: @import("symbols.zig").Binding, span: @import("../source.zig").Span) !bool {
+pub fn mayInvokeBinding(context: *Context, binding: @import("symbols.zig").Binding, span: Span) !bool {
     const compiler = context.compiler;
     const symbol = binding.symbol;
     const known = Forward.observed(compiler, binding) orelse null;
@@ -59,7 +101,7 @@ pub fn mayInvokeBinding(context: *Context, binding: @import("symbols.zig").Bindi
     return false;
 }
 
-pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: Type, slot: usize, result: ?*Result) anyerror!Context.Ref {
+pub fn argument(context: *Context, expr: *ast.Expr, expected: Type, slot: usize, result: ?*Result) anyerror!Context.Ref {
     const previous = context.demand;
     defer context.demand = previous;
     const callback = result != null and result.?.callbacks.mayInvoke(slot, .any);
@@ -69,7 +111,7 @@ pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: 
     try context.compiler.require(expected, actual.kind, expr.span);
     if (track) try context.capture(context.demand, actual.kind);
     if (result) |r| {
-        r.observe(slot, actual.kind);
+        try r.observe(context.compiler, slot, actual.kind, expr);
         if (callback and builtin.Callbacks.callable(actual.kind)) {
             if (track and actual.kind.is(.any)) {
                 const guard = try Forward.callback(context, context.demand.write);

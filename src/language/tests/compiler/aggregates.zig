@@ -1,4 +1,4 @@
-//! Tests of lists, records, path literals and slices.
+//! Tests of vectors, lists, records, path literals and slices.
 const std = @import("std");
 const source = @import("../../source.zig");
 const bc = @import("../../bytecode.zig");
@@ -6,6 +6,72 @@ const Value = bc.Value;
 const Diagnostic = source.Diagnostic;
 const compilation = @import("../../compiler.zig");
 const compile = compilation.compile;
+
+test "numeric builtins reject known dimension and vector size conflicts in argument order" {
+    const t = std.testing;
+    const vector = "vector coordinates have incompatible dimensions";
+    const units = "incompatible dimensions: length and angle";
+    const width = "expected vec2, found vec3";
+    const cases = [_]struct { call: []const u8, at: []const u8, message: []const u8 }{
+        .{ .call = "(1mm,1rad)", .at = "(1mm,1rad)", .message = vector },
+        .{ .call = "vec2(1mm,1rad)", .at = "1rad", .message = vector },
+        .{ .call = "vec2(-1,1mm)", .at = "1mm", .message = vector },
+        .{ .call = "vec3(1mm,0,1rad)", .at = "1rad", .message = vector },
+        .{ .call = "vec3(1mm,[0][0],1rad)", .at = "1rad", .message = vector },
+        .{ .call = "vec3(1mm,q,0rad)", .at = "0rad", .message = vector },
+        .{ .call = "vec3(q,[0][0],2)", .at = "2", .message = vector },
+        .{ .call = "vec3(q,2,missing)", .at = "2", .message = vector },
+        .{ .call = "smaller(1mm,1rad)", .at = "1rad", .message = units },
+        .{ .call = "math.max(1mm,1rad)", .at = "1rad", .message = units },
+        .{ .call = "math.min(q,0)", .at = "0", .message = "incompatible dimensions: quantity and int" },
+        .{ .call = "math.atan2(1mm,1rad)", .at = "1rad", .message = units },
+        .{ .call = "math.sqrt(1mm)", .at = "1mm", .message = "square root requires even dimension exponents" },
+        .{ .call = "(1,2).dot((3,4,5))", .at = "(3,4,5)", .message = width },
+        .{ .call = "math.lerp((1,2),(3,4,5),missing)", .at = "(3,4,5)", .message = width },
+        .{ .call = "vec2(x:missing,y:1mm)", .at = "missing", .message = "parameter 'x' of 'vec2' is positional-only and cannot be passed by name" },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |optimize| {
+        const input = try std.mem.concat(t.allocator, u8, &.{ "import math.{min as smaller,dot}; q:quantity:=1mm; if false then ", case.call, " end" });
+        defer t.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        errdefer std.debug.print("{s}\n", .{input});
+        try t.expectError(error.LanguageError, compile(t.allocator, input, "dimensions.huak", .{ .optimize = optimize }, &diagnostic));
+        const d = diagnostic.?;
+        try t.expectEqualStrings(case.message, d.text());
+        try t.expectEqualStrings(case.at, input[d.span.start..d.span.end]);
+    };
+}
+
+test "numeric builtins and vector literals leave dynamic dimensions and coordinate zero to the VM" {
+    const t = std.testing;
+    const Machine = @import("../../Machine.zig");
+    const input =
+        \\param n:int=0
+        \\fn point(x:int)->vec2; (1mm,x); end
+        \\p:=point(n)
+        \\if false then
+        \\    x:=0; q:quantity:=1cm; d:any:=[p][0]
+        \\    vec2(x,q); vec3(+(-0.0),q,1mm)
+        \\    math.min(1mm,q); math.max(1,2.5); math.atan2(1deg,1rad)
+        \\    math.sqrt(1mm*1mm); math.dot(d,p); math.lerp(p,d,0.5)
+        \\end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator, input, "dynamic.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expect(vm.getGlobal("p").?.vec2.dimension.eql(.distance));
+        var invalid = try Machine.init(t.allocator, &program, .{}, .{});
+        defer invalid.deinit();
+        try t.expectError(error.RuntimeFailed, invalid.execute(&.{.{ .name = "n", .value = "1" }}));
+        try t.expectEqualStrings("incompatible quantity dimensions", invalid.failure.?.text());
+        const span = invalid.failure.?.diagnostic.span;
+        try t.expectEqualStrings("(1mm,x)", input[span.start..span.end]);
+    }
+}
 
 test "list literals share assignments and explicit copies remain isolated across executions" {
     const Machine = @import("../../Machine.zig");

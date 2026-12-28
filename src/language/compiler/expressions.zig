@@ -11,6 +11,7 @@ const Span = source.Span;
 const precedence = @import("../precedence.zig");
 const units = @import("drawing").units;
 const operators = @import("operators.zig");
+const inference = @import("inference.zig");
 const evaluation = @import("evaluation.zig");
 const calls = @import("calls.zig");
 const function_values = @import("function_values.zig");
@@ -126,18 +127,13 @@ fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) an
             const ins: bc.Instruction = .{ .op = if (v.z == null) .make_vec2 else .make_vec3 };
             var inputs = context.window();
             const coordinates = [_]?*ast.Expr{ v.x, v.y, v.z };
-            var dimension: ?units.Dimension = null;
+            var dimension: Type = .any;
             for (coordinates[0..ins.arity().?.consumed]) |coordinate| {
                 const expr = coordinate.?;
                 const component = try compileExpression(self, context, expr);
                 try self.require(inputs.nextKind(ins), component.kind, expr.span);
+                try inference.coordinate(self, &dimension, component.kind, expr, span);
                 inputs.append(component);
-                if (component.kind.scalarDimension()) |d| {
-                    if (d.eql(.scalar) and zeroLiteral(expr)) continue;
-                    if (dimension) |prior| if (!prior.eql(d))
-                        return self.fail(span, "vector coordinates have incompatible dimensions", .{});
-                    dimension = d;
-                }
             }
             return context.fixed(ins, inputs, span);
         },
@@ -240,7 +236,7 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
         for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
         break :blk try context.constant(bc.types.listView(values), expression_.span);
     };
-    const result = @import("inference.zig").curveType(dimension) orelse Type.any;
+    const result = inference.curveType(dimension) orelse Type.any;
     return context.define(.{ .op = .call_builtin, .a = @backingInt(builtin.Id.path), .b = 3 }, .of(&.{ list, closure, segments }), result, expression_.span);
 }
 
@@ -265,14 +261,4 @@ fn collectPathLiteral(self: *Compiler, expression_: *ast.Expr, points: *std.Arra
 pub fn namedConstant(name: []const u8) ?Value {
     if (units.unitNamed(name)) |unit| return .{ .quantity = units.applyUnit(1, unit) catch unreachable };
     return null;
-}
-
-fn zeroLiteral(expression: *ast.Expr) bool {
-    return switch (expression.value) {
-        .grouped => |inner| zeroLiteral(inner),
-        .integer => |value| value == 0,
-        .float => |value| value == 0,
-        .unary => |unary| unary.op != .logical_not and zeroLiteral(unary.operand),
-        else => false,
-    };
 }
