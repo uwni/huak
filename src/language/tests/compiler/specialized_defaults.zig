@@ -272,3 +272,72 @@ test "unary constant failures retain their arithmetic cause and exact source" {
         try std.testing.expectEqualStrings(expression, input[detail.span.start..detail.span.end]);
     };
 }
+
+test "an executable dependency can reenter another specialization's default during publication" {
+    const inputs = [_][]const u8{
+        "fn b(z) -> int; if z==0 then 7 else a() end; end; fn a(x=b(0)) -> int; x; end; q:type(b(1)):=0; answer:=a()",
+        "fn b(z) -> int; if z==0 then 7 else a(1) end; end; fn a(q,x=b(0)) -> int; x; end; t:type(b(1)):=0; answer:=a(\"s\")",
+    };
+    for ([_]bool{ false, true }) |optimize| for (inputs) |input| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "cycle.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var target: ?u32 = null;
+        var bodies: usize = 0;
+        for (program.functions) |f| {
+            if (std.mem.eql(u8, f.name, "<a.x default>")) bodies += 1;
+            if (!std.mem.eql(u8, f.name, "a")) continue;
+            const index = f.default_functions[f.parameters.len - 1].?;
+            if (target) |id| try std.testing.expectEqual(id, index);
+            target = index;
+        }
+        try std.testing.expectEqual(1, bodies);
+        try std.testing.expectEqualStrings("<a.x default>", program.functions[target.?].name);
+        var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try std.testing.expectEqual(7, vm.getGlobal("answer").?.int);
+    };
+}
+
+test "default inference propagates pending global reads through headers, wrappers and function values" {
+    const forms = [_][]const u8{
+        "fn read(i:int)->_; n; end; fn f(a:int=read(0),b=0)->int; a; end; ",
+        "fn read(i)->_; n; end; fn f(a:int=read(0),b=0)->int; a; end; ",
+        "fn read(i)->int; n; end; fn f(a:int=read(0),b=0)->int; a; end; ",
+        "fn read(i:int)->_; n; end; fn f(a:int=block cb:=read; cb(0) end,b=0)->int; a; end; ",
+        "fn read(i)->_; n; end; fn f(a:int=block cb:=read.with(0); cb() end,b=0)->int; a; end; ",
+        "fn read(i)->_; n; end; fn ask(i:int)->_; read(i); end; fn f(a:int=ask(0),b=0)->int; a; end; ",
+        "fn read(i)->_; n; end; fn ask(i)->type(read(i)); read(i); end; fn f(a:int=ask(0),b=0)->int; a; end; ",
+    };
+    const hidden = "g:=f.with(4,\"x\"); ";
+    for ([_]bool{ false, true }) |optimize| for (forms) |defs| {
+        var reference: ?Diagnostic = null;
+        for ([_][]const u8{
+            "n:=\"bad\"; answer:=f()",
+            hidden ++ "n:=\"bad\"; answer:=f()",
+            "cb:fn(int=_,int=_)->int:=f; n:=\"bad\"; answer:=cb()",
+        }) |tail| {
+            const source = try std.mem.concat(std.testing.allocator, u8, &.{ defs, tail });
+            defer std.testing.allocator.free(source);
+            var diagnostic: ?Diagnostic = null;
+            try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, source, "probe.huak", .{ .optimize = optimize }, &diagnostic));
+            try std.testing.expectEqualStrings("expected int, found string", diagnostic.?.text());
+            if (reference) |d| try std.testing.expectEqualDeep(d.span, diagnostic.?.span);
+            reference = diagnostic;
+        }
+        for ([_][]const u8{ "n:=6", "n:any:=\"bad\"", "n:=[\"bad\"][0]" }, 0..) |decl, i| {
+            const source = try std.mem.concat(std.testing.allocator, u8, &.{ defs, hidden, decl, "; answer:=f()" });
+            defer std.testing.allocator.free(source);
+            var diagnostic: ?Diagnostic = null;
+            var program = try compile(std.testing.allocator, source, "dynamic.huak", .{ .optimize = optimize }, &diagnostic);
+            defer program.deinit();
+            var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            if (i == 0) {
+                _ = try vm.execute(&.{});
+                try std.testing.expectEqual(6, vm.getGlobal("answer").?.int);
+            } else try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        }
+    };
+}

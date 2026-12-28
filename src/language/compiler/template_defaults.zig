@@ -13,7 +13,7 @@ const declarations = @import("declarations.zig");
 const function_types = @import("../function_types.zig");
 const evaluation = @import("evaluation.zig");
 
-const Expression = struct {
+pub const Expression = struct {
     body: Context.Body,
     pool: Pool,
     published: std.ArrayList(struct { kind: Type, function: u32 }) = .empty,
@@ -22,8 +22,15 @@ const Expression = struct {
         for (self.published.items) |entry| if (entry.kind.eql(result)) return entry.function;
         const index = try declarations.addDefault(compiler, owner, param.name, result, param.span);
         const syntax = compiler.build.syntax_allocator;
+        try self.published.append(syntax, .{ .kind = result, .function = index });
+        try compiler.pending_bodies.append(syntax, .{ .function = index, .source = .{ .compiled = self } });
+        return index;
+    }
+
+    pub fn install(self: *Expression, compiler: *Compiler, index: u32) !void {
+        const syntax = compiler.build.syntax_allocator;
         var body = self.body;
-        if (self.published.items.len == 0) {
+        if (self.published.items[0].function == index) {
             try self.pool.publish(compiler, body.code, body.locations);
         } else {
             // Another target conversion may optimize differently. It shares
@@ -32,8 +39,6 @@ const Expression = struct {
             body.locations = try syntax.dupe(bc.Location, body.locations);
         }
         body.install(compiler, index - compiler.function_base);
-        try self.published.append(syntax, .{ .kind = result, .function = index });
-        return index;
     }
 };
 
@@ -86,7 +91,7 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
         } else {
             var pool: Pool = .{};
             const compiled = try specialize.compileDefaultBody(compiler, expression, expected, param.span, &pool);
-            candidate.* = if (pool.provisional)
+            candidate.* = if (compiled.deferred)
                 .{ .kind = expected.?, .value = .{ .deferred = null } }
             else
                 .{ .kind = compiled.kind, .value = .{ .expression = .{ .body = compiled.body, .pool = pool } } };
@@ -102,22 +107,27 @@ pub fn resolve(compiler: *Compiler, template: *specialize.Template, span: bc.Spa
 /// slots, without assigning any executable index or retaining literals.
 pub fn describe(compiler: *Compiler, template: *specialize.Template, descriptor: *bc.Function, span: bc.Span) !void {
     const items = try resolve(compiler, template, span);
-    const layout = template.parameters.?.layout;
+    const info = template.parameters.?;
+    const layout = info.layout;
     const syntax = compiler.build.syntax_allocator;
     const parameters = descriptor.parameters;
     var constants: []?bc.Value = &.{};
     var functions: []?u32 = &.{};
-    // Only a suffix of positional slots can be omitted. Named slots have
-    // independent defaults. Determine the suffix before retaining payloads.
-    var required: usize = 0;
-    for (items, 0..) |entry, i| {
-        if (i >= layout.positional) break;
-        const candidate = entry orelse continue;
-        if (!function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) required = i + 1;
-    }
-    for (items[required..], required..) |entry, i| {
-        const candidate = entry orelse continue;
-        if (i >= layout.positional and !function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) continue;
+    // Resolution checked annotated defaults in source order. Visit named
+    // slots independently and stop at the first required positional slot
+    // from the right. Only inferred slots need a specialization check.
+    var next = items.len;
+    while (next != 0) {
+        next -= 1;
+        const i = next;
+        const candidate = items[i] orelse {
+            if (i < layout.positional) break;
+            continue;
+        };
+        if (info.declared_kinds[i] == null and !function_types.acceptsType(compiler.build.function_types.items, parameters[i], candidate.kind, true)) {
+            if (i < layout.positional) break;
+            continue;
+        }
         switch (candidate.value) {
             .literal => |literal| {
                 if (constants.len == 0) constants = try declarations.defaultSlots(syntax, bc.Value, parameters.len);

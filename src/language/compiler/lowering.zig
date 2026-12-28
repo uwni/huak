@@ -51,8 +51,6 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
     try declarations.collect(&compiler);
     try groups.collectPrecedence(&compiler);
     try symbols.collectGlobals(&compiler, unit.script.statements);
-    try declarations.resolve(&compiler);
-    try groups.checkMixfix(&compiler);
     var entry = Context.init(&compiler, true, false, .unit);
     if (unit.file_value) |value| {
         const span: Span = .{ .start = 0, .end = unit.source_text.len };
@@ -77,6 +75,11 @@ fn compileUnit(build: *Build, unit: *ModuleGraph.Unit, module_index: u32, diagno
         _ = try entry.effect(.{ .op = .return_value }, result.window(), finish);
     }
     entry.finish().install(&compiler, 0);
+    // Unused signatures must not force a script annotation to resolve
+    // before the declaration sees preceding flow-sensitive assignments.
+    compiler.globals_ready = true;
+    try declarations.resolve(&compiler);
+    try groups.checkMixfix(&compiler);
     try declarations.finish(&compiler);
 
     for (compiler.global_names.items) |local_name| {

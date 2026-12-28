@@ -6,12 +6,12 @@ const bc = @import("../bytecode.zig");
 const Compiler = @import("Compiler.zig");
 const Specialization = @import("specialize.zig").Specialization;
 const declarations = @import("declarations.zig");
+const arguments = @import("../arguments.zig");
 const Span = @import("../source.zig").Span;
 const Pool = @This();
 
 const Entry = struct { pc: u32, item: Item };
 entries: std.ArrayList(Entry) = .empty,
-provisional: bool = false,
 
 pub const Item = union(enum) {
     constant: bc.Value,
@@ -29,10 +29,11 @@ pub const Item = union(enum) {
             .function => |callee| return compiler.addConstant(.{ .function = .{ .bytecode = try callee.publish(compiler) } }, span),
             .default => |arg| {
                 const callee = declarations.descriptor(compiler, try arg.callee.publish(compiler));
-                if (arg.slot < callee.default_functions.len) {
-                    if (callee.default_functions[arg.slot]) |index| return index;
-                }
-                return compiler.addConstant(callee.defaults[arg.slot].?, span);
+                return switch (arguments.Parameters.bytecode(callee).missing(arg.slot)) {
+                    .call => |index| index,
+                    .constant => |value| compiler.addConstant(value, span),
+                    .required, .omitted => unreachable,
+                };
             },
             .names => |names| {
                 try compiler.build.argument_names.append(memory, try memory.dupe(?[]const u8, names));

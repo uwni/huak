@@ -316,16 +316,14 @@ pub fn load(self: *Context, binding: Binding, span: Span) !Ref {
         return self.compiler.fail(span, "local variable used before its declaration is complete", .{});
     if (binding.module) |module| try self.checkImport(module, binding.initializer, span);
     var kind = self.type_env.typeOf(binding);
-    if (!binding.local and binding.symbol.inferable) {
+    if (!binding.local) {
         const compiler = self.compiler;
-        const index = binding.symbol.index;
-        if (try symbols.resolveGlobal(compiler, null, index, span)) |explicit| {
-            kind = explicit;
-        } else if (self.type_only or self.require_known_globals) {
-            const name = compiler.global_names.items[index - compiler.global_base];
-            return compiler.fail(span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
-        } else if (self.pending) |pool| {
-            pool.provisional = true;
+        const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
+        if (self.type_only and compiler.header and !binding.symbol.header_visible and use.index >= compiler.global_base) return use.unknown(compiler);
+        if (binding.symbol.inferable) {
+            if (self.type_only or self.require_known_globals) {
+                kind = try symbols.resolveGlobal(compiler, null, use.index, span) orelse return use.unknown(compiler);
+            } else use.observe(compiler);
         }
     }
     return self.read(if (binding.local) .local else .global, binding.symbol.index, kind, span);

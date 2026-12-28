@@ -44,6 +44,11 @@ fn prepareTemplateParams(self: *Compiler, template: *specialize.Template, span: 
 
     const saved_env = self.enter(self.build.environments[template.module]);
     defer self.environment = saved_env;
+    // Parameter types are shared by every specialization, independently
+    // of the body that made the first request.
+    const dependency = self.dependency;
+    self.dependency = null;
+    defer self.dependency = dependency;
     for (0..fixed) |slot| {
         const param = layout.at(slot);
         names[slot] = param.name;

@@ -283,3 +283,61 @@ test "a hidden annotated default cannot cache an unresolved global as explicit a
         try t.expectEqualStrings("expected int, received string", bad.failure.?.text());
     }
 }
+
+test "ordinary forward references preserve the narrowing at a global's declaration" {
+    const input =
+        \\x:int? := none
+        \\x = 1
+        \\y:type(x) := 2
+        \\answer := y+1
+    ;
+    const watch = "\nfn watch(v:type(y)) -> type(v); v; end";
+    const cases = [_][]const u8{
+        input,
+        input ++ watch,
+        "if false then y end; x:=1; y:type(x):=2; answer:=y+1",
+        "x:int? := none; x=1; if false then y end; y:type(x):=2; answer:=y+1",
+        "x:int? := none; if false then y=9 end; x=1; y:type(x):=2; answer:=y+1" ++ watch,
+        "fn get() -> _; y; end; if false then get() end; " ++ input,
+        "fn get(i) -> _; y; end; if false then get(1) end; " ++ input,
+        "fn f(a:int=y,b=0) -> int; a; end; g:=f.with(4,\"x\"); " ++ input,
+    };
+    for (modes) |optimize| for (cases) |source| {
+        var program = try compile(source, optimize);
+        defer program.deinit();
+        try t.expectEqual(bc.Type.int, global(&program, "y"));
+        for (program.functions) |function| {
+            if (std.mem.eql(u8, function.name, "watch")) try t.expectEqual(bc.Type.int, function.parameters[0]);
+            if (std.mem.eql(u8, function.name, "get")) try t.expectEqual(bc.Type.int, function.result);
+        }
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(3, vm.getGlobal("answer").?.int);
+    };
+}
+
+test "first script writes retain their inferred types but tentative default writes never supply them" {
+    for (modes) |optimize| {
+        var program = try compile("x=1.5; x:=2; answer:=x", optimize);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(2.0, vm.getGlobal("answer").?.number);
+        const declaration = "fn f(a:int=block n=1; 2 end,b=0) -> int; a; end; ";
+        const cases = [_]struct { source: []const u8, message: []const u8, location: []const u8 }{
+            .{ .source = "x=1; x:=\"bad\"", .message = "expected int, found string", .location = "\"bad\"" },
+            .{ .source = declaration ++ "g:=f.with(4,\"x\"); n:=\"bad\"; answer:=f()", .message = "expected string, found int", .location = "1" },
+            .{ .source = declaration ++ "n:=\"bad\"; answer:=f()", .message = "expected string, found int", .location = "1" },
+            .{ .source = "fn read() -> _; n; end; fn helper(v:type(read())) -> int; 1; end; n:=\"bad\"; answer:int:=read()", .message = "expected int, found string", .location = "read()" },
+        };
+        for (cases) |case| {
+            var diagnostic: ?compilation.Diagnostic = null;
+            try t.expectError(error.LanguageError, compilation.compile(t.allocator, case.source, "forward.huak", .{ .optimize = optimize }, &diagnostic));
+            const d = diagnostic.?;
+            try t.expectEqualStrings(case.message, d.text());
+            try t.expectEqualStrings(case.location, case.source[d.span.start..d.span.end]);
+        }
+    }
+}

@@ -67,10 +67,12 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
     if (binding.symbol.inferable) {
         if (binding.local and declaration and annotation != null) {
             setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
-        } else if (!binding.local and (annotation != null or !declaration)) {
-            if (try symbols.resolveGlobal(self, if (declaration) context else null, binding.symbol.index, span)) |_| {
-                binding.symbol = self.environment.globals.get(name).?;
-            }
+        } else if (!binding.local and declaration and annotation != null) {
+            _ = try symbols.resolveGlobal(self, context, binding.symbol.index, span);
+            binding.symbol = self.environment.globals.get(name).?;
+        } else if (!binding.local and !declaration) {
+            const use: symbols.Dependency = .{ .index = binding.symbol.index, .span = span };
+            use.observe(self);
         }
     }
     const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
@@ -79,7 +81,10 @@ fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annot
         try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
     else
         try expressions.compileExpressionWithExpected(self, context, value, expected);
-    if (declaration and binding.symbol.inferable) {
+    // The first script write establishes an unannotated global's type.
+    // Function bodies and defaults never define their module's bindings.
+    const initial_write = context.entry and !binding.local and !binding.symbol.header_visible;
+    if ((declaration or initial_write) and binding.symbol.inferable) {
         setBindingType(self, context, &binding, name, actual.kind);
     } else try self.require(binding.symbol.kind, actual.kind, value.span);
     try context.store(binding, actual, span);

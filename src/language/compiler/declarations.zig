@@ -6,13 +6,14 @@ const bc = @import("../bytecode.zig");
 const Span = @import("../source.zig").Span;
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
+const Pool = @import("Pool.zig");
 const symbols = @import("symbols.zig");
 const evaluation = @import("evaluation.zig");
 const specialize = @import("specialize.zig");
 
 pub const Function = struct {
     statement: *ast.Stmt,
-    state: enum { pending, resolving, declared, inferring, complete } = .pending,
+    state: union(enum) { pending, resolving, declared, inferring, waiting: symbols.Dependency, complete } = .pending,
 
     fn inferred(self: Function) bool {
         const annotation = self.statement.value.function.result orelse return false;
@@ -25,7 +26,16 @@ pub const Record = struct {
     state: enum { pending, resolving, complete } = .pending,
 };
 
-pub const ExpressionDefault = struct { expression: *ast.Expr, function: u32 };
+/// Register a complete signature before following any body edges. Recursive
+/// callers can then refer to every slot, including an expression default.
+pub const PendingBody = struct {
+    function: u32,
+    source: union(enum) {
+        expression: *ast.Expr,
+        compiled: *@import("template_defaults.zig").Expression,
+        instance: *specialize.Specialization,
+    },
+};
 
 /// Only this pass assigns indices to non-template source functions. The
 /// script occupies slot zero and all generated code follows the declarations.
@@ -92,7 +102,7 @@ pub fn addDefault(self: *Compiler, owner: []const u8, name: []const u8, kind: bc
 
 pub fn declareDefault(self: *Compiler, owner: []const u8, param: anytype, kind: bc.Type) !u32 {
     const index = try addDefault(self, owner, param.name, kind, param.span);
-    try self.expression_defaults.append(self.build.syntax_allocator, .{ .function = index, .expression = param.default.? });
+    try self.pending_bodies.append(self.build.syntax_allocator, .{ .function = index, .source = .{ .expression = param.default.? } });
     return index;
 }
 
@@ -111,6 +121,9 @@ pub fn record(self: *Compiler, index: u32, span: Span) anyerror!bc.Record {
     }
     const caller = self.enter(self.owner);
     defer self.environment = caller;
+    const prior_header = self.header;
+    self.header = true;
+    defer self.header = prior_header;
     const fields = try self.allocator.alloc(bc.RecordField, structure.fields.len);
     for (structure.fields, fields, 0..) |field, *destination, i| {
         for (structure.fields[0..i]) |previous| if (std.mem.eql(u8, previous.name, field.name))
@@ -141,10 +154,13 @@ fn signature(self: *Compiler, slot: usize, span: Span) anyerror!void {
     switch (decl.state) {
         .pending => decl.state = .resolving,
         .resolving => return self.fail(span, "cyclic type dependency in signature of '{s}'", .{f.name}),
-        .declared, .complete, .inferring => return,
+        .declared, .complete, .inferring, .waiting => return,
     }
     const caller = self.enter(self.owner);
     defer self.environment = caller;
+    const prior_header = self.header;
+    self.header = true;
+    defer self.header = prior_header;
     // Never hold a pointer into output while resolving a nested declaration.
     var callee = self.output.items[slot];
     const layout = ast.ParameterLayout.init(f.params);
@@ -208,8 +224,12 @@ pub fn function(self: *Compiler, index: u32, span: Span) anyerror!bc.Function {
     if (slot > 0 and slot <= self.functions.items.len) {
         try signature(self, slot, span);
         const decl = self.functions.items[slot - 1];
-        if (decl.state == .inferring) return recursiveInference(self, span, decl.statement.value.function.name);
-        if (decl.state == .declared and decl.inferred()) try compileBody(self, slot);
+        switch (decl.state) {
+            .inferring => return recursiveInference(self, span, decl.statement.value.function.name),
+            .declared => if (decl.inferred()) try compileBody(self, slot),
+            .waiting => |dep| if (dep.ready(self)) try compileBody(self, slot) else dep.observe(self),
+            else => {},
+        }
     }
     return self.output.items[slot];
 }
@@ -222,28 +242,48 @@ fn compileBody(self: *Compiler, slot: usize) anyerror!void {
     const callee = self.output.items[slot];
     const inferred = decl.inferred();
     if (inferred) decl.state = .inferring;
+    const header = self.header;
+    self.header = false;
+    defer self.header = header;
+    var inference: symbols.Inference = .{};
+    inference.begin(self);
+    defer inference.end(self, .dependent);
+    var pool: Pool = .{};
     var context = Context.init(self, false, true, .unit);
+    if (!self.globals_ready) context.pending = &pool;
     try declareParameters(self, &context, .init(f.params), callee.parameters);
     const result = try specialize.compileFunctionBody(self, &context, decl.statement, if (inferred) null else callee.result);
     self.output.items[slot].result = result;
-    context.finish().install(self, slot);
+    const body = context.finish();
+    if (inference.waiting) |dep| {
+        decl.state = .{ .waiting = dep };
+        return;
+    }
+    try pool.publish(self, body.code, body.locations);
+    body.install(self, slot);
     decl.state = .complete;
 }
 
 pub fn finish(self: *Compiler) !void {
     for (self.functions.items, 1..) |decl, slot| {
-        if (decl.state == .declared) try compileBody(self, slot);
+        if (decl.state == .declared or decl.state == .waiting) try compileBody(self, slot);
     }
-    // Compiling a default can require another pending default. Never
-    // borrow an array iterator across a reentrant compilation.
+    // A body can register another one. Drain in registration order and
+    // never borrow the array across a reentrant compilation.
     var next: usize = 0;
-    while (next < self.expression_defaults.items.len) : (next += 1) {
-        const item = self.expression_defaults.items[next];
+    while (next < self.pending_bodies.items.len) : (next += 1) {
+        const item = self.pending_bodies.items[next];
         const slot = item.function - self.function_base;
         const callee = self.output.items[slot];
         const caller = self.enter(self.build.environments[callee.module]);
         defer self.environment = caller;
-        const compiled = try specialize.compileDefaultBody(self, item.expression, callee.result, callee.span, null);
-        compiled.body.install(self, slot);
+        switch (item.source) {
+            .expression => |expr| {
+                const compiled = try specialize.compileDefaultBody(self, expr, callee.result, callee.span, null);
+                compiled.body.install(self, slot);
+            },
+            .compiled => |expr| try expr.install(self, item.function),
+            .instance => |instance| try instance.install(self),
+        }
     }
 }

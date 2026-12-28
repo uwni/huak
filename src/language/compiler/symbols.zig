@@ -12,7 +12,49 @@ const evaluation = @import("evaluation.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 
-pub const Symbol = struct { index: u32, kind: Type, readonly: bool = false, inferable: bool = false, available_after: usize = 0 };
+pub const Symbol = struct { index: u32, kind: Type, readonly: bool = false, inferable: bool = false, header_visible: bool = true, available_after: usize = 0 };
+
+/// One still-unresolved global suffices to invalidate an inferred body.
+/// The next demand retries only after that declaration has a real type.
+pub const Dependency = struct {
+    index: u32,
+    span: Span,
+
+    pub fn ready(self: Dependency, compiler: *Compiler) bool {
+        if (self.index < compiler.global_base or compiler.globals_ready) return true;
+        const name = compiler.global_names.items[self.index - compiler.global_base];
+        return !compiler.owner.globals.get(name).?.inferable;
+    }
+
+    pub fn observe(self: Dependency, compiler: *Compiler) void {
+        const scope = compiler.dependency orelse return;
+        if (scope.waiting == null) scope.waiting = self;
+    }
+
+    pub fn unknown(self: Dependency, compiler: *Compiler) error{LanguageError} {
+        const name = compiler.global_names.items[self.index - compiler.global_base];
+        const previous = compiler.enter(compiler.owner);
+        defer compiler.environment = previous;
+        return compiler.fail(self.span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
+    }
+};
+
+/// Nested calls, function values, and type queries share the same lexical
+/// demand chain. An annotated default can wait independently of its owner.
+pub const Inference = struct {
+    parent: ?*Inference = null,
+    waiting: ?Dependency = null,
+
+    pub fn begin(self: *Inference, compiler: *Compiler) void {
+        self.parent = compiler.dependency;
+        compiler.dependency = self;
+    }
+
+    pub fn end(self: *Inference, compiler: *Compiler, result: enum { independent, dependent }) void {
+        compiler.dependency = self.parent;
+        if (result == .dependent) if (self.waiting) |dep| dep.observe(compiler);
+    }
+};
 
 const Names = std.StringHashMapUnmanaged(Symbol);
 
@@ -74,6 +116,9 @@ fn global(self: *Compiler, name: []const u8, annotation: ?ast.Annotation, readon
     const deferred = if (annotation) |ann| hasTypeOfAnnotation(ann) else false;
     const kind = if (annotation != null and !deferred) try self.typeOf(annotation.?) else Type.any;
     try declareGlobal(self, name, kind, readonly, deferred or annotation == null, span);
+    // Source headers can refer to CLI parameters and explicitly annotated
+    // globals. Lazy resolution does not expand what was in scope there.
+    if (!readonly and annotation == null) self.environment.globals.getPtr(name).?.header_visible = false;
     if (deferred) try self.global_annotations.put(self.build.syntax_allocator, self.environment.globals.get(name).?.index, .{ .annotation = annotation.? });
 }
 
@@ -95,6 +140,12 @@ pub fn resolveGlobal(self: *Compiler, context: ?*Context, index: u32, span: Span
     const caller = self.enter(self.owner);
     defer self.environment = caller;
     const kind = try self.typeOfInContext(context, pending.annotation);
+    if (context == null and !self.owner.globals.get(name).?.readonly) {
+        // A required header can ask about this annotation early. Only the
+        // assignment owns the declaration's flow-sensitive environment.
+        pending.resolving = false;
+        return kind;
+    }
     setGlobalType(self, name, kind);
     _ = self.global_annotations.remove(index);
     return kind;
