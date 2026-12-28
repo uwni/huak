@@ -61,7 +61,11 @@ pub fn checkProgram(self: *Machine) Error!void {
         return self.fail("invalid bytecode global metadata", .{});
     var verified = true;
     for (program.functions) |*function| {
-        if (!function.validSteps()) return self.fail("invalid bytecode instruction addressing", .{});
+        switch (function.inspectSteps()) {
+            .invalid => return self.fail("invalid bytecode instruction addressing", .{}),
+            .check_calls => verified = false,
+            .verified => {},
+        }
         for (function.defaults) |item| {
             numeric.checkFinite(item orelse continue) catch {
                 verified = false;

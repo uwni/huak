@@ -21,8 +21,20 @@ shows the additional registers made undefined. The VM checks the actual
 input and result windows before granting the suffix. In particular the
 destination cannot be a local or any part of a private iterator.
 
+The [program check](../src/language/machine/validation.zig) walks the
+immutable code and [declarations](../src/language/Function.zig) once.
+It checks each parameter list against its local prefix, positional count,
+defaults and possible rest slot. This costs one scan per declaration even
+when many call sites share a long parameter list. A malformed declaration
+or native call disables the shortcut for this program. Its error still
+requires reaching and paying for the call.
+
 [Entry](../src/language/machine/function_calls.zig) checks the target,
-depth, signature metadata and frame bounds at the charged call site.
+depth, register window and frame bounds at the charged call site. With
+verified declarations a complete fixed prefix needs only a count
+comparison. Other counts still require checking the omitted parameters
+or the variadic rule. Values, including supplied defaults, retain their
+own conversion and validation points.
 In a transfer, the first argument is already at local zero. The
 [register file](../src/language/machine/RegisterFile.zig) keeps the
 supplied prefix and clears all other initialization flags in the new
@@ -51,8 +63,13 @@ callee used only a small part of it. A later read in malformed code
 fails at its own PC. It cannot observe a leftover value or iterator.
 
 Calls through a function value, imports and native callbacks still take
-separate windows. Indirect calls check module entry and bind named and
-partial arguments against the actual target. A missing dynamic default
+separate windows. For a typed function value the compiler checks supplied
+expressions against its visible signature. At execution, indirect calls
+check module entry and bind values, names and partial arguments against
+the actual target. For instance, when a function accepting `any` is used
+as `fn(float) -> any`, it still receives an integer argument as an integer.
+The visible return type is checked after the implementation returns.
+A missing dynamic default
 suspends the call with register indices and the original call cursor. Defaults run in order
 before the callee enters the trace and can re-enter through a native
 callback. The callback retains its own argument copy, and restores the
@@ -77,8 +94,11 @@ The runtime continues to reject external signatures with a gap.
 
 ## Native calls
 
-Direct calls contain the registry ID. A dynamic function reference
-must resolve to a valid ID before dispatch. The
+Direct calls contain the registry ID. The instruction walk checks this
+ID and the encoded argument count before dispatch can reuse them. The VM
+checks the register window and its contents on every call. A function
+value or host callback must always resolve to a valid ID and meet its
+actual arity, even after successful program validation. The
 [adapter table](../src/language/machine/builtin_calls.zig) is generated
 by Zig from [the signatures](../src/language/builtin.zig) and shared by
 all machines. An entry with required, fixed scalar inputs and a scalar
@@ -97,9 +117,10 @@ remains in the runtime. The pure VM has no direct dependency on it.
 
 ## Measurements
 
-This sample compares `0e4dab8` to the first build with both changes,
-before the final changes to specialized defaults, borrowed argument
-slices and the cost bound for window transfer. Each time
+The initial experiment recorded on 2026-12-27 in `52da3d7` compares
+`0e4dab8` to the first build with window transfer and scalar adapters.
+It predates the changes to specialized defaults, borrowed argument
+slices, the cost bound for window transfer and program validation. Each time
 is the median of 21 interleaved ReleaseFast samples on aarch64 macOS
 using Zig 0.17.1 and the [VM benchmark](vm.md). Result values, code
 sizes, logical steps, compiler peak bytes, retained program capacity

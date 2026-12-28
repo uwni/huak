@@ -60,7 +60,7 @@ pub fn callValue(self: *Machine, value: Value, args: Args, destination: Machine.
 /// A synchronous Callback has validated the bound function, context and
 /// fresh arguments. Ordering a native call cannot run script defaults.
 fn callNative(self: *Machine, id: builtin.Id, args: []const Value, destination: Machine.Return) Error!Value {
-    if (destination == .external) return builtin_calls.adapt(self, id, args, .validated);
+    if (destination == .external) return builtin_calls.callback(self, id, args);
     return builtin_calls.callBuiltin(self, id, args);
 }
 
@@ -160,28 +160,21 @@ fn checkDepth(self: *Machine) Error!void {
 }
 
 inline fn checkParameters(self: *Machine, f: *const bytecode.Function, count: usize) Error!void {
-    if (!f.acceptsCount(count) or f.parameters.len > f.local_types.len)
-        return self.fail("invalid argument count for '{s}'", .{f.name});
-    if (f.variadic != null or f.defaults.len != 0 or f.default_functions.len != 0) try checkOptional(self, f);
+    // A complete prefix is the shape checked at entry. Other counts
+    // still need the actual declaration's default and variadic rules.
+    if (self.program_state == .verified and count == f.fixedCount()) return;
+    return checkSignature(self, f, count);
 }
 
-fn checkOptional(self: *Machine, f: *const bytecode.Function) Error!void {
-    const fixed = f.fixedCount();
-    if (f.variadic != null and !f.parameters[fixed].is(.list))
-        return self.fail("invalid variadic parameter for '{s}'", .{f.name});
-    if (f.defaults.len != 0 or f.default_functions.len != 0) {
-        var optional = false;
-        for (0..f.parameters.len) |i| {
-            const constant = f.defaults.len != 0 and f.defaults[i] != null;
-            const expression = f.default_functions.len != 0 and f.default_functions[i] != null;
-            if (constant and expression) return self.fail("invalid function defaults", .{});
-            if (constant or expression) {
-                if (i == fixed) return self.fail("variadic parameter cannot have a default for '{s}'", .{f.name});
-                optional = true;
-            } else if (optional and i < f.positionalCount())
-                return self.fail("invalid default parameter order for '{s}'", .{f.name});
-        }
-    }
+fn checkSignature(self: *Machine, f: *const bytecode.Function, count: usize) Error!void {
+    if (self.program_state == .verified and f.acceptsCount(count)) return;
+    if (f.parameterError(count)) |problem| return switch (problem) {
+        .count => self.fail("invalid argument count for '{s}'", .{f.name}),
+        .variadic => self.fail("invalid variadic parameter for '{s}'", .{f.name}),
+        .conflicting_defaults => self.fail("invalid function defaults", .{}),
+        .rest_default => self.fail("variadic parameter cannot have a default for '{s}'", .{f.name}),
+        .order => self.fail("invalid default parameter order for '{s}'", .{f.name}),
+    };
 }
 
 pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Return) Error!void {

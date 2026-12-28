@@ -30,14 +30,27 @@ const adapters = table: {
     break :table result;
 };
 
-pub inline fn callBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+/// A direct call's ID and arity were checked when walking the program.
+/// Its register values still go through the ordinary adapter.
+pub inline fn direct(self: *Machine, index: u32, args: []const Value) Error!Value {
+    if (self.program_state != .verified)
+        return callBuiltin(self, builtin.idAt(index) orelse return self.fail("invalid bytecode builtin", .{}), args);
+    return adapters[index](self, builtin.idAt(index).?, args);
+}
+
+pub fn callBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    try checkCount(self, id, args.len);
     return adapters[@backingInt(id)](self, id, args);
+}
+
+pub fn callback(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    try checkCount(self, id, args.len);
+    return adapt(self, id, args, .validated);
 }
 
 fn scalar(comptime kinds: []const types.Type, comptime result: types.Type) Adapter {
     return struct {
         fn call(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
-            if (args.len != kinds.len) return invalidCount(self, id);
             var checked: [kinds.len]Value = undefined;
             inline for (kinds, 0..) |kind, i| checked[i] = try validation.scalarArgument(self, args[i], kind);
             return invoke(self, id, &checked, result);
@@ -45,8 +58,9 @@ fn scalar(comptime kinds: []const types.Type, comptime result: types.Type) Adapt
     }.call;
 }
 
-fn invalidCount(self: *Machine, id: builtin.Id) Error {
-    return self.fail("invalid argument count for '{s}'", .{builtin.signature(id).name});
+fn checkCount(self: *Machine, id: builtin.Id, count: usize) Error!void {
+    const signature = &builtin.signatures[@backingInt(id)];
+    if (!signature.acceptsCount(count)) return self.fail("invalid argument count for '{s}'", .{signature.name});
 }
 
 const max_fixed = size: {
@@ -59,9 +73,8 @@ fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
     return adapt(self, id, args, .operands);
 }
 
-pub fn adapt(self: *Machine, id: builtin.Id, args: []const Value, source: enum { operands, validated }) Error!Value {
+fn adapt(self: *Machine, id: builtin.Id, args: []const Value, source: enum { operands, validated }) Error!Value {
     const signature = &builtin.signatures[@backingInt(id)];
-    if (!signature.acceptsCount(args.len)) return invalidCount(self, id);
     // A hand-built caller may still need a later operand. Borrow the
     // original window until a conversion requires a private buffer.
     var fixed: [max_fixed]Value = undefined;

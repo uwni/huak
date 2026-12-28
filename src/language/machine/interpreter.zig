@@ -14,7 +14,6 @@ const scalars = @import("scalars.zig");
 const lists = @import("lists.zig");
 const iteration = @import("iteration.zig");
 const builtin_calls = @import("builtin_calls.zig");
-const builtin = @import("../builtin.zig");
 const failures = @import("failures.zig");
 const aggregates = @import("aggregates.zig");
 const typst_requests = @import("typst_requests.zig");
@@ -187,7 +186,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             try function_calls.enter(self, ins.a, .{ .window = .{ .base = destination, .count = count } }, result);
                         } else {
                             const value = if (ins.op == .call_builtin)
-                                try builtin_calls.callBuiltin(self, builtin.idAt(ins.a) orelse return self.fail("invalid bytecode builtin", .{}), args)
+                                try builtin_calls.direct(self, ins.a, args)
                             else
                                 try function_calls.indirect(self, ins, destination, args[0]) orelse continue :dispatch;
                             self.registers.put(destination, value);

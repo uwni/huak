@@ -69,6 +69,29 @@ test "typed function signatures enforce callability subtyping, optionality, and 
     }
 }
 
+test "indirect arguments bind against the implementation even through a narrower function type" {
+    const source =
+        \\fn id(x:any)->any; x; end
+        \\narrow:fn(int)->any := id
+        \\x:any := "s"
+        \\direct := narrow(x)
+        \\g := narrow.with(x)
+        \\bound := g()
+        \\top:function := narrow
+        \\erased := top(x)
+        \\real:fn(float)->any := id
+        \\actual := real(1)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var res = try run(source, optimize);
+        defer res.program.deinit();
+        defer res.machine.deinit();
+        for ([_][]const u8{ "direct", "bound", "erased" }) |name|
+            try std.testing.expectEqualStrings("s", res.machine.getGlobal(name).?.string);
+        try std.testing.expectEqual(1, res.machine.getGlobal("actual").?.int);
+    }
+}
+
 test "typed function signatures validate runtime any coercion including .with-bound functions" {
     const valid =
         \\fn add(a:int, b:int; bias:int = 0) -> int; a + b + bias; end

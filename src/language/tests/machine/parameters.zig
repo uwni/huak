@@ -247,6 +247,58 @@ test "fresh parameters are checked once and separately prepared values can chang
     }
 }
 
+test "malformed declarations and native arities fail only at a charged call" {
+    const t = std.testing;
+    const sqrt = @backingInt(@import("../../builtin.zig").Id.sqrt);
+    for ([_]bool{ false, true }) |native| {
+        const code = [_]I{
+            ins(.load_global, 0),                                                                  ins(.jump_if_false, 6), ins(.constant, 0), ins(.constant, 0),
+            .{ .op = if (native) .call_builtin else .call, .a = if (native) sqrt else 1, .b = 2 }, ins(.pop, 0),           ins(.halt, 0),
+        };
+        var program = try testProgram(&.{
+            .{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} },
+            .{
+                .name = "f",
+                .code = &.{ ins(.load_local, 0), ins(.return_value, 0) },
+                .parameters = &.{ .int, .int },
+                .defaults = if (native) &.{} else &.{ .{ .int = 1 }, null },
+                .local_types = &.{ .int, .int },
+                .result = .int,
+            },
+        }, &.{.{ .int = 7 }}, &.{"enabled"}, &.{.boolean});
+        defer program.deinit();
+        for ([_]bool{ false, true }) |enabled| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            vm.initialized[0] = true;
+            vm.globals[0] = .{ .boolean = enabled };
+            if (enabled) {
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expectEqual(5, vm.steps);
+                try t.expectEqual(4, vm.cursor.instruction.ip);
+                try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), if (native) "invalid argument count" else "invalid default parameter order"));
+            } else _ = try vm.execute(&.{});
+            try t.expectEqual(.check_on_use, vm.program_state);
+        }
+    }
+}
+
+test "validated bytecode does not certify callback arity" {
+    const t = std.testing;
+    const input = "fn f(x:int)->int; x; end; result:=f(2)";
+    var diagnostic: ?source.Diagnostic = null;
+    var program = try @import("../../compiler.zig").compile(t.allocator, input, "arity.huak", .{}, &diagnostic);
+    defer program.deinit();
+    for ([_]types.Function{ .{ .bytecode = 1 }, .{ .native = @backingInt(@import("../../builtin.zig").Id.sqrt) } }) |function| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(.verified, vm.program_state);
+        try t.expectError(error.RuntimeFailed, vm.invokeFunction(.{ .function = function }, &.{}));
+        try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "invalid argument count"));
+    }
+}
+
 test "symbolic execution checks defaults and constants at the first evaluation" {
     const t = std.testing;
     const compiler = @import("../../compiler.zig");

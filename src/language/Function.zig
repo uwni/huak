@@ -2,6 +2,7 @@
 //! the correspondence between that range and its logical source locations.
 const std = @import("std");
 const bc = @import("bytecode.zig");
+const builtin = @import("builtin.zig");
 const Type = bc.Type;
 const Value = bc.Value;
 const Instruction = bc.Instruction;
@@ -122,19 +123,30 @@ pub fn logicalEvent(self: *const Function, step: usize) ?Instruction {
 /// represent a direct read or binding, even when their origins coincide.
 /// Ordinary hand-written programs may omit any suffix of their map.
 pub fn validSteps(self: *const Function) bool {
+    return self.inspectSteps() != .invalid;
+}
+
+/// A bad call, unlike a broken source map, is observable only if executed.
+/// Check each function declaration once and native ID/arity pairs during
+/// the same walk, without materializing defaults or reading registers.
+pub fn inspectSteps(self: *const Function) enum { invalid, check_calls, verified } {
     const indexed = self.first_steps.len != 0;
-    if (indexed and !self.completeIndex()) return false;
+    if (indexed and !self.completeIndex()) return .invalid;
     var first: u32 = 0;
+    var verified = self.parameterError(self.fixedCount()) == null;
     for (self.code, 0..) |ins, ip| {
-        if (!ins.validAddress()) return false;
-        if (ins.op == .finish_result and ip == 0) return false;
-        if (ins.target()) |to| if (to <= ip and self.code[to].op == .finish_result) return false;
+        if (!ins.validAddress()) return .invalid;
+        if (ins.op == .finish_result and ip == 0) return .invalid;
+        if (ins.target()) |to| if (to <= ip and self.code[to].op == .finish_result) return .invalid;
         if (indexed) {
-            if (self.firstStep(ip) != first) return false;
-        } else if (ins.address.direct()) return false;
-        first = std.math.add(u32, first, ins.address.steps()) catch return false;
+            if (self.firstStep(ip) != first) return .invalid;
+        } else if (ins.address.direct()) return .invalid;
+        first = std.math.add(u32, first, ins.address.steps()) catch return .invalid;
+        if (ins.op == .call_builtin and (ins.a >= builtin.signatures.len or !builtin.signatures[ins.a].acceptsCount(ins.b)))
+            verified = false;
     }
-    return if (indexed) self.locations.len() == first else self.locations.len() <= first;
+    if (self.locations.len() > first or (indexed and self.locations.len() != first)) return .invalid;
+    return if (verified) .verified else .check_calls;
 }
 
 pub fn eventLocation(self: *const Function, ip: usize, offset: u32) Location {
@@ -267,4 +279,23 @@ pub fn acceptsCount(self: Function, count: usize) bool {
     } else if (count > fixed) return false;
     for (@min(count, fixed)..fixed) |index| if (!self.hasDefault(index)) return false;
     return true;
+}
+
+/// Static and dynamic entries share the same signature diagnostics.
+pub fn parameterError(self: *const Function, count: usize) ?enum { count, variadic, conflicting_defaults, rest_default, order } {
+    if (!self.acceptsCount(count) or self.parameters.len > self.local_types.len) return .count;
+    const fixed = self.fixedCount();
+    if (self.variadic != null and !self.parameters[fixed].is(.list)) return .variadic;
+    if (self.defaults.len == 0 and self.default_functions.len == 0) return null;
+    var optional = false;
+    for (0..self.parameters.len) |i| {
+        const constant = self.defaults.len != 0 and self.defaults[i] != null;
+        const expression = self.default_functions.len != 0 and self.default_functions[i] != null;
+        if (constant and expression) return .conflicting_defaults;
+        if (constant or expression) {
+            if (i == fixed) return .rest_default;
+            optional = true;
+        } else if (optional and i < self.positionalCount()) return .order;
+    }
+    return null;
 }
