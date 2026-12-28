@@ -320,12 +320,15 @@ test "symbolic queries accept dimensionless quantities without changing the call
         \\fn f(x:float)->float x end
         \\fn positive(x:float)->bool x > 0 end
         \\fn aboveBound(lo:float,x:float)->bool x > lo end
-        \\fn sample(lo:float, hi:float)->list
+        \\fn same(q:float,x:float)->bool -q == -9007199254740993 end
+        \\fn sample(lo:float, hi:float, q:float)->list
         \\    roots:=expr.roots(f,lo,hi)["intervals"]
         \\    above:=expr.solve(positive,lo,hi)["intervals"]
         \\    bound:=expr.solve(aboveBound.with(lo),lo,hi)["intervals"]
         \\    pieces:=expr.partition(f,lo,hi,ymin:lo,ymax:hi)["pieces"]
-        \\    return [roots[0]["low"],above[0]["high"],pieces[0]["low"],-lo,bound[0]["high"]]
+        \\    hit:=same.with(q)
+        \\    matches:=expr.solve(hit,lo,hi)["intervals"]
+        \\    return [roots[0]["low"],above[0]["high"],pieces[0]["low"],-lo,bound[0]["high"],hit(0),len(matches)]
         \\end
         \\probe:=sample
     ;
@@ -339,14 +342,19 @@ test "symbolic queries accept dimensionless quantities without changing the call
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
         defer vm.deinit();
         _ = try vm.execute(&.{});
-        const samples = (try vm.invokeFunction(vm.getGlobal("probe").?, &.{
-            .{ .quantity = .{ .value = -1 } }, .{ .quantity = .{ .value = 1 } },
-        })).list;
-        try t.expectEqual(0, samples.get(0).number);
-        try t.expectEqual(1, samples.get(1).number);
-        try t.expectEqual(-1, samples.get(2).number);
-        try t.expectEqual(units.Quantity{ .value = 1 }, samples.get(3).quantity);
-        try t.expectEqual(1, samples.get(4).number);
+        const limit = 9007199254740992;
+        for ([_]Value{ .{ .number = limit }, .{ .quantity = .{ .value = limit } } }) |q| {
+            const samples = (try vm.invokeFunction(vm.getGlobal("probe").?, &.{
+                .{ .quantity = .{ .value = -1 } }, .{ .quantity = .{ .value = 1 } }, q,
+            })).list;
+            try t.expectEqual(0, samples.get(0).number);
+            try t.expectEqual(1, samples.get(1).number);
+            try t.expectEqual(-1, samples.get(2).number);
+            try t.expectEqual(units.Quantity{ .value = 1 }, samples.get(3).quantity);
+            try t.expectEqual(1, samples.get(4).number);
+            try t.expectEqual(q == .quantity, samples.get(5).boolean);
+            try t.expectEqual(@as(i64, @intFromBool(samples.get(5).boolean)), samples.get(6).int);
+        }
     }
 }
 

@@ -190,7 +190,7 @@ pub fn Colors(comptime Analysis: type) type {
         pub fn literal(self: *Self, input: bc.Value) !Value {
             const v = input.canonicalScalar();
             return switch (v) {
-                .int, .number, .boolean => .{ .number = try .literal(v) },
+                .int, .number, .boolean => .{ .number = try .literal(input) },
                 .handle => if (v.handle.kind == .gradient) .{ .captured = v } else self.add(.{ .fixed = try self.runtime.color(v) }),
                 .quantity => .{ .angle = .{ .number = try conversions.angular(v) } },
                 .string, .list, .function, .omitted => .{ .captured = v },

@@ -14,11 +14,14 @@ pub fn StackValue(comptime Boolean: type) type {
         unset,
         int: i64,
         number: f64,
+        /// A dimensionless quantity still compares with integers in f64.
+        quantity: f64,
         boolean: Boolean,
         scalar: expr.Id,
 
         pub fn literal(v: bc.Value) !Value {
-            return switch (v.canonicalScalar()) {
+            return switch (v) {
+                .quantity => |q| if (q.dimension.eql(.scalar)) .{ .quantity = q.value } else error.Unsupported,
                 inline .int, .number, .boolean => |n, tag| if (Boolean != bool and tag == .boolean)
                     known(n)
                 else
@@ -39,13 +42,14 @@ pub fn StackValue(comptime Boolean: type) type {
         fn concrete(self: Value) bc.Value {
             return switch (self) {
                 inline .int, .number, .boolean => |n, tag| @unionInit(bc.Value, @tagName(tag), if (Boolean != bool and tag == .boolean) n.known else n),
+                .quantity => |x| .{ .quantity = .{ .value = x } },
                 .scalar, .unset => unreachable,
             };
         }
 
         pub fn operand(self: Value) !expr.Operand {
             return switch (self) {
-                .int, .number => self.concrete().expressionOperand(),
+                .int, .number, .quantity => self.concrete().expressionOperand(),
                 .scalar => |id| .{ .ref = id },
                 else => error.Unsupported,
             };
@@ -54,7 +58,7 @@ pub fn StackValue(comptime Boolean: type) type {
         pub fn store(self: Value, expected: bc.Type) !Value {
             const actual: bc.Type = switch (self) {
                 .int => .int,
-                .number, .scalar => .number,
+                .number, .quantity, .scalar => .number,
                 .boolean => .boolean,
                 .unset => return error.Unsupported,
             };
@@ -73,8 +77,10 @@ pub fn StackValue(comptime Boolean: type) type {
         }
 
         pub fn identical(a: Value, b: Value) bool {
-            if (a == .number) return b == .number and @as(u64, @bitCast(a.number)) == @as(u64, @bitCast(b.number));
-            return std.meta.eql(a, b);
+            return switch (a) {
+                inline .number, .quantity => |x, tag| b == tag and @as(u64, @bitCast(x)) == @as(u64, @bitCast(@field(b, @tagName(tag)))),
+                else => std.meta.eql(a, b),
+            };
         }
 
         pub fn truth(self: Value) !Boolean {
