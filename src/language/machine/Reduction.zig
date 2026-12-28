@@ -259,7 +259,7 @@ pub noinline fn run(frame: View, f: *const bc.Function, ins: I, stop: usize) boo
                 !matches(f.local_types[slot], .{ .real = 0 })) return false;
             break :blk &frame.values[slot];
         },
-        else => return,
+        else => return false,
     };
     if (sum.* != .number) return false;
     const state = frame.values[ins.b..][0..3];
