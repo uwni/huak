@@ -91,7 +91,13 @@ test "dynamic integer ranges preserve precision endpoints and independent iterat
         \\bounds:=[1,3]
         \\sum:=0
         \\for i in bounds[0]:bounds[1] do; sum=sum+i; end
-        \\large:=[9007199254740993,9007199254740993]
+        \\n:=9007199254740993
+        \\large:=[n,n]
+        \\bound:scalar:=n
+        \\step:scalar:=1
+        \\exact_bounds:=[i for i in n:bound]
+        \\exact_steps:=[i for i in n:step:n]
+        \\exact_start:=[i for i in bound:n]
         \\visits:=0
         \\observed:=[]; for exact in large[0]:large[1] do; observed+=exact; visits=visits+1; end
         \\hi:=[9223372036854775806,9223372036854775807]
@@ -116,7 +122,9 @@ test "dynamic integer ranges preserve precision endpoints and independent iterat
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("sum").?.int);
-    try std.testing.expectEqual(@as(i64, 9007199254740993), types.sequence(machine.getGlobal("observed").?).?.get(0).int);
+    for ([_][]const u8{ "observed", "exact_bounds", "exact_steps", "exact_start" }) |name| {
+        try std.testing.expectEqual(@as(i64, 9007199254740993), types.sequence(machine.getGlobal(name).?).?.get(0).int);
+    }
     try std.testing.expectEqual(@as(i64, 3), machine.getGlobal("visits").?.int);
     try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("hi_count").?.int);
     try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("lo_count").?.int);

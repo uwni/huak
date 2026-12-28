@@ -217,9 +217,8 @@ pub const IterationInput = struct {
                 inputs.append(step);
                 _ = try operators.binaryType(self, .less_equal, first.kind, stop.kind, span);
                 _ = try operators.binaryType(self, .add, first.kind, step.kind, span);
-                if (first.kind.is(.any) or stop.kind.is(.any) or step.kind.is(.any)) break :range_type .any;
-                if (first.kind.eql(stop.kind) and first.kind.eql(step.kind)) break :range_type first.kind;
-                break :range_type if (first.kind.is(.int) or first.kind.is(.number)) .number else .scalar;
+                // An unresolved scalar may still be an exact integer at entry.
+                break :range_type first.kind.join(stop.kind).join(step.kind);
             },
             .collection => |expression| collection_type: {
                 const collection = try expressions.compileForEffects(self, context, expression);
