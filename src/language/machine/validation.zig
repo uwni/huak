@@ -15,20 +15,28 @@ const SequenceKey = templates.SequenceKey;
 
 pub const ProgramState = enum { unchecked, finite_scalars, check_on_use };
 
-/// A host may seed globals before execution. Keep a borrowed graph or
-/// nonfinite preload on the checked path for the entire invocation. This
-/// preserves the original consumer PC through arbitrary copies and calls.
-pub fn scalarInputs(self: *const Machine) numeric.ScalarInputs {
-    for (self.initialized, self.globals) |present, value| {
-        if (!present) continue;
-        switch (value) {
-            .number, .quantity => numeric.checkScalar(value) catch return .unchecked,
-            inline .vec2, .vec3 => |v| if (!v.isFinite()) return .unchecked,
-            else => if (isContainer(value)) return .unchecked,
+/// Internal helpers accept VM-owned graphs, but may receive unchecked
+/// scalar arguments. Running code either has a closed set of producers or
+/// can see raw host writes. Check the latter at the consuming instruction
+/// so copying, indexing or dropping a value cannot move a diagnostic.
+pub const Inputs = enum {
+    internal,
+    finite,
+    external,
+
+    pub fn entry(self: *const Machine) Inputs {
+        if (self.host.globalAccess() == .direct) return .external;
+        for (self.initialized, self.globals) |present, value| {
+            if (!present) continue;
+            switch (value) {
+                .number, .quantity => numeric.checkScalar(value) catch return .external,
+                inline .vec2, .vec3 => |v| if (!v.isFinite()) return .external,
+                else => if (isContainer(value)) return .external,
+            }
         }
+        return .finite;
     }
-    return .finite;
-}
+};
 
 /// Immutable bytecode, including scalar constants, is checked once per
 /// execution. A malformed constant can be unreachable. In that case leave
@@ -136,7 +144,7 @@ noinline fn assignOther(self: *Machine, mode: bytecode.Instruction.Mode, value: 
         if ((value != .int and value != .number and value != .quantity) or
             mode != numeric.conversionMode(expected, value.valueType()))
             return self.fail("invalid bytecode numeric conversion", .{});
-        if (self.scalar_inputs == .unchecked) try checkScalar(self, value);
+        if (self.inputs != .finite) try checkScalar(self, value);
         return convert(self, value, mode);
     }
     if (expected.is(.any)) return element(self, value);
@@ -160,7 +168,7 @@ pub fn element(self: *Machine, value: Value) Error!Value {
 /// write. Preloaded globals can still supply a nonfinite payload.
 pub inline fn exactScalar(self: *Machine, value: *const Value, expected: Type) Error!bool {
     if (!matchesScalar(value, expected)) return false;
-    if (self.scalar_inputs == .unchecked) try checkScalar(self, value.*);
+    if (self.inputs != .finite) try checkScalar(self, value.*);
     return true;
 }
 
@@ -182,7 +190,7 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
         inline .int, .number => |_, tag| {
             const kind: Type = comptime @field(Type, @tagName(tag));
             if (comptime expected.accepts(kind)) {
-                if (self.scalar_inputs == .unchecked) try checkScalar(self, value);
+                if (self.inputs != .finite) try checkScalar(self, value);
                 return convert(self, value, comptime numeric.conversionMode(expected, kind));
             }
         },
@@ -195,13 +203,13 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
 pub inline fn checkInput(self: *Machine, value: Value) Error!void {
     switch (value) {
         .int, .string, .boolean, .unit, .none => return,
-        .number, .quantity => if (self.scalar_inputs == .unchecked) try checkScalar(self, value),
+        .number, .quantity => if (self.inputs != .finite) try checkScalar(self, value),
         else => try checkFinite(self, value),
     }
 }
 
 pub fn checkFinite(self: *Machine, value: Value) Error!void {
-    return checkFiniteGraph(self, value, false);
+    return checkFiniteGraph(self, value, self.inputs == .external);
 }
 
 /// Ownership is a validation invariant, not a shortcut at an FFI boundary.

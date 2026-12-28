@@ -32,7 +32,7 @@ pub fn attach(self: *Executor, machine: *Machine) void {
     if (machine.host.ptr != expected.ptr or machine.host.tasks != null or
         !std.meta.eql(machine.host.vtable.*, expected.vtable.*)) return;
     if (!usablePlan(machine.program)) return;
-    machine.host.tasks = .{ .ptr = self, .vtable = &.{ .dispatch = dispatch } };
+    machine.host.tasks = .{ .ptr = self, .vtable = &.{ .globals = .vm, .dispatch = dispatch } };
 }
 
 /// Validate the scheduling structure once before installing the hook.

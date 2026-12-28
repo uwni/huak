@@ -132,7 +132,7 @@ instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm)
 outer_call_depth: usize = 0,
 started: bool = false,
 program_state: validation.ProgramState = .unchecked,
-scalar_inputs: @import("numeric.zig").ScalarInputs = .unchecked,
+inputs: validation.Inputs = .internal,
 parameters_prepared: bool = false,
 /// Execution-local, reproducible stream; never shared with isolated tasks.
 random: std.Random.Xoshiro256 = .init(0),
@@ -224,8 +224,8 @@ fn runEntry(self: *Machine, function: u32, task: ?*const bytecode.Task) Error!Va
     if (task) |region| self.frames.items[0].ip = region.start;
     // Only a top-level invocation owns its complete set of producers.
     // Standalone callbacks and raw frame entries take checked inputs.
-    self.scalar_inputs = validation.scalarInputs(self);
-    defer self.scalar_inputs = .unchecked;
+    self.inputs = .entry(self);
+    defer self.inputs = .internal;
     return self.run(task);
 }
 
@@ -253,6 +253,9 @@ pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
 fn runFrames(self: *Machine, task: ?*const bytecode.Task) Error!Value {
     // Tasks and native callbacks may enter without preparing parameters.
     try validation.checkProgram(self);
+    const saved = self.inputs;
+    if (saved == .internal) self.inputs = .external;
+    defer self.inputs = saved;
     return interpreter.run(self, task);
 }
 

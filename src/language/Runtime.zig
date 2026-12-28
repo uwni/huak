@@ -234,7 +234,17 @@ pub fn deinit(self: *Runtime) void {
     self.* = undefined;
 }
 
-const host_vtable: Machine.Host.VTable = .{ .callBuiltin = call, .field = field, .binary = binary, .typst = typeset, .typstBatch = typesetBatch, .typstModule = makeTypstModule, .typstMetrics = typstMetrics, .errorMessage = diagnostic };
+const host_vtable: Machine.Host.VTable = .{
+    .globals = .vm,
+    .callBuiltin = call,
+    .field = field,
+    .binary = binary,
+    .typst = typeset,
+    .typstBatch = typesetBatch,
+    .typstModule = makeTypstModule,
+    .typstMetrics = typstMetrics,
+    .errorMessage = diagnostic,
+};
 const single_host_vtable = blk: {
     var table = host_vtable;
     table.typstBatch = null;

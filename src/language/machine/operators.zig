@@ -48,7 +48,7 @@ pub fn negate(self: *Machine, value: Value) Error!Result {
         if (value.handle.kind == .expr) return nativeBinary(self, .negate, .unit, value);
         return nativeBinary(self, .subtract, .{ .int = 0 }, value);
     }
-    const result = (if (self.scalar_inputs == .finite) numeric.negateScalarValidated(value) else numeric.negate(value)) catch |err| return switch (err) {
+    const result = (if (self.inputs == .finite) numeric.negateScalarValidated(value) else numeric.negate(value)) catch |err| return switch (err) {
         error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
         else => failures.numericFailure(self, err),
     };
@@ -64,7 +64,7 @@ pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Er
         @memcpy(result[left.string.len..], right.string);
         return .{ .local = .{ .string = result } };
     }
-    return .{ .local = numeric.arithmetic(op, left, right, self.scalar_inputs) catch |err| return failures.numericFailure(self, err) };
+    return .{ .local = numeric.arithmetic(op, left, right, if (self.inputs == .finite) .finite else .unchecked) catch |err| return failures.numericFailure(self, err) };
 }
 
 fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {

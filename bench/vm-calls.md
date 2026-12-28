@@ -60,8 +60,9 @@ positional defaults and all named defaults retain their own contracts.
 The compiler lowers defaults in declaration order with ordinary expression
 semantics and publishes their functions once the prefix is known. This
 preserves the first diagnostic and lets annotated defaults refer to
-globals whose types are still being inferred. Discarded bodies stay in
-compiler scratch. Their shared constants can remain in unoptimized code.
+globals whose types are still being inferred. Discarded bodies and their
+private constants and argument tables stay in compiler scratch, including
+when optional optimization is disabled.
 The runtime continues to reject external signatures with a gap.
 
 ## Native calls

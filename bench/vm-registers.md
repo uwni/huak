@@ -63,8 +63,10 @@ One name denotes a unary input or two inputs of the same representation.
 can also contain a dimensionless `quantity`. That case still follows the
 quantity rules, including for comparison with integers above 2⁵³. The
 compiler propagates dimensions through products and ratios when the result
-is known. Unit cancellation produces a number. A value-dependent power
-leaves the result unknown. Modes `to_number`, `to_length` and `to_angle`
+is known. Modes `length` and `angle` use quantity payloads. The VM checks
+both dimensions before using a result precomputed by the unit library.
+Other dimensions and value-dependent powers use its dynamic rule. Unit
+cancellation produces a number. Modes `to_number`, `to_length` and `to_angle`
 convert at the original store or return, after evaluating the expression.
 A dimensionless quantity supplied by a host follows the same conversion
 to points or radians as its f64 magnitude.
@@ -72,12 +74,18 @@ to points or radians as its f64 magnitude.
 [Scalar dispatch](../src/language/machine/scalars.zig) checks the mode,
 the frame bounds, then the inputs and their tags in source order at the
 charged PC. A scalar equality still charges the root pair before comparing.
-Producers check their results. Transfers between registers need no graph
-walk. Because a host may populate globals directly, numeric consumers
-check finite scalar payloads before conversion or arithmetic. The VM
-validates the graph of each external constant or host result on entry.
-The optimizer
-and both execution paths share [numeric rules](../src/language/numeric.zig)
+Producers check their results. The VM checks immutable scalar constants
+once per execution. If that check finds a nonfinite value, the original
+load reports it only when reached. Host results, argument graphs and
+public equality operands always undergo full validation.
+
+Host and task callbacks default to direct access to globals. Under that
+contract, or with unverified preloaded inputs, consumers validate scalar
+payloads and cannot rely on graph ownership. A callback table can declare
+`globals = .vm` only if all its writes go through the VM, including any
+nested calls. For such an execution with finite inputs, register reads,
+copies and conversions reuse the producer's check. Both execution paths
+and the optimizer share [numeric rules](../src/language/numeric.zig)
 and [unit arithmetic](../src/drawing/units.zig). See the [mode, boundary
 and prefix tests](../src/language/tests/machine/scalars.zig).
 

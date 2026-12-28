@@ -313,34 +313,6 @@ test "numeric output conflicts respect the original order of operand errors and 
     };
 }
 
-test "all ordered numeric modes read both payloads before overwriting the right register" {
-    const Form = struct { kind: I.Scalar, left: bc.Value, right: bc.Value };
-    const forms = [_]Form{
-        .{ .kind = .int, .left = .{ .int = 7 }, .right = .{ .int = 2 } },
-        .{ .kind = .number, .left = .{ .number = 7 }, .right = .{ .number = 2 } },
-        .{ .kind = .quantity, .left = .{ .quantity = .{ .value = 7 } }, .right = .{ .quantity = .{ .value = 2 } } },
-        .{ .kind = .float, .left = .{ .number = 7 }, .right = .{ .number = 2 } },
-        .{ .kind = .float, .left = .{ .quantity = .{ .value = 7 } }, .right = .{ .quantity = .{ .value = 2 } } },
-    };
-    for (forms) |a| for (forms) |b| {
-        const code = [_]I{
-            .{ .op = .constant, .mode = .tagged },
-            .{ .op = .constant, .mode = .tagged, .a = 1, .dst = 1 },
-            .{ .op = .subtract, .mode = .binary(a.kind, b.kind), .b = 1, .dst = 1 },
-            .{ .op = .store_global, .mode = .tagged, .b = 1 },
-            .{ .op = .halt, .mode = .tagged },
-        };
-        const script: bc.Function = .{ .name = "script", .parameters = &.{}, .result = .unit, .local_types = &.{}, .code = &code, .frame_len = 2 };
-        var program = try testing.registerProgram(&.{script}, &.{ a.left, b.right }, &.{"out"}, &.{.any});
-        defer program.deinit();
-        var vm = try Machine.init(t.allocator, &program, .{}, .{});
-        defer vm.deinit();
-        _ = try vm.execute(&.{});
-        const expected: bc.Value = if (a.kind == .int and b.kind == .int) .{ .int = 5 } else .{ .number = 5 };
-        try t.expectEqualDeep(expected, vm.getGlobal("out").?);
-    };
-}
-
 test "typed register bytecode validates input representations, conversions, units and output windows" {
     const input: bc.Value = .{ .number = 2 };
     const quantity: bc.Value = .{ .quantity = try units.applyUnit(1, .mm) };

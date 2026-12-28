@@ -64,7 +64,7 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     const right = rhs orelse try frame.borrow(ins.b);
     if (!accepts(tags[1], right)) return vm.fail("invalid bytecode numeric input", .{});
     if (addr.bind == .none and info.effect != .value) try frame.output(ins.dst, 1);
-    if (vm.scalar_inputs == .unchecked) {
+    if (vm.inputs != .finite) {
         if (binary) try validateInput(vm, ins.op, left.*);
         try validateInput(vm, ins.op, right.*);
     }

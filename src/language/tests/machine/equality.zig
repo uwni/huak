@@ -43,6 +43,31 @@ test "host equality validates both operands before length shortcuts even with ma
     }
 }
 
+test "script equality cannot assume ownership of preloaded graphs" {
+    for ([_]@import("../../bytecode.zig").Op{ .equal, .not_equal }) |op| {
+        var program = try testProgram(&.{.{
+            .name = "script",
+            .code = &.{ ins(.load_global, 0), ins(.load_global, 1), ins(op, 0), ins(.store_global, 2), ins(.halt, 0) },
+            .parameters = &.{},
+            .result = .unit,
+            .local_types = &.{},
+        }}, &.{}, &.{ "a", "b", "result" }, &.{ .list, .list, .boolean });
+        defer program.deinit();
+        for ([_]bool{ true, false }) |same| {
+            var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer machine.deinit();
+            const list = try makeNumericList(&machine, 2, true);
+            list.list.owned.values.column.number.items[0] = std.math.nan(f64);
+            machine.globals[0] = list;
+            machine.globals[1] = if (same) list else try makeNumericList(&machine, 2, false);
+            @memset(machine.initialized[0..2], true);
+            try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
+            try std.testing.expectEqualStrings("arithmetic produced a non-finite value", machine.failure.?.text());
+            try std.testing.expect(machine.getGlobal("result") == null);
+        }
+    }
+}
+
 test "long homogeneous list equality uses zero temporary allocations and exact tick counts" {
     var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
     defer program.deinit();

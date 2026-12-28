@@ -20,7 +20,7 @@ const TypstShow = Machine.TypstShow;
 const Error = Machine.Error;
 
 ptr: ?*anyopaque = null,
-vtable: *const VTable = &.{},
+vtable: *const VTable = &.{ .globals = .vm },
 tasks: ?Tasks = null,
 
 /// Optional entries describe host capabilities. Callers check availability
@@ -50,7 +50,19 @@ pub fn errorMessage(self: Host) []const u8 {
     return if (self.vtable.errorMessage) |message| message(self.ptr) else "";
 }
 
+/// By default a callback can replace globals through its context, even
+/// when the signature does not receive a Machine. A VM-only implementation
+/// publishes through checked stores, including during synchronous re-entry.
+/// Both kinds of host must return fully valid values to the VM.
+pub const GlobalAccess = enum { direct, vm };
+
+pub fn globalAccess(self: Host) GlobalAccess {
+    if (self.tasks) |tasks| if (tasks.vtable.globals == .direct) return .direct;
+    return self.vtable.globals;
+}
+
 pub const VTable = struct {
+    globals: GlobalAccess = .direct,
     /// Arguments are borrowed until the first reentrant call. A host that
     /// invokes a script function must copy the values it still needs first.
     callBuiltin: ?*const fn (?*anyopaque, std.mem.Allocator, builtin.Id, []const Value, ?*Machine) anyerror!Value = null,
@@ -84,6 +96,7 @@ pub const Tasks = struct {
     }
 
     pub const VTable = struct {
+        globals: GlobalAccess = .direct,
         /// False leaves execution untouched and uses the ordinary instruction
         /// loop. True publishes the entire straight-line region, charges the
         /// actual work and advances the same frame to its exclusive end.
