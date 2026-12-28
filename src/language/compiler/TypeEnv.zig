@@ -156,16 +156,12 @@ fn depth(head: ?*Proof) usize {
 }
 
 fn push(allocator: std.mem.Allocator, head: ?*Proof, condition: *Proof) !*Proof {
-    const result = try allocator.create(Proof);
-    result.* = .{ .origin = .{ .effect = .{ .previous = head, .condition = condition, .depth = depth(head) + 1 } } };
-    return result;
+    return Proof.create(allocator, .{ .effect = .{ .previous = head, .condition = condition, .depth = depth(head) + 1 } });
 }
 
 fn since(allocator: std.mem.Allocator, head: ?*Proof, proof: ?*Proof) !?*Proof {
     const start = head orelse return proof;
-    const result = try allocator.create(Proof);
-    result.* = .{ .origin = .{ .since = .{ .start = start, .value = proof } } };
-    return result;
+    return try Proof.create(allocator, .{ .since = .{ .start = start, .value = proof } });
 }
 
 fn record(self: *TypeEnv, allocator: std.mem.Allocator, key: Key, proof: ?*Proof) !void {
@@ -175,9 +171,7 @@ fn record(self: *TypeEnv, allocator: std.mem.Allocator, key: Key, proof: ?*Proof
 
 fn suffix(allocator: std.mem.Allocator, head: *Proof, stop: ?*Proof) !*Proof {
     if (stop == null) return head;
-    const result = try allocator.create(Proof);
-    result.* = .{ .origin = .{ .range = .{ .head = head, .stop = stop } } };
-    return result;
+    return Proof.create(allocator, .{ .range = .{ .head = head, .stop = stop } });
 }
 
 fn applyEffects(allocator: std.mem.Allocator, proof: ?*Proof, guards: ?*Proof) !?*Proof {
@@ -203,20 +197,20 @@ pub fn invalidateGlobals(self: *TypeEnv, context: *Context) !void {
 pub fn combine(allocator: std.mem.Allocator, current: ?*Proof, required: *Proof) !*Proof {
     const left = current orelse return required;
     if (left == required) return left;
-    const both = try allocator.create(Proof);
-    both.* = .{ .origin = .{ .both = .{ .left = left, .right = required } } };
-    return both;
+    return Proof.create(allocator, .{ .both = .{ .left = left, .right = required } });
 }
 
 pub fn invalidateUnless(self: *TypeEnv, context: *Context, guard: ?*Proof) !void {
-    if (self.source == .history) return self.restore(context.localAllocator(), .{});
+    if (guard == null and self.source == .history) return self.restore(context.localAllocator(), .{});
     try self.writable(context.localAllocator());
     if (self.narrowed.count() == 0) return;
     if (guard) |proof| {
         const allocator = context.localAllocator();
         const node = try push(allocator, self.get(effects) orelse null, proof);
         try self.narrowed.put(allocator, effects, node);
-        return context.compiler.forward.scanning.updates.put(allocator, effects, {});
+        if (context.entry and context.compiler.forward == .scanning)
+            try context.compiler.forward.scanning.updates.put(allocator, effects, {});
+        return;
     }
     var iterator = self.narrowed.iterator();
     while (iterator.next()) |entry| {

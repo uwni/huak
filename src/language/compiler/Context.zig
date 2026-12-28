@@ -331,16 +331,8 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum 
     const compiler = self.compiler;
     if (binding.local or binding.symbol.index < compiler.global_base) return binding;
     const index = binding.symbol.index;
-    if (compiler.forward == .scanning) {
-        const flow = compiler.forward.scanning;
-        if (self.uses != null) try flow.track(binding);
-        if (!binding.symbol.header_visible) {
-            // Index first writes in script order even if real lowering has
-            // already reached a later statement.
-            binding.symbol.kind = flow.knownType(index) orelse .any;
-            binding.symbol.inferable = !flow.inferred.contains(index);
-        }
-    } else if (binding.symbol.header_visible) {
+    if (compiler.forward == .scanning and self.uses != null) try compiler.forward.scanning.track(binding);
+    if (binding.symbol.header_visible) {
         if (binding.symbol.inferable and !self.effectsOnly()) {
             const site = if (access == .declare and compiler.projection == null) self else null;
             binding.symbol.kind = (try symbols.resolveGlobal(compiler, site, index, span)).?;
@@ -348,7 +340,7 @@ pub fn resolveBinding(self: *Context, target: Binding, span: Span, access: enum 
         }
     } else {
         const use: symbols.Dependency = .{ .index = index, .span = span };
-        if (self.type_only and !self.entry) try compiler.visibility.check(compiler, use);
+        if (self.type_only and !self.entry and compiler.forward != .scanning) try compiler.visibility.check(compiler, use);
         try @import("Forward.zig").resolve(self, &binding, use, access != .read);
     }
     return binding;

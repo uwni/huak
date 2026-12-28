@@ -269,3 +269,47 @@ test "forward chain reads independent writes through a single wide result" {
     defer program.deinit();
     try std.testing.expectEqual(Type.int, testGlobalType(&program, "answer"));
 }
+
+test "projected statements keep first-store types for effects and optional proofs" {
+    const project = "projection.project_scene([],0deg,0deg,0pt,1pt,false,false,0deg,[],false,z,0.1)";
+    const cases = [_]struct { body: []const u8, optional: bool = false }{
+        .{ .body = "z:=1; x:=block u:int? :=none; u=z; u end" },
+        .{ .body = "z:=1; x:=block if true then t=z+1 else t=z end; t end" },
+        .{ .body = "z:=if false then 1 else none end; x:=block z=1; z end" },
+        .{ .body = "a:=1; z:=if false then a else none end; x:=block z=1; z end" },
+        .{ .body = "z:=[1][0]; x:=block t=z; t end", .optional = true },
+        .{ .body = "z:=false; x:=block if false then " ++ project ++ " end; t end" },
+        .{ .body = "z:type(false):=false; x:=block while false do " ++ project ++ " end; t end" },
+        .{ .body = "x:=block while false do " ++ project ++ " end; t end; z:type(false):=false" },
+        .{ .body = "while false do " ++ project ++ " end; z:type(false):=false; x:=t" },
+        .{ .body = "while false do " ++ project ++ " end; z:any:=false; x:=t", .optional = true },
+        .{ .body = "fn wipe(p:vec2)->vec2; t=none; p; end; while false do transform.mapped(path((0,0)),z) end; z:type(wipe):=wipe; x:=t", .optional = true },
+    };
+    for (cases) |case| for ([_][]const u8{ "", "if false then z end; ", "if false then y end; " }) |prefix| {
+        const input = try std.testing.allocator.print("{s}t:int? :=none; t=2; {s}; y:type(x):=2", .{ prefix, case.body });
+        defer std.testing.allocator.free(input);
+        var d: ?Diagnostic = null;
+        errdefer std.debug.print("failed {s} {s}\n", .{ input, if (d) |diagnostic| diagnostic.text() else "" });
+        var program = try compile(std.testing.allocator, input, "flow.huak", .{}, &d);
+        defer program.deinit();
+        try std.testing.expectEqual(case.optional, testGlobalType(&program, "y").isOptional());
+    };
+}
+
+test "loop effect inspection cannot report a later annotation before an earlier error" {
+    const input = "t:int? :=none; t=2; while false do u:int:=\"bad\"; transform.mapped(path((0,0)),z) end; z:type(z):=false";
+    var d: ?Diagnostic = null;
+    try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "order.huak", .{}, &d));
+    try std.testing.expectEqualStrings("expected int, found string", d.?.text());
+}
+
+test "a future callback type is available to loads but retains its lexical requirement" {
+    const body = "t:int? :=none; t=2; while false do projection.project_scene([],0deg,0deg,0pt,1pt,false,false,0deg,[],false,z,0.1) end; ";
+    inline for (.{ "", "if false then z end; " }) |prefix| {
+        var d: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, prefix ++ body ++ "answer:int:=t; z:=false", "load.huak", .{}, &d);
+        defer program.deinit();
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, prefix ++ body ++ "answer:type(t):=2; z:=false", "lexical.huak", .{}, &d));
+        try std.testing.expectEqualStrings("cannot take type(...) of 'z' before its type is known; add an explicit type annotation", d.?.text());
+    }
+}

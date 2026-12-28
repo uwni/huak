@@ -69,13 +69,17 @@ pub const Statement = struct {
     answers: std.AutoHashMapUnmanaged(u32, ?Result) = .{},
     uses: ?*ValueUses = null,
 
-    fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Result {
+    fn resolve(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Type {
         const entry = try self.answers.getOrPut(owner.build.syntax_allocator, ordinal);
-        if (entry.found_existing)
-            return entry.value_ptr.* orelse owner.fail(self.source.span, "cyclic type dependency in assignment", .{});
-        entry.value_ptr.* = null;
-        const query: TypeQuery = .{ .job = .{ .output = .{ .statement = self, .ordinal = ordinal } } };
-        return query.run(owner, null);
+        const result = if (entry.found_existing)
+            entry.value_ptr.* orelse return owner.fail(self.source.span, "cyclic type dependency in assignment", .{})
+        else blk: {
+            entry.value_ptr.* = null;
+            const query: TypeQuery = .{ .job = .{ .output = .{ .statement = self, .ordinal = ordinal } } };
+            break :blk try query.run(owner, null);
+        };
+        try result.availability.reuse(owner);
+        return result.kind;
     }
 
     pub fn evaluate(self: *Statement, owner: *Compiler, ordinal: u32) anyerror!Result {
@@ -110,10 +114,7 @@ pub const Statement = struct {
 
     fn definition(self: *Statement, owner: *Compiler, index: u32) anyerror!Type {
         const init = owner.forward.active.inferred.get(index).?;
-        if (init.kind) |kind| return kind;
-        const result = try self.resolve(owner, init.ordinal);
-        try result.availability.reuse(owner);
-        return result.kind;
+        return init.kind orelse self.resolve(owner, init.ordinal);
     }
 };
 
@@ -133,36 +134,21 @@ pub const Proof = struct {
             switch (self.source) {
                 .optional => return true,
                 .dynamic => return false,
-                .write => |id| return (try (Argument{ .statement = self.statement, .source = .{ .write = id } }).kind(compiler)).isOptional(),
-                .global => return (try (Argument{ .statement = self.statement, .source = .{ .global = self.index } }).kind(compiler)).isOptional(),
+                .write => |id| return (try self.statement.resolve(compiler, id)).isOptional(),
+                .global => return (try globalType(compiler, .{ .index = self.index, .span = self.statement.source.span })).isOptional(),
             }
         }
     };
 
-    /// The caller's actual type is queried in its original statement.
-    /// Loop entry may refer directly to an earlier declaration; a call
-    /// operand has its own ordinal like any other expression supplying a type.
-    const Argument = struct {
-        statement: *Statement,
-        source: union(enum) { write: u32, global: u32 },
-
-        fn kind(self: Argument, owner: *Compiler) anyerror!Type {
-            switch (self.source) {
-                .write => |index| {
-                    const result = try self.statement.resolve(owner, index);
-                    try result.availability.reuse(owner);
-                    return result.kind;
-                },
-                .global => |index| {
-                    const name = owner.global_names.items[index - owner.global_base];
-                    const symbol = owner.owner.globals.get(name).?;
-                    var context = Context.init(owner, true, false, .unit);
-                    const binding = try context.resolveBinding(.{ .symbol = symbol, .local = false }, self.statement.source.span, .read);
-                    return binding.symbol.kind;
-                },
-            }
-        }
-    };
+    /// A loop's back edge can depend on a declaration that has not been
+    /// reached yet. Demand it only when a surviving fact is actually read.
+    fn globalType(owner: *Compiler, use: symbols.Dependency) anyerror!Type {
+        const name = owner.global_names.items[use.index - owner.global_base];
+        const symbol = owner.owner.globals.get(name).?;
+        var context = Context.init(owner, true, false, .unit);
+        const binding = try context.resolveBinding(.{ .symbol = symbol, .local = false }, use.span, .read);
+        return binding.symbol.kind;
+    }
 
     pub const Range = struct {
         head: ?*const Proof,
@@ -180,12 +166,19 @@ pub const Proof = struct {
         effect: struct { previous: ?*Proof, condition: *Proof, depth: usize },
         since: struct { start: *Proof, value: ?*Proof },
         range: Range,
-        callback: Argument,
+        callback: struct { statement: *Statement, ordinal: u32 },
+        callback_global: symbols.Dependency,
         established: symbols.Availability,
         write: Write,
         both: struct { left: *Proof, right: *Proof },
     },
     known: ?struct { present: bool, availability: symbols.Availability } = null,
+
+    pub fn create(allocator: std.mem.Allocator, origin: @FieldType(Proof, "origin")) !*Proof {
+        const proof = try allocator.create(Proof);
+        proof.* = .{ .origin = origin };
+        return proof;
+    }
 
     pub fn range(self: *const Proof) Range {
         return if (self.origin == .range) self.origin.range else .{ .head = self };
@@ -209,16 +202,13 @@ pub const Proof = struct {
                     }
                     break :blk true;
                 },
-                .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.kind(owner)),
+                .callback => |arg| !@import("../builtin.zig").Callbacks.callable(try arg.statement.resolve(owner, arg.ordinal)),
+                .callback_global => |use| !@import("../builtin.zig").Callbacks.callable(try globalType(owner, use)),
                 .established => |deps| blk: {
                     inference.availability = deps;
                     break :blk true;
                 },
-                .write => |write| blk: {
-                    const result = try write.statement.resolve(owner, write.ordinal);
-                    try result.availability.reuse(owner);
-                    break :blk TypeEnv.present(result.kind);
-                },
+                .write => |write| TypeEnv.present(try write.statement.resolve(owner, write.ordinal)),
                 .both => |pair| try pair.left.resolve(owner) and try pair.right.resolve(owner),
             };
             self.known = .{ .present = present, .availability = inference.availability };
@@ -320,10 +310,8 @@ fn statement(self: *Forward) !*Statement {
     return item;
 }
 
-pub fn callback(self: *Forward, source: @FieldType(Proof.Argument, "source")) !*Proof {
-    const proof = try self.owner.build.syntax_allocator.create(Proof);
-    proof.* = .{ .origin = .{ .callback = .{ .statement = try self.statement(), .source = source } } };
-    return proof;
+pub fn callback(self: *Forward, ordinal: u32) !*Proof {
+    return Proof.create(self.owner.build.syntax_allocator, .{ .callback = .{ .statement = try self.statement(), .ordinal = ordinal } });
 }
 
 pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual: Type, ordinal: u32, closed: bool) !?*Proof {
@@ -334,20 +322,34 @@ pub fn remember(self: *Forward, binding: symbols.Binding, initial: bool, actual:
         try self.inferred.put(scratch, binding.symbol.index, .{ .statement = item, .kind = if (closed) actual else null, .position = self.inferred.count(), .ordinal = ordinal });
         return null;
     }
-    const proof = try scratch.create(Proof);
-    proof.* = .{ .origin = .{ .write = .{
+    return try Proof.create(scratch, .{ .write = .{
         .statement = item,
         .index = binding.symbol.index,
         .ordinal = ordinal,
         .source = if (binding.symbol.kind.isOptional()) .optional else if (self.uses.types.get(TypeEnv.keyOf(binding))) |id|
             .{ .write = id }
         else if (binding.local) .dynamic else .global,
-    } } };
-    return proof;
+    } });
 }
 
-pub fn knownType(self: *Forward, index: u32) ?Type {
-    return if (self.inferred.get(index)) |def| def.kind else null;
+/// A missing declaration and an established binding with an unresolved
+/// type are different states. Project the same first stores the indexer
+/// had seen, even if a later query has since advanced it further.
+pub fn observed(owner: *Compiler, binding: symbols.Binding) ??Type {
+    const symbol = binding.symbol;
+    if (binding.local or symbol.header_visible or symbol.index < owner.global_base or
+        (owner.forward != .scanning and owner.projection == null))
+        return if (symbol.inferable) null else symbol.kind;
+
+    const flow = if (owner.forward == .scanning) owner.forward.scanning else owner.forward.active;
+    const init = flow.inferred.get(symbol.index) orelse return null;
+    if (owner.projection) |probe| {
+        if (init.statement == probe.statement) {
+            const seen = probe.seen(flow, symbol.index) orelse return null;
+            if (seen) |kind| return kind;
+        } else if (init.statement.source.span.start > probe.statement.source.span.start) return null;
+    }
+    return init.kind;
 }
 
 pub fn initializer(self: *Forward, index: u32) ?*Statement {
@@ -368,15 +370,16 @@ pub fn resolve(context: *Context, binding: *symbols.Binding, use: symbols.Depend
     const required = (context.type_only and !context.entry) or context.default_state == .inferred;
     const symbol = &binding.symbol;
     var known: ?Type = null;
-    if (owner.projection) |probe| {
-        if (owner.forward.active.initializer(use.index) == probe.statement) {
-            const seen = probe.seen(owner.forward.active, use.index);
-            symbol.inferable = seen == null;
-            if (first and symbol.inferable) return;
-            if (seen) |value| known = value;
+    if (owner.forward == .scanning or owner.projection != null) {
+        const seen = observed(owner, binding.*);
+        symbol.inferable = seen == null;
+        known = seen orelse null;
+        if (context.effectsOnly()) {
+            symbol.kind = known orelse .any;
+            return;
         }
+        if (first and symbol.inferable) return;
     } else if (first) return;
-    if (context.effectsOnly()) return;
     if (!symbol.inferable and owner.projection == null) {
         if (owner.dependency != null and owner.forward == .active) {
             if (owner.forward.active.inferred.get(use.index)) |init| if (init.limit) |limit| {

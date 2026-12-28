@@ -90,8 +90,7 @@ pub fn compile(self: *Compiler, context: *Context, name: []const u8, annotation:
         }
         proof = try flow.remember(binding, initial_write, actual.kind, write.write, uses.deferred == deferred);
     } else if (may_narrow and infer and @import("TypeEnv.zig").present(actual.kind) and inference.availability.missing(self) != null) {
-        proof = try context.localAllocator().create(Proof);
-        proof.?.* = .{ .origin = .{ .established = inference.availability } };
+        proof = try Proof.create(context.localAllocator(), .{ .established = inference.availability });
     }
     try context.type_env.onAssign(context, binding, actual.kind, may_narrow, proof);
 }

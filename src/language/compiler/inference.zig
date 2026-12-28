@@ -2,6 +2,7 @@
 //! and narrowing are still current. This accumulator lives for one call.
 const Context = @import("Context.zig");
 const TypeEnv = @import("TypeEnv.zig");
+const Forward = @import("Forward.zig");
 const builtin = @import("../builtin.zig");
 const Type = @import("../bytecode.zig").Type;
 
@@ -11,7 +12,7 @@ pub const Result = struct {
     first: Type = .any,
     callbacks: builtin.Callbacks,
     invokes_script: bool = false,
-    guard: ?*@import("Forward.zig").Proof = null,
+    guard: ?*Forward.Proof = null,
 
     pub fn init(signature: builtin.Signature) Result {
         return .{ .id = signature.id, .kind = signature.result, .callbacks = .of(signature.id) };
@@ -40,25 +41,23 @@ pub const Result = struct {
     }
 };
 
-/// A back edge can use an earlier binding, but not a new local's
-/// initializer or an annotation whose declaration has not been visited.
+/// Inspecting a back edge must not trigger diagnostics out of order.
+/// A global contract belongs to its declaration, whether or not a
+/// preceding use already requested it.
 pub fn mayInvokeBinding(context: *Context, binding: @import("symbols.zig").Binding, span: @import("../source.zig").Span) !bool {
-    const current = if (context.compiler.forward == .scanning)
-        try context.resolveBinding(binding, span, .read)
+    const compiler = context.compiler;
+    const symbol = binding.symbol;
+    const known = Forward.observed(compiler, binding) orelse null;
+    if (known) |kind| if (!kind.is(.any)) return builtin.Callbacks.callable(kind);
+    const source = if (context.entry and context.uses != null) context.uses.?.types.get(TypeEnv.keyOf(binding)) else null;
+    const proof = if (source) |ordinal|
+        try compiler.forward.scanning.callback(ordinal)
+    else if (known == null and !binding.local and symbol.index >= compiler.global_base)
+        try Forward.Proof.create(context.localAllocator(), .{ .callback_global = .{ .index = symbol.index, .span = span } })
     else
-        binding;
-    if (current.symbol.kind.is(.any) and context.entry and context.uses != null) {
-        const flow = context.compiler.forward.scanning;
-        const proof = if (flow.uses.types.get(TypeEnv.keyOf(binding))) |ordinal|
-            try flow.callback(.{ .write = ordinal })
-        else if (!binding.local and binding.symbol.index >= context.compiler.global_base)
-            try flow.callback(.{ .global = binding.symbol.index })
-        else
-            return true;
-        try context.type_env.invalidateUnless(context, proof);
-        return false;
-    }
-    return builtin.Callbacks.callable(current.symbol.kind);
+        return true;
+    try context.type_env.invalidateUnless(context, proof);
+    return false;
 }
 
 pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: Type, slot: usize, result: ?*Result) anyerror!Context.Ref {
@@ -74,7 +73,7 @@ pub fn argument(context: *Context, expr: *@import("../ast.zig").Expr, expected: 
         r.observe(slot, actual.kind);
         if (callback and builtin.Callbacks.callable(actual.kind)) {
             if (track and context.uses != null and actual.kind.is(.any)) {
-                const proof = try context.compiler.forward.scanning.callback(.{ .write = context.demand.write });
+                const proof = try context.compiler.forward.scanning.callback(context.demand.write);
                 r.guard = try TypeEnv.combine(context.localAllocator(), r.guard, proof);
             } else r.invokes_script = true;
         }

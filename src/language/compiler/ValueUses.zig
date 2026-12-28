@@ -90,7 +90,7 @@ pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), outpu
             }
         },
         .proof => |proof| switch (proof.origin) {
-            .established => {},
+            .established, .callback_global => {},
             .since => unreachable,
             .effect, .range => {
                 if ((try joins.getOrPut(scratch, proof)).found_existing) continue;
@@ -100,8 +100,8 @@ pub fn request(self: *const ValueUses, compiler: *@import("Compiler.zig"), outpu
                     try work.append(scratch, .{ .proof = guard });
                 }
             },
-            .callback => |arg| if (arg.statement.uses == self and arg.source == .write)
-                try work.append(scratch, .{ .write = arg.source.write }),
+            .callback => |arg| if (arg.statement.uses == self)
+                try work.append(scratch, .{ .write = arg.ordinal }),
             .write => |write| if (write.statement.uses == self and try write.canNarrow(compiler)) {
                 try work.append(scratch, .{ .write = write.ordinal });
             },
