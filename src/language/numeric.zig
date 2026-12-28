@@ -15,8 +15,8 @@ pub const ValueError = NumericError || units.Error || error{TypeMismatch};
 pub const CompareError = NumericError || units.Error || error{ IncompatibleValues, NotOrderable };
 
 pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Value {
-    const order = try units.compare(try types.asQuantity(a), try types.asQuantity(b));
-    return if (kind.first().matches(order)) a else b;
+    if (!a.valueType().isScalar() or !b.valueType().isScalar()) return error.TypeMismatch;
+    return if (kind.first().matches(try compare(a, b))) a else b;
 }
 
 pub fn negate(value: Value) ValueError!Value {
@@ -365,4 +365,19 @@ test "shared dimensional arithmetic retains vectors quantities and unit ratios" 
     try std.testing.expectError(error.DimensionMismatch, makeVector(2, .{ .{ .int = 1 }, centimetre }, .unchecked));
     try std.testing.expectError(error.DimensionMismatch, valueArithmetic(.add, centimetre, .{ .int = 1 }));
     try std.testing.expectError(error.DivisionByZero, valueArithmetic(.divide, centimetre, .{ .int = 0 }));
+}
+
+test "extrema keep exact integer order and the first operand on ties" {
+    const t = std.testing;
+    const x: Value = .{ .int = 9007199254740992 };
+    const y: Value = .{ .int = 9007199254740993 };
+    const real: Value = .{ .number = 9007199254740992.0 };
+    try t.expectEqual(y.int, (try extremum(.max, x, y)).int);
+    try t.expectEqual(x.int, (try extremum(.min, y, x)).int);
+    try t.expectEqual(real.number, (try extremum(.min, y, real)).number);
+    try t.expectEqual(x.int, (try extremum(.max, x, real)).int);
+    try t.expectEqual(real.number, (try extremum(.max, real, x)).number);
+    try t.expectError(error.TypeMismatch, extremum(.min, .{ .string = "a" }, .{ .string = "b" }));
+    try t.expectError(error.NonFinite, extremum(.max, y, .{ .number = std.math.nan(f64) }));
+    try t.expectError(error.DimensionMismatch, extremum(.min, x, .{ .quantity = .{ .value = 1, .dimension = .distance } }));
 }
