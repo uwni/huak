@@ -19,13 +19,16 @@ test "compile errors identify invalid symbols types and control flow" {
     }
 }
 
-test "a compound base still requires a dimensionless exponent" {
-    const input = "x:=2mm*2mm; y:=if false then x^1mm else 0 end";
-    for ([_]bool{ false, true }) |optimize| {
+test "scalar exponents must be dimensionless" {
+    for ([_][]const u8{
+        "if false then (2mm*2mm)^1mm end",
+        "fn f(x:expr)->expr; x^1mm; end",
+        "fn f(x:expr,k:quantity)->expr; x^k; end",
+    }) |input| for ([_]bool{ false, true }) |optimize| {
         var d: ?Diagnostic = null;
         try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "power.huak", .{ .optimize = optimize }, &d));
         try std.testing.expectEqualStrings("an exponent must be dimensionless", d.?.text());
-    }
+    };
 }
 
 test "explicit and dynamic any values do not acquire a later incidental type" {

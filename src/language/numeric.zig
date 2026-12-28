@@ -134,11 +134,14 @@ pub fn arithmeticOp(op: Op) ?units.Arithmetic {
     };
 }
 
-/// Static result of a binary operation on two scalars. A quantity with
+/// Static scalar operations and symbolic powers with a scalar exponent. A quantity with
 /// unknown dimension can yield another quantity or a dimensionless number.
 pub fn scalarBinaryType(op: Op, left: types.Type, right: types.Type) error{ DimensionMismatch, DimensionOverflow }!types.Type {
     // The exponent must admit a number even when the base has no known dimension.
-    if (op == .power and !types.Type.number.accepts(right)) return error.DimensionMismatch;
+    if (op == .power) {
+        if (!types.Type.number.accepts(right)) return error.DimensionMismatch;
+        if (left.is(.expr)) return .expr;
+    }
     const comparison = op.info().numeric == .boolean;
     const a = left.scalarDimension() orelse return if (comparison) .boolean else .scalar;
     const b = right.scalarDimension() orelse return if (comparison) .boolean else .scalar;

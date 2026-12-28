@@ -120,7 +120,7 @@ pub fn binary(self: *Compiler, context: *Context, op: bc.Op, left: Context.Ref, 
 }
 
 pub fn binaryType(self: *Compiler, operation: bc.Op, left: Type, right: Type, span: Span) !Type {
-    if (left.isScalar() and right.isScalar()) {
+    if (right.isScalar() and (left.isScalar() or (operation == .power and left.is(.expr)))) {
         return @import("../numeric.zig").scalarBinaryType(operation, left, right) catch |err| switch (err) {
             error.DimensionMismatch => if (operation == .power)
                 self.fail(span, "an exponent must be dimensionless", .{})
