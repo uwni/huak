@@ -4,6 +4,7 @@
 const std = @import("std");
 const bc = @import("bytecode.zig");
 const specialization = @import("specialization.zig");
+const UnitPlan = @import("numeric.zig").UnitPlan;
 const I = bc.Instruction;
 const Allocator = std.mem.Allocator;
 const Error = Allocator.Error || error{ InvalidBytecode, BytecodeCapacity };
@@ -46,7 +47,7 @@ pub const Layout = struct {
     /// relocation column links pending PCs until physical sizes are known.
     pub fn init(function: *const bc.Function, scratch: Allocator) Error!Layout {
         const code = function.code;
-        if (code.len == 0 or function.first_steps.len != 0) return error.InvalidBytecode;
+        if (code.len == 0 or function.first_steps.len != 0 or function.unit_plans.len != 0) return error.InvalidBytecode;
         const end = std.math.maxInt(u32);
         if (code.len > end or function.local_types.len > end) return error.BytecodeCapacity;
         var columns = try Columns.initCapacity(scratch, code.len);
@@ -103,7 +104,9 @@ pub const Layout = struct {
         var small: [64]u32 = undefined;
         const refs = if (self.peak > small.len) try scratch.alloc(u32, self.peak) else &small;
         defer if (self.peak > small.len) scratch.free(refs);
-        const count = try self.analyze(function, program, refs, scratch);
+        var plans: std.ArrayList(UnitPlan) = .empty;
+        defer plans.deinit(scratch);
+        const count = try self.analyze(function, program, refs, scratch, &plans);
         const output = try storage.alloc(I, count);
         errdefer storage.free(output);
         const positions = self.columns.items(.position);
@@ -150,17 +153,26 @@ pub const Layout = struct {
             if (ins.op == .call and ins.mode != .dead)
                 ins.address.transfer = frame_len - (ins.dst + 1) <= ins.b;
         }
+        const units = try storage.dupe(UnitPlan, plans.items);
+        errdefer storage.free(units);
+        for (units) |*plan| plan.pc = positions[plan.pc];
         function.first_steps = try bc.Function.indexSteps(storage, output, code.len);
+        function.unit_plans = units;
         function.code = output;
         function.frame_len = frame_len;
     }
 
-    fn analyze(self: Layout, function: *const bc.Function, program: ?*const bc.Program, defs: []u32, scratch: Allocator) Error!u32 {
+    fn analyze(self: Layout, function: *const bc.Function, program: ?*const bc.Program, defs: []u32, scratch: Allocator, plans: *std.ArrayList(UnitPlan)) Error!u32 {
         var small_facts: [64]specialization.Fact = undefined;
         const spill = program != null and self.peak > small_facts.len;
         const facts = if (spill) try scratch.alloc(specialization.Fact, self.peak) else &small_facts;
         defer if (spill) scratch.free(facts);
-        var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts } else null;
+        var bindings: [32]specialization.Local = undefined;
+        const size = if (program != null) function.local_types.len else 0;
+        const locals_facts = if (size <= bindings.len) bindings[0..size] else try scratch.alloc(specialization.Local, size);
+        defer if (size > bindings.len) scratch.free(locals_facts);
+        @memset(locals_facts, .{});
+        var scalar: ?specialization.State = if (program) |p| .{ .program = p, .function = function, .facts = facts, .locals = locals_facts } else null;
         const code = function.code;
         const modes = self.columns.items(.mode);
         const addresses = self.columns.items(.address);
@@ -182,9 +194,11 @@ pub const Layout = struct {
                 return error.InvalidBytecode;
             if (info.effect == .iteration and !ins.iterator().fits(locals)) return error.InvalidBytecode;
             ins.mode = .tagged;
-            if (scalar) |*state| state.select(&ins, before, n, boundary);
-            modes[index] = ins.mode;
             const ip: u32 = @intCast(index);
+            if (scalar) |*state| {
+                if (state.select(&ins, ip, before, n, boundary)) |plan| try plans.append(scratch, plan);
+            }
+            modes[index] = ins.mode;
             if (boundary) first = before;
             const use = &uses[ip];
             const typed = ins.mode.inputs() != null;

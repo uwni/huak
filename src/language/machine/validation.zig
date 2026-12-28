@@ -13,7 +13,7 @@ const templates = @import("templates.zig");
 const Error = Machine.Error;
 const SequenceKey = templates.SequenceKey;
 
-pub const ProgramState = enum { unchecked, finite_scalars, check_on_use };
+pub const ProgramState = enum { unchecked, verified, check_on_use };
 
 /// Internal helpers accept VM-owned graphs, but may receive unchecked
 /// scalar arguments. Running code either has a closed set of producers or
@@ -59,14 +59,18 @@ pub fn checkProgram(self: *Machine) Error!void {
     const program = self.program;
     if (program.global_names.len != self.globals.len or program.readonly_globals.len != self.globals.len)
         return self.fail("invalid bytecode global metadata", .{});
+    var verified = true;
     for (program.functions) |*function| {
         if (!function.validSteps()) return self.fail("invalid bytecode instruction addressing", .{});
+        for (function.unit_plans) |plan| {
+            if (plan.pc >= function.code.len or !plan.valid(function.code[plan.pc].op)) verified = false;
+        }
     }
     for (program.constants) |value| numeric.checkScalar(value) catch {
         self.program_state = .check_on_use;
         return;
     };
-    self.program_state = .finite_scalars;
+    self.program_state = if (verified) .verified else .check_on_use;
 }
 
 pub fn parseParameter(self: *Machine, parameter: bytecode.Parameter, text: []const u8) Error!Value {

@@ -196,50 +196,57 @@ pub fn arithmetic(op: Op, left: Value, right: Value, inputs: ScalarInputs) Value
             return @unionInit(Value, name, result);
         }
     }
-    if (left == .int and right == .int) return arithmeticFinite(op, .tagged, left.int, right.int);
+    if (left == .int and right == .int) return arithmeticFinite(op, null, left.int, right.int);
     const a = try types.asQuantity(left);
     const b = try types.asQuantity(right);
     if (inputs == .unchecked) {
         _ = try a.checked();
         _ = try b.checked();
     }
-    if (left == .quantity or right == .quantity) return arithmeticFinite(op, .tagged, a, b);
-    return arithmeticFinite(op, .tagged, a.value, b.value);
+    if (left == .quantity or right == .quantity) return arithmeticFinite(op, null, a, b);
+    return arithmeticFinite(op, null, a.value, b.value);
 }
 
-/// Resolve the dimension algebra once for each representable pair.
-/// The checks at use also cover raw globals and hand-built modes. If a
-/// hint is stale the ordinary operation owns domain and dimension errors.
-const UnitPlan = struct {
+/// A sparse per-function column for arithmetic with statically known
+/// dimensions. The instruction mode only describes physical payloads.
+/// A nonzero dimension has at least one nonzero i8 component, so every
+/// exponent yielding another representable dimension fits in an i16.
+pub const UnitPlan = struct {
+    pc: u32,
     left: units.Dimension,
     right: units.Dimension,
     result: units.Dimension,
-};
+    exponent: i16,
 
-const plans = table: {
-    @setEvalBranchQuota(20000);
-    const Row = std.EnumArray(units.Arithmetic, ?UnitPlan);
-    var entries = std.EnumArray(Mode, Row).initFill(Row.initFill(null));
-    for (std.enums.values(Mode)) |mode| {
-        const tags = mode.inputs() orelse continue;
-        const a = tags[0].dimension() orelse continue;
-        const b = tags[1].dimension() orelse continue;
-        for (std.enums.values(units.Arithmetic)) |op| {
-            const result = (op.resultDimension(a, b) catch continue) orelse continue;
-            entries.getPtr(mode).set(op, .{ .left = a, .right = b, .result = result });
-        }
+    pub fn init(pc: u32, op: units.Arithmetic, a: units.Dimension, b: units.Dimension, exponent: ?i16) ?UnitPlan {
+        const fixed = op.resultDimension(a, b) catch return null;
+        const power = if (fixed == null) exponent orelse return null else 0;
+        const result = fixed orelse (a.powered(power) catch return null);
+        return .{ .pc = pc, .left = a, .right = b, .result = result, .exponent = power };
     }
-    break :table entries;
-};
 
-fn resultDimension(mode: Mode, op: units.Arithmetic, a: units.Dimension, b: units.Dimension) ?units.Dimension {
-    const plan = plans.getPtrConst(mode).get(op) orelse return null;
-    return if (plan.left.eql(a) and plan.right.eql(b)) plan.result else null;
-}
+    pub fn valid(self: UnitPlan, op: Op) bool {
+        const operation = arithmeticOp(op) orelse return false;
+        const plan = init(self.pc, operation, self.left, self.right, self.exponent) orelse return false;
+        return self.result.eql(plan.result);
+    }
+
+    /// Host values and hand-built code can disagree with the compiler.
+    /// In that case the dynamic operation still owns any diagnostics.
+    pub fn match(self: UnitPlan, op: Op, a: units.Quantity, b: units.Quantity) ?units.Dimension {
+        if (!self.left.eql(a.dimension) or !self.right.eql(b.dimension)) return null;
+        if (op == .power and !self.left.eql(.scalar) and b.value != @as(f64, @floatFromInt(self.exponent))) return null;
+        return self.result;
+    }
+
+    pub fn order(ip: usize, plan: UnitPlan) std.math.Order {
+        return std.math.order(ip, plan.pc);
+    }
+};
 
 /// The caller established finite inputs. Both tagged and typed paths
 /// still check every integer overflow, domain and newly produced result.
-pub fn arithmeticFinite(op: Op, mode: Mode, left: anytype, right: anytype) ValueError!Value {
+pub fn arithmeticFinite(op: Op, known: ?units.Dimension, left: anytype, right: anytype) ValueError!Value {
     if (@TypeOf(left) == i64 and @TypeOf(right) == i64 and op.info().numeric == .same) {
         return .{ .int = try switch (op) {
             .add => integerAdd(left, right),
@@ -253,7 +260,7 @@ pub fn arithmeticFinite(op: Op, mode: Mode, left: anytype, right: anytype) Value
     const a = types.scalarQuantity(left);
     const b = types.scalarQuantity(right);
     if (@TypeOf(left) == units.Quantity or @TypeOf(right) == units.Quantity)
-        return types.fromQuantity(try units.arithmeticFinite(operation, a, b, resultDimension(mode, operation, a.dimension, b.dimension)));
+        return types.fromQuantity(try units.arithmeticFinite(operation, a, b, known));
     return .{ .number = try operation.applyFinite(a.value, b.value) };
 }
 fn integerAdd(a: i64, b: i64) NumericError!i64 {

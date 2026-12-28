@@ -49,8 +49,20 @@ test "register producers select scalar arithmetic, comparison, unit and conversi
         try t.expect(has(&program, .add, .int_float));
         try t.expect(has(&program, .multiply, .number_float));
         try t.expect(has(&program, .less, .float_int));
-        try t.expect(has(&program, .multiply, .length));
+        try t.expect(has(&program, .multiply, .quantity));
         try t.expect(has(&program, .divide, .quantity));
+        const entry = &program.functions[program.entry];
+        const area: units.Dimension = .{ .length = 2 };
+        var ratios: usize = 0;
+        for (entry.unit_plans) |plan| {
+            if (entry.code[plan.pc].op == .divide) {
+                try t.expectEqual(area, plan.left);
+                try t.expectEqual(area, plan.right);
+                try t.expect(plan.result.eql(.scalar));
+                ratios += 1;
+            }
+        }
+        try t.expectEqual(1, ratios);
         try t.expect(has(&program, .store_global, .to_number));
         try t.expect(has(&program, .store_global, .to_length));
         try t.expect(has(&program, .store_global, .to_angle));
@@ -145,6 +157,9 @@ test "typed instructions and tagged equivalents fail at the same event for every
         .{ .source = "param x:float=1e308; a:=x!=0.0; broken:=2*x", .message = "arithmetic produced a non-finite value" },
         .{ .source = "param x:float=-0.0; a:=1mm*x; broken:=1mm/a", .message = "division by zero" },
         .{ .source = "param n:int=128; broken:=1mm^n", .message = "quantity dimension exponent overflow" },
+        .{ .source = "param side:length=2mm; broken:=(side*side)+side", .message = "incompatible quantity dimensions" },
+        .{ .source = "param side:length=2mm; broken:=side^128", .message = "quantity dimension exponent overflow" },
+        .{ .source = "param side:length=2mm; broken:=side^0.5", .message = "quantity power requires compatible integer dimensions" },
         // Equal scalar payloads must not let a cached real power bypass dimension checks.
         .{ .source = "param n:int=128; x:=1.0^n; broken:=1pt^n", .message = "quantity dimension exponent overflow" },
     };

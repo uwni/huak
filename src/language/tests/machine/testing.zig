@@ -69,6 +69,7 @@ pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
     var result = f.*;
     result.code = code;
     result.first_steps = &.{};
+    result.unit_plans = &.{};
     const layout = try assemble(&result, null, a, a);
     defer layout.deinit(a);
     return result;

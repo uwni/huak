@@ -81,6 +81,9 @@ fn operands(writer: *std.Io.Writer, program: *const bc.Program, function: *const
         try writer.writeAll(" dead");
     } else {
         if (ins.mode != .tagged) try writer.print(" {s}", .{@tagName(ins.mode)});
+        if (function.unitPlan(ip)) |plan| {
+            try writer.print(" [L{d} A{d}]", .{ plan.result.length, plan.result.angle });
+        }
         const regs = try function.validateOperands(program, ip);
         if (ins.address.bind.mode()) |mode| {
             try writer.print(" local r{d} ({s})", .{ ins.dst, @tagName(mode) });

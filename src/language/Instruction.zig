@@ -155,17 +155,6 @@ pub const Scalar = enum {
     number,
     quantity,
     float,
-    length,
-    angle,
-
-    pub fn dimension(self: Scalar) ?@import("drawing").units.Dimension {
-        return switch (self) {
-            .int, .number, .float => .scalar,
-            .length => .distance,
-            .angle => .rotation,
-            .quantity => null,
-        };
-    }
 };
 
 /// A numeric mode describes ordered inputs. Conversions are attached to
@@ -192,26 +181,6 @@ pub const Mode = enum {
     float_number,
     quantity_float,
     float_quantity,
-    length,
-    angle,
-    length_int,
-    int_length,
-    length_number,
-    number_length,
-    length_float,
-    float_length,
-    length_quantity,
-    quantity_length,
-    angle_int,
-    int_angle,
-    angle_number,
-    number_angle,
-    angle_float,
-    float_angle,
-    angle_quantity,
-    quantity_angle,
-    length_angle,
-    angle_length,
     to_number,
     to_length,
     to_angle,
@@ -257,12 +226,11 @@ pub const Mode = enum {
             .unallocated, .dead => false,
             .tagged => true,
             .to_number, .to_length, .to_angle => op == .store_local or op == .store_global or op == .return_value,
-            .int, .number, .quantity, .float, .length, .angle => op.info().numeric != .unsupported,
+            .int, .number, .quantity, .float => op.info().numeric != .unsupported,
             else => op.info().binaryNumeric(),
         };
     }
 };
-
 /// Operand b of typst, typst_module and typst_metrics.
 pub const TypstCaptures = packed struct(u32) {
     /// (name, value) pairs in source order.

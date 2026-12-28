@@ -118,8 +118,8 @@ test "all ordered numeric modes read both payloads before overwriting the right 
         .{ .kind = .quantity, .unit = .scalar },
         .{ .kind = .float },
         .{ .kind = .float, .unit = .scalar },
-        .{ .kind = .length, .unit = .distance },
-        .{ .kind = .angle, .unit = .rotation },
+        .{ .kind = .quantity, .unit = .distance },
+        .{ .kind = .quantity, .unit = .rotation },
     };
     for (forms) |a| for (forms) |b| {
         const left = a.value(7);
@@ -151,25 +151,109 @@ test "all ordered numeric modes read both payloads before overwriting the right 
     };
 }
 
+test "composite dimensions follow local stores within a block and expire at joins" {
+    const compiler = @import("../../compiler.zig");
+    const source =
+        \\param side:length=2mm
+        \\param turn:angle=3rad
+        \\param change:bool=true
+        \\fn shape(a:length,b:angle,c:bool)->list
+        \\    item:=a*a
+        \\    edge:=item/a
+        \\    item=b*b
+        \\    angle:=item/b
+        \\    if c then item=a*b end
+        \\    return [edge,angle,item/b,a^(-2),a^2.0]
+        \\end
+        \\result:=shape(side,turn,change)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = compiler.compile(t.allocator, source, "dimensions.huak", .{ .optimize = optimize }, &diagnostic) catch |err| {
+            if (diagnostic) |d| std.debug.print("{s}\n", .{d.text()});
+            return err;
+        };
+        defer program.deinit();
+        const f = &program.functions[1];
+        var divides: usize = 0;
+        var powers: usize = 0;
+        for (f.code, 0..) |ins, pc| {
+            const plan = f.unitPlan(pc);
+            switch (ins.op) {
+                .divide => {
+                    switch (divides) {
+                        0 => try t.expect(plan.?.result.eql(.distance)),
+                        1 => try t.expect(plan.?.result.eql(.rotation)),
+                        2 => try t.expect(plan == null),
+                        else => return error.UnexpectedDivision,
+                    }
+                    divides += 1;
+                },
+                .power => {
+                    try t.expectEqual(@as(i16, if (powers == 0) -2 else 2), plan.?.exponent);
+                    powers += 1;
+                },
+                else => {},
+            }
+        }
+        try t.expectEqual(3, divides);
+        try t.expectEqual(2, powers);
+        for ([_]bool{ true, false }) |change| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            _ = try vm.execute(&.{.{ .name = "change", .value = if (change) "true" else "false" }});
+            const values = vm.getGlobal("result").?.list;
+            const dimensions = [_]units.Dimension{
+                .distance,         .rotation,        if (change) .distance else .rotation,
+                .{ .length = -2 }, .{ .length = 2 },
+            };
+            for (dimensions, [_]f64{ 2, 3, if (change) 2 else 3, 0.25, 4 }, 0..) |d, x, i|
+                try t.expectEqual(units.Quantity{ .value = x, .dimension = d }, values.get(i).quantity);
+        }
+    }
+}
+
+test "a fabricated unit result cannot change arithmetic in supplied bytecode" {
+    const side: Value = .{ .quantity = try units.applyUnit(4, .mm) };
+    const code = [_]I{
+        .{ .op = .multiply, .mode = .quantity, .address = .{ .left = .constant, .right = .constant } },
+        .{ .op = .store_global, .mode = .tagged },
+        halt,
+    };
+    var f = addressed(&code, &.{ 0, 3, 4 }, 5);
+    var hint = numeric.UnitPlan.init(0, .multiply, .distance, .distance, null).?;
+    hint.result = .scalar;
+    f.unit_plans = &.{hint};
+    var program = try testing.registerProgram(&.{f}, &.{side}, &.{"out"}, &.{.any});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    _ = try vm.execute(&.{});
+    try t.expectEqual(units.Quantity{ .value = 16, .dimension = .{ .length = 2 } }, vm.getGlobal("out").?.quantity);
+}
+
 test "unit specialization checks stale hints and matches dynamic arithmetic" {
     const length: Value = .{ .quantity = try units.applyUnit(4, .mm) };
     const angle: Value = .{ .quantity = try units.applyUnit(2, .rad) };
     const area: Value = .{ .quantity = .{ .value = 5, .dimension = .{ .length = 2 } } };
     const Form = struct { I.Mode, bc.Op, Value, Value };
     for ([_]Form{
-        .{ .length_angle, .multiply, length, angle },
-        .{ .angle_length, .divide, angle, length },
-        .{ .length, .divide, length, length },
-        .{ .angle, .add, angle, angle },
-        .{ .length_int, .power, length, .{ .int = -2 } },
-        .{ .number_angle, .divide, .{ .number = 8 }, angle },
-        .{ .length, .multiply, area, angle },
-        .{ .angle, .divide, angle, area },
+        .{ .quantity, .multiply, length, angle },
+        .{ .quantity, .divide, angle, length },
+        .{ .quantity, .divide, length, length },
+        .{ .quantity, .add, angle, angle },
+        .{ .quantity_int, .power, length, .{ .int = -2 } },
+        .{ .number_quantity, .divide, .{ .number = 8 }, angle },
+        .{ .quantity, .multiply, area, angle },
+        .{ .quantity, .divide, angle, area },
     }) |form| {
         const mode, const op, const a, const b = form;
         const ins: I = .{ .op = op, .mode = mode, .address = .{ .left = .constant, .right = .constant }, .b = 1 };
         const store: I = .{ .op = .store_global, .mode = .tagged };
-        var program = try testing.registerProgram(&.{addressed(&.{ ins, store, halt }, &.{ 0, 3, 4 }, 5)}, &.{ a, b }, &.{"out"}, &.{.any});
+        var f = addressed(&.{ ins, store, halt }, &.{ 0, 3, 4 }, 5);
+        const hint = numeric.UnitPlan.init(0, numeric.arithmeticOp(op).?, if (a == .number) .scalar else .distance, if (b == .int) .scalar else .distance, 2).?;
+        f.unit_plans = &.{hint};
+        var program = try testing.registerProgram(&.{f}, &.{ a, b }, &.{"out"}, &.{.any});
         defer program.deinit();
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
         defer vm.deinit();

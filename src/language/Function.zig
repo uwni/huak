@@ -9,6 +9,7 @@ const SourceMap = bc.SourceMap;
 const Location = bc.Location;
 const Span = bc.Span;
 const Function = @This();
+const UnitPlan = @import("numeric.zig").UnitPlan;
 
 module: u32 = 0,
 /// Total frame slots. Parameters and other locals occupy the prefix
@@ -16,6 +17,7 @@ module: u32 = 0,
 frame_len: u32 = 0,
 name: []const u8,
 code: []const Instruction,
+unit_plans: []const UnitPlan = &.{},
 /// Physical PC to the first logical event. No column for one-to-one code.
 first_steps: []const u8 = &.{},
 locations: SourceMap = .{ .compact = &.{} },
@@ -34,6 +36,11 @@ variadic: ?Type = null,
 result: Type,
 local_types: []const Type,
 span: Span = .{ .start = 0, .end = 0 },
+
+pub fn unitPlan(self: *const Function, pc: usize) ?UnitPlan {
+    const i = std.sort.binarySearch(UnitPlan, self.unit_plans, pc, UnitPlan.order) orelse return null;
+    return self.unit_plans[i];
+}
 
 /// The logical length selects the width for the whole function. Large
 /// indices are stored in little-endian order without alignment padding.

@@ -16,7 +16,7 @@ fn accepts(comptime input: I.Scalar, value: *const Value) bool {
     return switch (input) {
         .int => value.* == .int,
         .number => value.* == .number,
-        .quantity, .length, .angle => value.* == .quantity,
+        .quantity => value.* == .quantity,
         .float => value.* == .number or (value.* == .quantity and value.quantity.dimension.eql(.scalar)),
     };
 }
@@ -35,7 +35,7 @@ pub const Power = struct {
         if (self.result) |n| {
             if (base == self.base and exponent == self.exponent) return .{ .number = n };
         }
-        const value = numeric.arithmeticFinite(.power, .number, x, y) catch |err| return failures.numericFailure(vm, err);
+        const value = numeric.arithmeticFinite(.power, null, x, y) catch |err| return failures.numericFailure(vm, err);
         self.* = .{ .base = base, .exponent = exponent, .result = value.number };
         return value;
     }
@@ -79,11 +79,11 @@ pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: 
     const value = if (!binary)
         try unary(vm, ins.op, right.*)
     else switch (pair) {
-        .integers => try evaluate(vm, ins, left.int, right.int, power),
-        .reals => try evaluate(vm, ins, left.number, right.number, power),
-        .int_real => try evaluate(vm, ins, left.int, right.number, power),
-        .real_int => try evaluate(vm, ins, left.number, right.int, power),
-        .quantities => try evaluate(vm, ins, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power),
+        .integers => try evaluate(vm, function, ins, left.int, right.int, power),
+        .reals => try evaluate(vm, function, ins, left.number, right.number, power),
+        .int_real => try evaluate(vm, function, ins, left.int, right.number, power),
+        .real_int => try evaluate(vm, function, ins, left.number, right.int, power),
+        .quantities => try evaluate(vm, function, ins, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power),
     };
     if (addr.bind != .none) return operands.bind(frame, function, ins, value);
     if (info.effect == .value) try frame.output(ins.dst, 1);
@@ -106,7 +106,7 @@ fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {
     return numeric.negateScalarValidated(operand) catch |err| failures.numericFailure(vm, err);
 }
 
-fn evaluate(vm: *Machine, ins: I, a: anytype, b: anytype, power: *Power) Error!Value {
+fn evaluate(vm: *Machine, function: *const bc.Function, ins: I, a: anytype, b: anytype, power: *Power) Error!Value {
     const op = ins.op;
     if (numeric.comparisonOp(op)) |cmp| {
         const order = numeric.compareFinite(a, b) catch |err| return failures.numericFailure(vm, err);
@@ -114,5 +114,9 @@ fn evaluate(vm: *Machine, ins: I, a: anytype, b: anytype, power: *Power) Error!V
     }
     if (@TypeOf(a) != bc.types.units.Quantity and op == .power)
         return power.compute(vm, bc.types.scalarQuantity(a).value, bc.types.scalarQuantity(b).value);
-    return numeric.arithmeticFinite(op, ins.mode, a, b) catch |err| failures.numericFailure(vm, err);
+    const known = if (@TypeOf(a) == bc.types.units.Quantity and vm.program_state == .verified) unit: {
+        const plan = function.unitPlan(vm.cursor.instruction.ip) orelse break :unit null;
+        break :unit plan.match(op, a, b);
+    } else null;
+    return numeric.arithmeticFinite(op, known, a, b) catch |err| failures.numericFailure(vm, err);
 }
