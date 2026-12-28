@@ -325,7 +325,7 @@ fn exhausted(_: void, _: *Runtime, vm: *Machine) !void {
         .{ .op = .return_value },
     };
     full.code = &body;
-    full.first_steps = &.{};
+    full.extra_pcs = &.{};
     full.locations = .{ .compact = &.{} };
     for ([_]usize{ 0, 1, 2 }) |bad| {
         var linear = (try Engine.bind(arena.allocator(), vm.program, vm.module_states, f, .boolean, .{}, {})).?;

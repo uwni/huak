@@ -332,7 +332,7 @@ test "result checks cannot enter frames, task regions or backward branches" {
     try t.expect(!loop.validSteps());
     var code = [_]I{ load, finish, .{ .op = .equal, .mode = .tagged, .address = .{ .bind = .branch } } };
     var direct = script(&code, 1);
-    direct.first_steps = &.{ 0, 1, 2 };
+    direct.extra_pcs = &.{2};
     direct.locations = .{ .wide = &.{ .{}, .{}, .{}, .{} } };
     try t.expect(direct.validSteps());
     code[2].dst = 1;

@@ -246,7 +246,7 @@ test "direct reads and binding count as one PC with all four logical events" {
             .{ .op = .add, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant, .bind = .tagged } },
             .{ .op = .halt, .mode = .tagged },
         },
-        .first_steps = &.{ 0, 4 },
+        .extra_pcs = &.{ 0, 0, 0 },
         .locations = .{ .wide = &@as([5]l.bytecode.Location, @splat(.{})) },
     }});
     defer program.deinit();

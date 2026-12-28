@@ -13,9 +13,9 @@ fn entry(code: []const I) bc.Function {
     return .{ .name = "script", .parameters = &.{}, .local_types = &.{}, .result = .unit, .code = code, .frame_len = 3 };
 }
 
-fn addressed(code: []const I, first: []const u8, comptime count: usize) bc.Function {
+fn addressed(code: []const I, extras: []const u8, comptime count: usize) bc.Function {
     var function = entry(code);
-    function.first_steps = first;
+    function.extra_pcs = extras;
     function.locations = .{ .wide = &@as([count]bc.Location, @splat(.{})) };
     return function;
 }
@@ -25,14 +25,14 @@ const bad: Value = .{ .number = std.math.nan(f64) };
 
 test "unused malformed constants do not fail until the addressed load is paid" {
     const sum: I = .{ .op = .add, .mode = .number, .address = .{ .left = .constant, .right = .constant }, .a = 0, .b = 1 };
-    var program = try testing.registerProgram(&.{addressed(&.{ halt, sum }, &.{ 0, 1 }, 4)}, &.{ .{ .number = 1 }, bad }, &.{}, &.{});
+    var program = try testing.registerProgram(&.{addressed(&.{ halt, sum }, &.{ 1, 1 }, 4)}, &.{ .{ .number = 1 }, bad }, &.{}, &.{});
     defer program.deinit();
     {
         var skip = try Machine.init(t.allocator, &program, .{}, .{});
         defer skip.deinit();
         _ = try skip.execute(&.{});
     }
-    program.functions = &.{addressed(&.{ sum, halt }, &.{ 0, 3 }, 4)};
+    program.functions = &.{addressed(&.{ sum, halt }, &.{ 0, 0 }, 4)};
     for ([_]u64{ 1, 2, 3 }) |limit| {
         var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
         defer vm.deinit();
@@ -306,7 +306,7 @@ test "a fabricated unit result cannot change arithmetic in supplied bytecode" {
         .{ .op = .store_global, .mode = .tagged },
         halt,
     };
-    var f = addressed(&code, &.{ 0, 3, 4 }, 5);
+    var f = addressed(&code, &.{ 0, 0 }, 5);
     var hint = numeric.UnitPlan.init(0, .multiply, .distance, .distance, null).?;
     hint.result = .scalar;
     f.unit_plans = &.{hint};
@@ -381,7 +381,7 @@ test "unit specialization checks stale hints and matches dynamic arithmetic" {
         const mode, const op, const a, const b = form;
         const ins: I = .{ .op = op, .mode = mode, .hints = .{ .unit = 1 }, .address = .{ .left = .constant, .right = .constant }, .b = 1 };
         const store: I = .{ .op = .store_global, .mode = .tagged };
-        var f = addressed(&.{ ins, store, halt }, &.{ 0, 3, 4 }, 5);
+        var f = addressed(&.{ ins, store, halt }, &.{ 0, 0 }, 5);
         const hint = numeric.UnitPlan.init(0, numeric.arithmeticOp(op).?, if (a == .number) .scalar else .distance, if (b == .int) .scalar else .distance, 2).?;
         f.unit_plans = &.{hint};
         var program = try testing.registerProgram(&.{f}, &.{ a, b }, &.{"out"}, &.{.any});

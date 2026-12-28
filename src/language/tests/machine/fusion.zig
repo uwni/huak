@@ -295,7 +295,7 @@ test "a direct false target is checked only after the jump event and only if tak
             halt,
         };
         var entry = script(&code);
-        entry.first_steps = &.{ 0, 1, 2, 4 };
+        entry.extra_pcs = &.{2};
         entry.locations = .{ .wide = &.{ .{}, .{}, .{ .module = 2 }, .{ .module = 3 }, .{} } };
         var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 7 }}, &.{}, &.{});
         defer program.deinit();

@@ -81,7 +81,7 @@ const Code = struct {
             code.static_instructions += function.code.len;
             code.bytecode_bytes += std.mem.sliceAsBytes(function.code).len;
             code.bytecode_bytes += std.mem.sliceAsBytes(function.unit_plans).len;
-            code.source_map_bytes += function.first_steps.len;
+            code.source_map_bytes += function.extra_pcs.len;
             code.source_map_bytes += switch (function.locations) {
                 inline else => |entries| std.mem.sliceAsBytes(entries).len,
             };

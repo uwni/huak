@@ -273,7 +273,7 @@ test "register allocation rejects malformed expression flow before reserving arg
 
 test "register allocation rejects preassigned logical locations" {
     var f = function(&.{.{ .op = .halt }}, &.{});
-    f.first_steps = &.{0};
+    f.extra_pcs = &.{0};
     try t.expectError(error.InvalidBytecode, assemble(&f, null, t.allocator, t.allocator));
 }
 
@@ -392,13 +392,13 @@ fn groupedFailure(allocator: std.mem.Allocator) !void {
     const layout = try bc.registers.Layout.init(&f, allocator);
     defer layout.deinit(allocator);
     layout.publish(&f, &program, allocator, allocator) catch |err| {
-        try t.expect(f.code.ptr == &code and f.frame_len == 0 and f.first_steps.len == 0);
+        try t.expect(f.code.ptr == &code and f.frame_len == 0 and f.extra_pcs.len == 0);
         return err;
     };
     defer allocator.free(f.code);
-    defer allocator.free(f.first_steps);
+    defer allocator.free(f.extra_pcs);
     try t.expect(f.validSteps());
-    try t.expectEqualSlices(u8, &.{ 0, 1, 2, 4, 5, 9 }, f.first_steps);
+    try t.expectEqualSlices(u8, &.{ 2, 4, 4, 4 }, f.extra_pcs);
     try t.expectEqual(4, f.code[1].a);
     try t.expectEqual(5, f.code[3].a);
     try t.expectEqual(.subtract, f.code[4].op);

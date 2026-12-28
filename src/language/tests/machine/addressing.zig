@@ -8,7 +8,7 @@ const I = bc.Instruction;
 
 const halt: I = .{ .op = .halt, .mode = .tagged };
 
-fn script(code: []const I, first: []const u8, comptime events: usize, locals: []const bc.Type, frame: u32) bc.Function {
+fn script(code: []const I, extras: []const u8, comptime events: usize, locals: []const bc.Type, frame: u32) bc.Function {
     const sites = comptime blk: {
         var result: [events]bc.Location = undefined;
         for (&result, 0..) |*site, i| site.* = .{ .span = .{ .start = i * 2, .end = i * 2 + 1 } };
@@ -22,7 +22,7 @@ fn script(code: []const I, first: []const u8, comptime events: usize, locals: []
         .frame_len = frame,
         .result = .unit,
         .code = code,
-        .first_steps = first,
+        .extra_pcs = extras,
         .locations = .{ .wide = sites },
     };
 }
@@ -36,7 +36,7 @@ test "two arithmetic PCs preserve all six sites of x * y + a and update x only a
         .{ .op = .add, .mode = .number, .a = 3, .b = 2, .dst = 0, .address = .{ .right = .local, .bind = .tagged } },
         .{ .op = .store_global, .mode = .tagged },
         halt,
-    }, &.{ 0, 2, 4, 6, 9, 12, 13 }, 14, &.{ .number, .number, .number }, 4);
+    }, &.{ 0, 1, 2, 3, 3, 4, 4 }, 14, &.{ .number, .number, .number }, 4);
     var program = try testing.registerProgram(&.{entry}, &.{ .{ .number = 1.5 }, .{ .number = 3 }, .{ .number = 2 } }, &.{"x"}, &.{.number});
     defer program.deinit();
     for (0..16) |limit| {
@@ -86,7 +86,7 @@ test "direct sources and local writes report their own failures in source order"
     };
     inline for (cases) |case| {
         const ins: I = .{ .op = .add, .mode = .int, .a = case.a, .b = case.b, .dst = case.dst, .address = case.addr };
-        const entry = script(&.{ins}, &.{0}, comptime case.addr.steps(), &.{.int}, 1);
+        const entry = script(&.{ins}, &@as([case.addr.steps() - 1]u8, @splat(0)), comptime case.addr.steps(), &.{.int}, 1);
         var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .boolean = true }, .{ .int = std.math.maxInt(i64) } }, &.{"x"}, &.{.int});
         defer program.deinit();
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
@@ -107,7 +107,7 @@ test "a scalar binding converts independently of the arithmetic input mode" {
         .{ .op = .store_global, .mode = .tagged, .a = 1, .b = 1 },
         .{ .op = .store_global, .mode = .tagged, .a = 2, .b = 2 },
         halt,
-    }, &.{ 0, 2, 6, 8, 9, 10 }, 11, &.{ .number, .length, .angle }, 3);
+    }, &.{ 0, 1, 1, 1, 2 }, 11, &.{ .number, .length, .angle }, 3);
     var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 2 }}, &.{ "n", "d", "theta" }, &.{ .int, .length, .angle });
     defer program.deinit();
     var vm = try Machine.init(t.allocator, &program, .{}, .{});
@@ -127,7 +127,7 @@ test "subtraction reads a direct left source before overwriting the right regist
         .{ .op = .subtract, .mode = .int, .a = 1, .address = .{ .left = .constant } },
         .{ .op = .store_global, .mode = .tagged },
         halt,
-    }, &.{ 0, 1, 3, 4 }, 5, &.{}, 1);
+    }, &.{1}, 5, &.{}, 1);
     var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 3 }, .{ .int = 10 } }, &.{"x"}, &.{.int});
     defer program.deinit();
     var vm = try Machine.init(t.allocator, &program, .{}, .{});
@@ -181,7 +181,7 @@ test "equality charges its pair at the comparison before a direct branch" {
         .{ .op = .equal, .mode = .int, .dst = 2, .b = 1, .address = .{ .left = .constant, .right = .constant, .bind = .branch } },
         .{ .op = .constant, .mode = .tagged, .a = 10 },
         halt,
-    }, &.{ 0, 4, 5 }, 6, &.{}, 1);
+    }, &.{ 0, 0, 0 }, 6, &.{}, 1);
     var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .int = 2 } }, &.{}, &.{});
     defer program.deinit();
     for ([_]usize{ 0, 1, 2, 2, 3, 5 }, 0..) |site, limit| {
@@ -197,8 +197,8 @@ test "invalid addresses and incomplete logical maps cannot execute" {
     const ins: I = .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } };
     for ([_]bc.Function{
         script(&.{ ins, halt }, &.{}, 3, &.{.int}, 1),
-        script(&.{ ins, halt }, &.{ 0, 1 }, 3, &.{.int}, 1),
-        script(&.{ ins, halt }, &.{ 0, 2 }, 2, &.{.int}, 1),
+        script(&.{ ins, halt }, &.{1}, 3, &.{.int}, 1),
+        script(&.{ ins, halt }, &.{0}, 2, &.{.int}, 1),
         script(&.{.{ .op = .halt, .mode = .tagged, .address = .{ .left = .local } }}, &.{0}, 2, &.{}, 0),
         script(&.{.{ .op = .halt, .mode = .tagged, .address = .{ .transfer = true } }}, &.{}, 1, &.{}, 0),
     }) |entry| {
@@ -217,11 +217,11 @@ test "callee failure reports the exact event and the caller's physical continuat
         .{ .op = .constant, .mode = .tagged, .address = .{ .bind = .tagged } },
         .{ .op = .call, .mode = .tagged, .a = 1, .dst = 1 },
         halt,
-    }, &.{ 0, 2, 3 }, 4, &.{.int}, 2);
+    }, &.{0}, 4, &.{.int}, 2);
     var callee = script(&.{
         .{ .op = .add, .mode = .int, .b = 1, .address = .{ .left = .constant, .right = .constant, .bind = .tagged } },
         .{ .op = .return_value, .mode = .tagged },
-    }, &.{ 0, 4 }, 5, &.{.int}, 1);
+    }, &.{ 0, 0, 0 }, 5, &.{.int}, 1);
     callee.name = "inner";
     callee.result = .int;
     var program = try testing.registerProgram(&.{ caller, callee }, &.{ .{ .int = 1 }, .{ .int = std.math.maxInt(i64) } }, &.{}, &.{});
@@ -257,7 +257,7 @@ test "task entry on direct operands cannot pay only for physical instructions" {
         .{ .op = .subtract, .mode = .int, .address = .{ .left = .constant, .right = .constant } },
         .{ .op = .store_global, .mode = .tagged },
         halt,
-    }, &.{ 0, 3, 4 }, 5, &.{}, 1);
+    }, &.{ 0, 0 }, 5, &.{}, 1);
     var program = try testing.registerProgram(&.{entry}, &.{.{ .int = 1 }}, &.{"x"}, &.{.int});
     defer program.deinit();
     program.task_regions = &.{.{ .function = 0, .start = 0, .end = 2, .tasks = &.{} }};
@@ -305,7 +305,7 @@ test "a jump or fallthrough reaches the next task before charging its direct ope
         .{ .op = .add, .mode = .int, .dst = 1, .b = 1, .address = .{ .left = .global, .right = .global } },
         .{ .op = .store_global, .mode = .tagged, .a = 2, .b = 1 },
         halt,
-    }, &.{ 0, 1, 4, 5, 6, 9, 10, 11, 13, 16, 17 }, 18, &.{.int}, 2);
+    }, &.{ 1, 1, 4, 4, 7, 8, 8 }, 18, &.{.int}, 2);
     var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 3 }, .{ .int = 4 } }, &.{ "x", "y", "z" }, &.{ .int, .int, .int });
     defer program.deinit();
     program.task_regions = &.{

@@ -47,7 +47,7 @@ pub const Layout = struct {
     /// relocation column links pending PCs until physical sizes are known.
     pub fn init(function: *const bc.Function, scratch: Allocator) Error!Layout {
         const code = function.code;
-        if (code.len == 0 or function.first_steps.len != 0 or function.unit_plans.len != 0) return error.InvalidBytecode;
+        if (code.len == 0 or function.extra_pcs.len != 0 or function.unit_plans.len != 0) return error.InvalidBytecode;
         const end = std.math.maxInt(u32);
         if (code.len > end or function.local_types.len > end) return error.BytecodeCapacity;
         var columns = try Columns.initCapacity(scratch, code.len);
@@ -163,7 +163,7 @@ pub const Layout = struct {
             plan.pc = positions[plan.pc];
             output[plan.pc].hints.unit = @intCast(@min(id, I.Hints.overflow));
         }
-        function.first_steps = try bc.Function.indexSteps(storage, output, code.len);
+        function.extra_pcs = try bc.Function.indexSteps(storage, output, code.len);
         function.unit_plans = units;
         function.code = output;
         function.frame_len = frame_len;

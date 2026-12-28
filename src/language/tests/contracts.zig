@@ -254,7 +254,6 @@ test "type contracts and register validation reject invalid modes at the first p
                 .local_types = &.{},
                 .frame_len = 4,
                 .code = &.{ .{ .op = .constant, .mode = .tagged }, ins },
-                .first_steps = &.{ 0, 1 },
                 .locations = .{ .wide = &.{ .{ .span = .{ .start = 5, .end = 6 } }, .{ .span = .{ .start = 9, .end = 10 } } } },
             };
             var program = try testing.registerProgram(&.{entry}, &.{.unit}, &.{}, &.{});

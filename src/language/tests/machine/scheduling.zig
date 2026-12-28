@@ -90,7 +90,7 @@ test "a comparison can jump over a task to a second offer before paying for its 
             .{ .op = .less, .mode = mode, .dst = 5, .b = 1, .address = .{ .bind = .branch } },
         } ++ entry.code[0..5].*;
         entry.code = &code;
-        entry.first_steps = &.{ 0, 1, 2, 4, 5, 6, 7, 8 };
+        entry.extra_pcs = &.{2};
         entry.locations = .{ .wide = &@as([9]bc.Location, @splat(.{})) };
         program.functions = &.{entry};
         program.constants = &.{ .{ .int = n }, .{ .int = 1 } };

@@ -128,7 +128,7 @@ fn twoLocals(_: void, _: *Runtime, vm: *Machine) !void {
     // two symbols, exceeding the layout estimate for each array.
     var f = engine.function.*;
     f.local_types = &.{ .number, .number, .number, .number };
-    f.first_steps = &.{};
+    f.extra_pcs = &.{};
     f.locations = .{ .compact = &.{} };
     f.code = &.{
         .{ .op = .load_local, .a = 0 },

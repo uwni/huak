@@ -161,7 +161,7 @@ test "disassembly distinguishes register reuse, direct sources, conversions and 
             .{ .op = .jump, .mode = .tagged, .a = 4 },
             .{ .op = .halt, .mode = .tagged },
         },
-        .first_steps = &.{ 0, 3, 6, 8, 9 },
+        .extra_pcs = &.{ 0, 0, 1, 1, 2 },
         .locations = .{ .wide = &origins },
         .parameters = &.{},
         .local_types = &.{ .any, .number },
@@ -195,7 +195,7 @@ test "disassembly distinguishes register reuse, direct sources, conversions and 
         "00004 halt",
     }) |text| try std.testing.expect(std.mem.find(u8, writer.buffered(), text) != null);
     try std.testing.expect(std.mem.find(u8, writer.buffered(), "00005 ") == null);
-    f.first_steps = &.{};
+    f.extra_pcs = &.{};
     try std.testing.expectError(error.InvalidSourceMap, write(&program, &writer));
 }
 

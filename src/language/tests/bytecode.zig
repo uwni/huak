@@ -165,7 +165,7 @@ fn indexedFunction() bc.Function {
             .{ .op = .add, .mode = .int, .a = 2, .dst = 1, .address = .{ .right = .constant, .bind = .to_number } },
             .{ .op = .halt, .mode = .tagged },
         },
-        .first_steps = &.{ 0, 3, 6 },
+        .extra_pcs = &.{ 0, 0, 1, 1 },
     };
 }
 
@@ -220,13 +220,16 @@ test "indexed locations reject missing, overlapping and overflowing columns" {
         try t.expect(!f.validSteps());
     }
     f.locations = .{ .wide = origins[0..7] };
-    for ([_][]const u8{ &.{}, &.{0}, &.{ 0, 3 }, &.{ 0, 3, 6, 7 }, &.{ 1, 3, 6 }, &.{ 0, 2, 6 }, &.{ 0, 4, 6 }, &.{ 0, 3, 3 }, &.{ 0, 3, 7 }, &.{ std.math.maxInt(u8), 3, 6 } }) |column| {
-        f.first_steps = column;
+    for ([_][]const u8{
+        &.{},                               &.{0},            &.{ 0, 0, 1 },    &.{ 0, 0, 1, 1, 2 },
+        &.{ 0, 1, 1, 1 },                   &.{ 0, 1, 0, 1 }, &.{ 0, 0, 1, 2 }, &.{ 0, 0, 1, 3 },
+        &.{ 0, 0, 1, std.math.maxInt(u8) },
+    }) |column| {
+        f.extra_pcs = column;
         try t.expect(!f.validSteps());
-        if (column.len != 3 or column[0] != 0)
-            try t.expectEqualDeep(bc.Location{ .module = 7 }, f.location(0));
+        if (column.len != 4) try t.expectEqualDeep(bc.Location{ .module = 7 }, f.location(0));
     }
-    f.first_steps = &.{ 0, 3, 6 };
+    f.extra_pcs = &.{ 0, 0, 1, 1 };
     var code = f.code[0..3].*;
     f.code = &code;
     try t.expect(f.validSteps());
@@ -242,7 +245,7 @@ test "ordinary hand-written functions may omit any suffix of the location column
     var f = indexedFunction();
     const code: [4]bc.Instruction = @splat(.{ .op = .halt, .mode = .tagged });
     f.code = &code;
-    f.first_steps = &.{};
+    f.extra_pcs = &.{};
     const origins: [5]bc.Location = @splat(.{ .module = 2 });
     for (0..code.len + 1) |n| {
         f.locations = .{ .wide = origins[0..n] };
@@ -309,7 +312,7 @@ test "mutable input windows exclude local slots but allow a local list target" {
     var f = indexedFunction();
     var code = [_]bc.Instruction{.{ .op = .list_append_items, .mode = .tagged, .a = 1 }};
     f.code = &code;
-    f.first_steps = &.{};
+    f.extra_pcs = &.{};
     f.frame_len = 2;
     try t.expectError(error.InvalidRegister, f.validateOperands(&p, 0));
     f.frame_len = 3;
@@ -334,7 +337,7 @@ test "a local source table preserves inclusive u16 bounds and promotes foreign m
     var f = indexedFunction();
     f.module = 3;
     f.code = &.{ .{ .op = .constant }, .{ .op = .halt } };
-    f.first_steps = &.{};
+    f.extra_pcs = &.{};
     f.locations = try .init(arena.allocator(), f.module, &sites);
     try t.expectEqual(4, @sizeOf(bc.SourceMap.Local));
     try t.expect(f.locations == .local);
@@ -349,13 +352,14 @@ test "a local source table preserves inclusive u16 bounds and promotes foreign m
     try t.expectEqual(limit + 1, f.location(0).span.end);
 }
 
-test "logical step indices span the entire byte range and promote past it" {
+test "sparse event indices use the physical PC width and cover its last value" {
     const t = std.testing;
-    for ([_]usize{ 256, 257, 70_001 }) |logical| {
+    for ([_]usize{ 256, 257, 65_536, 65_537 }) |count| {
+        const logical = count + 1;
         const code = try t.allocator.alloc(bc.Instruction, logical - 1);
         defer t.allocator.free(code);
         @memset(code, .{ .op = .halt, .mode = .tagged });
-        code[0] = .{ .op = .load_local, .mode = .tagged, .address = .{ .bind = .tagged } };
+        code[count - 1] = .{ .op = .load_local, .mode = .tagged, .address = .{ .bind = .tagged } };
         const locations = try t.allocator.alloc(bc.SourceMap.Local, logical);
         defer t.allocator.free(locations);
         @memset(locations, .{ .start = 3, .end = 9 });
@@ -364,14 +368,14 @@ test "logical step indices span the entire byte range and promote past it" {
         f.locations = .{ .local = locations };
         const bytes = try bc.Function.indexSteps(t.allocator, code, logical);
         defer t.allocator.free(bytes);
-        f.first_steps = bytes;
-        try t.expectEqual(code.len * @as(usize, if (logical <= 256) 1 else 4), bytes.len);
+        f.extra_pcs = bytes;
+        try t.expectEqual(@as(usize, if (count <= 256) 1 else if (count <= 65_536) 2 else 4), bytes.len);
         try t.expect(f.validSteps());
-        try t.expectEqual(.store_local, f.logicalEvent(1).?.op);
-        try t.expectEqual(logical - 1, f.firstStep(code.len - 1));
+        try t.expectEqual(.store_local, f.logicalEvent(count).?.op);
+        try t.expectEqual(count - 1, f.firstStep(code.len - 1));
         try t.expectEqual(code.len - 1, f.addressOf(logical - 1).?.ip);
         try t.expectEqual(3, f.location(code.len - 1).span.start);
-        f.first_steps = bytes[0 .. bytes.len - 1];
+        f.extra_pcs = bytes[0 .. bytes.len - 1];
         try t.expect(!f.validSteps());
         try t.expectEqual(0, f.location(code.len - 1).span.start);
     }

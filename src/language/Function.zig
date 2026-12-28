@@ -19,8 +19,8 @@ frame_len: u32 = 0,
 name: []const u8,
 code: []const Instruction,
 unit_plans: []const UnitPlan = &.{},
-/// Physical PC to the first logical event. No column for one-to-one code.
-first_steps: []const u8 = &.{},
+/// Sorted PC numbers of extra events, empty for one-to-one code.
+extra_pcs: []const u8 = &.{},
 locations: SourceMap = .{ .compact = &.{} },
 parameters: []const Type,
 parameter_names: []const []const u8 = &.{},
@@ -50,62 +50,82 @@ pub fn unitPlan(self: *const Function, pc: usize) ?UnitPlan {
     return self.unit_plans[i];
 }
 
-/// The logical length selects the width for the whole function. Large
-/// indices are stored in little-endian order without alignment padding.
-fn indexWidth(logical: usize) usize {
-    return if (logical <= 1 + std.math.maxInt(u8)) 1 else @sizeOf(u32);
+/// Store one PC per additional event, in physical code order.
+/// The repeated PC numbers are monotone. The i-th extra event occurs at
+/// logical step pc[i] + i + 1, which is strictly increasing.
+fn indexWidth(count: usize) usize {
+    if (count <= 1 + std.math.maxInt(u8)) return 1;
+    return if (count <= 1 + std.math.maxInt(u16)) 2 else 4;
 }
 
 pub fn indexSteps(storage: std.mem.Allocator, code: []const Instruction, logical: usize) ![]const u8 {
     if (code.len == logical) return &.{};
-    const width = indexWidth(logical);
-    const size = std.math.mul(usize, width, code.len) catch return error.BytecodeCapacity;
+    if (logical < code.len) return error.InvalidBytecode;
+    if (logical > std.math.maxInt(u32)) return error.BytecodeCapacity;
+    const width = indexWidth(code.len);
+    const size = std.math.mul(usize, width, logical - code.len) catch return error.BytecodeCapacity;
     const bytes = try storage.alloc(u8, size);
     errdefer storage.free(bytes);
-    var next: u32 = 0;
+    var rest = bytes;
     for (code, 0..) |ins, pc| {
-        if (next >= logical) return error.InvalidBytecode;
-        if (width == 1) {
-            bytes[pc] = @intCast(next);
-        } else std.mem.writeInt(u32, bytes[pc * width ..][0..4], next, .little);
-        next = std.math.add(u32, next, ins.address.steps()) catch return error.BytecodeCapacity;
+        for (1..ins.address.steps()) |_| {
+            if (rest.len < width) return error.InvalidBytecode;
+            switch (width) {
+                inline 1, 2, 4 => |n| std.mem.writeInt(@Int(.unsigned, n * 8), rest[0..n], @intCast(pc), .little),
+                else => unreachable,
+            }
+            rest = rest[width..];
+        }
     }
-    if (next != logical) return error.InvalidBytecode;
+    if (rest.len != 0) return error.InvalidBytecode;
     return bytes;
 }
 
 fn completeIndex(self: *const Function) bool {
-    const width = indexWidth(self.locations.len());
-    return self.first_steps.len % width == 0 and self.first_steps.len / width == self.code.len;
+    const width = indexWidth(self.code.len);
+    return self.extra_pcs.len % width == 0 and self.locations.len() >= self.code.len and
+        self.extra_pcs.len / width == self.locations.len() - self.code.len;
+}
+
+fn extraPc(self: *const Function, index: usize) u32 {
+    return switch (indexWidth(self.code.len)) {
+        inline 1, 2, 4 => |n| std.mem.readInt(@Int(.unsigned, n * 8), self.extra_pcs[index * n ..][0..n], .little),
+        else => unreachable,
+    };
+}
+
+fn extrasBefore(self: *const Function, key: usize, comptime domain: enum { pc, step }) usize {
+    var lo: usize = 0;
+    var hi = self.extra_pcs.len / indexWidth(self.code.len);
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const pc: usize = self.extraPc(mid);
+        const before = if (domain == .pc) pc < key else pc +| mid < key;
+        if (before) lo = mid + 1 else hi = mid;
+    }
+    return lo;
 }
 
 /// A physical half-open range maps to [firstStep(begin), firstStep(end)).
-/// The exclusive end has no stored index.
 pub fn firstStep(self: *const Function, ip: usize) usize {
-    if (self.first_steps.len == 0) return ip;
-    const width = indexWidth(self.locations.len());
-    if (ip >= self.first_steps.len / width) return self.locations.len();
-    if (width == 1) return self.first_steps[ip];
-    return std.mem.readInt(u32, self.first_steps[ip * width ..][0..4], .little);
+    if (self.extra_pcs.len == 0) return ip;
+    if (ip >= self.code.len) return self.locations.len();
+    return ip +| self.extrasBefore(ip, .pc);
 }
 
 const Step = struct { ip: usize, offset: u32 };
 
-/// Invert a checked map for frozen diagnostics and task endpoints.
-/// Include the one-past-end position of a half-open range.
+/// Invert a checked map, including the exclusive end of a range.
 pub fn addressOf(self: *const Function, step: usize) ?Step {
     const end = self.firstStep(self.code.len);
     if (step > end) return null;
     if (step == end) return .{ .ip = self.code.len, .offset = 0 };
-    if (self.first_steps.len == 0) return .{ .ip = step, .offset = 0 };
-    var lo: usize = 0;
-    var hi = self.code.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
-        if (self.firstStep(mid) <= step) lo = mid + 1 else hi = mid;
-    }
-    if (lo == 0) return null;
-    return .{ .ip = lo - 1, .offset = @intCast(step - self.firstStep(lo - 1)) };
+    if (self.extra_pcs.len == 0) return .{ .ip = step, .offset = 0 };
+    const ip = step - self.extrasBefore(step, .step);
+    if (ip >= self.code.len) return null;
+    const first = self.firstStep(ip);
+    if (first > step or step - first >= self.code[ip].address.steps()) return null;
+    return .{ .ip = ip, .offset = @intCast(step - first) };
 }
 
 /// A diagnostic must identify an event, never a half-open range endpoint.
@@ -130,22 +150,25 @@ pub fn validSteps(self: *const Function) bool {
 /// Check each function declaration once and native ID/arity pairs during
 /// the same walk, without materializing defaults or reading registers.
 pub fn inspectSteps(self: *const Function) enum { invalid, check_calls, verified } {
-    const indexed = self.first_steps.len != 0;
-    if (indexed and !self.completeIndex()) return .invalid;
-    var first: u32 = 0;
+    if (self.code.len > std.math.maxInt(u32) or self.locations.len() > std.math.maxInt(u32)) return .invalid;
+    if (self.extra_pcs.len != 0) {
+        if (!self.completeIndex()) return .invalid;
+    } else if (self.locations.len() > self.code.len) return .invalid;
+    const count = self.extra_pcs.len / indexWidth(self.code.len);
+    var extra: usize = 0;
     var verified = self.parameterError(self.fixedCount()) == null;
     for (self.code, 0..) |ins, ip| {
         if (!ins.validAddress()) return .invalid;
         if (ins.op == .finish_result and ip == 0) return .invalid;
         if (ins.target()) |to| if (to <= ip and self.code[to].op == .finish_result) return .invalid;
-        if (indexed) {
-            if (self.firstStep(ip) != first) return .invalid;
-        } else if (ins.address.direct()) return .invalid;
-        first = std.math.add(u32, first, ins.address.steps()) catch return .invalid;
+        for (1..ins.address.steps()) |_| {
+            if (extra >= count or self.extraPc(extra) != ip) return .invalid;
+            extra += 1;
+        }
         if (ins.op == .call_builtin and (ins.a >= builtin.signatures.len or !builtin.signatures[ins.a].acceptsCount(ins.b)))
             verified = false;
     }
-    if (self.locations.len() > first or (indexed and self.locations.len() != first)) return .invalid;
+    if (extra != count) return .invalid;
     return if (verified) .verified else .check_calls;
 }
 
@@ -155,8 +178,8 @@ pub fn eventLocation(self: *const Function, ip: usize, offset: u32) Location {
     const count = self.code[ip].address.steps();
     if (offset >= count) return missing;
     const first = self.firstStep(ip);
-    if (self.first_steps.len == 0) {
-        if (count != 1) return missing;
+    if (self.extra_pcs.len == 0) {
+        if (count != 1 or self.locations.len() > self.code.len) return missing;
     } else {
         // Diagnostics can run while rejecting malformed bytecode. Do not
         // borrow a neighbouring instruction's location from a broken range.

@@ -67,7 +67,7 @@ pub fn logicalFunction(a: std.mem.Allocator, f: *const bytecode.Function) !bytec
     }
     var result = f.*;
     result.code = code;
-    result.first_steps = &.{};
+    result.extra_pcs = &.{};
     result.unit_plans = &.{};
     result.frame_len = 0;
     return result;
