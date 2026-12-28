@@ -21,7 +21,8 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
         },
         .to_int => return .{ .int = switch (arg.value) {
             .int => |v| v,
-            .number => |v| blk: {
+            .number, .quantity => blk: {
+                const v = try numeric(arg.value);
                 if (!std.math.isFinite(v) or v < -0x1p63 or v >= 0x1p63) return error.IntegerOverflow;
                 break :blk @intFromFloat(v);
             },
