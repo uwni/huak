@@ -41,10 +41,8 @@ pub const Power = struct {
     }
 };
 
-/// The two reads and the operation are covered. An equality root keeps
-/// the operation's source position but can exhaust the last step after
-/// the operand checks. Share all arithmetic with a partially paid PC.
-pub noinline fn compute(frame: View, function: *const bc.Function, ins: I, power: *Power) Error!Value {
+/// True only for a taken comparison branch. Its result has no frame slot.
+pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: *Power, last: bool) Error!bool {
     @setEvalBranchQuota(4000);
     const vm = frame.machine;
     const info = ins.op.info();
@@ -79,7 +77,7 @@ pub noinline fn compute(frame: View, function: *const bc.Function, ins: I, power
         try validateInput(vm, ins.op, right.*);
     }
     if (info.extra == .equality) try vm.charge(1);
-    return if (!binary)
+    const value = if (!binary)
         try unary(vm, ins.op, right.*)
     else switch (pair) {
         .integers => try evaluate(vm, function, ins, left.int, right.int, power),
@@ -88,28 +86,23 @@ pub noinline fn compute(frame: View, function: *const bc.Function, ins: I, power
         .real_int => try evaluate(vm, function, ins, left.number, right.int, power),
         .quantities => try evaluate(vm, function, ins, bc.types.asQuantity(left.*) catch unreachable, bc.types.asQuantity(right.*) catch unreachable, power),
     };
-}
-
-/// True only for a taken comparison branch. Its result has no frame slot.
-pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: *Power) Error!bool {
-    const value = try compute(frame, function, ins, power);
-    switch (ins.address.bind) {
+    switch (addr.bind) {
         .branch => {
-            operands.next(frame.machine);
+            try operands.next(vm, last);
             return !value.boolean;
         },
         .none => {
-            if (ins.op.info().effect == .value) try frame.output(ins.dst, 1);
+            if (info.effect == .value) try frame.output(ins.dst, 1);
             frame.put(ins.dst, value);
         },
-        else => try operands.bind(frame, function, ins, value),
+        else => try operands.bind(frame, function, ins, value, last),
     }
     return false;
 }
 
 inline fn direct(frame: View, source: I.Source, index: u32) Error!*const Value {
     const value = try operands.borrow(frame, source, index);
-    operands.next(frame.machine);
+    try operands.next(frame.machine, false);
     return value;
 }
 

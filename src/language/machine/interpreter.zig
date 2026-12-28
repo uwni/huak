@@ -50,7 +50,17 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
             else if (boundary) |task| @min(code.len, @as(usize, task.end) +| 1) else code.len;
             const frame = View.init(self, base, function);
             block: while (ip < stop_ip) {
-                const limit = try budget.limit(frame, function, &ip, stop_ip, &power);
+                var limit = budget.limit(self, ip, stop_ip);
+                if (limit == ip) {
+                    const first = code[ip];
+                    if (self.remaining() < first.fetchCost() + first.address.operationOffset()) {
+                        self.selectInstruction(ip);
+                        if (self.remaining() == 0) return self.exhausted();
+                        ip += 1;
+                        return budget.interrupt(frame, first);
+                    }
+                    limit += 1;
+                }
                 while (ip < limit) {
                     const ins = code[ip];
                     self.selectInstruction(ip);
@@ -59,7 +69,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     self.steps += ins.fetchCost();
                     if (ins.mode != .tagged) {
                         if (!ins.mode.conversion()) {
-                            if (try scalars.execute(frame, function, ins, &power)) {
+                            if (try scalars.execute(frame, function, ins, &power, ip == limit)) {
                                 ip = try target(self, code, ins.dst);
                                 if (!whole_function) continue :region;
                                 continue :block;
@@ -80,7 +90,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const source = comptime bytecode.Instruction.Source.fromOp(op).?;
                             const value = try operands.borrow(frame, source, ins.a);
                             if (ins.address.bind != .none) {
-                                try operands.bind(frame, function, ins, value.*);
+                                try operands.bind(frame, function, ins, value.*, ip == limit);
                                 continue;
                             }
                             if (source != .local or ins.dst != ins.a) try frame.write(ins.dst, value.*);
@@ -146,8 +156,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                                 break :blk numeric.comparisonOp(ins.op).?.matches(order);
                             };
                             if (branch) {
-                                self.cursor.instruction.offset += 1;
-                                try self.charge(1);
+                                try operands.next(self, true);
                                 if (!condition) {
                                     ip = try target(self, code, ins.dst);
                                     if (!whole_function) continue :region;

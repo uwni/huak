@@ -8,11 +8,11 @@ const Value = bc.Value;
 const I = bc.Instruction;
 const Error = Machine.Error;
 
-/// The dispatch bound covers this event. Advance at the effect, so a
-/// failed read never pays for the next read or the operation.
-pub inline fn next(vm: *Machine) void {
+/// Direct reads are covered up to the operation. At a window boundary
+/// or after dynamic work, check the result event before exposing it.
+pub inline fn next(vm: *Machine, check: bool) Error!void {
     vm.cursor.instruction.offset += 1;
-    vm.steps += 1;
+    if (check) try vm.charge(1) else vm.steps += 1;
 }
 
 pub inline fn borrow(frame: View, source: I.Source, index: u32) Error!*const Value {
@@ -47,8 +47,8 @@ pub inline fn checkConstant(vm: *Machine, value: *const Value) Error!void {
     }
 }
 
-pub inline fn bind(frame: View, function: *const bc.Function, ins: I, value: Value) Error!void {
-    next(frame.machine);
+pub inline fn bind(frame: View, function: *const bc.Function, ins: I, value: Value, last: bool) Error!void {
+    try next(frame.machine, last);
     if (ins.dst >= frame.locals) return frame.machine.fail("invalid bytecode local index", .{});
     try assign(frame, function, ins.dst, ins.address.bind.mode().?, value);
 }

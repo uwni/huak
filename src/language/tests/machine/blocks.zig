@@ -136,19 +136,23 @@ fn storesReached(steps: usize) usize {
 test "another thread can finish both imports while this machine is entering the same module" {
     if (@import("builtin").single_threaded) return error.SkipZigTest;
     const Probe = struct {
-        completed: bool = false,
+        completed: Machine.Error!bool = false,
 
         fn execute(self: *@This(), program: *const bc.Program) void {
-            var other = Machine.init(std.heap.page_allocator, program, .{}, .{ .instructions = 12 }) catch return;
+            self.completed = run(program);
+        }
+
+        fn run(program: *const bc.Program) Machine.Error!bool {
+            var other = try Machine.init(std.heap.page_allocator, program, .{}, .{ .instructions = 12 });
             defer other.deinit();
-            _ = other.execute(&.{}) catch return;
-            self.completed = other.steps == 12 and other.initialized[0] and other.globals[0].boolean and
+            _ = try other.execute(&.{});
+            return other.steps == 12 and other.initialized[0] and other.globals[0].boolean and
                 std.mem.eql(u8, other.module_states, &.{ 2, 2 });
         }
 
         fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
             const self: *@This() = @ptrCast(@alignCast(ptr.?));
-            if (self.completed or vm.steps != 1 or region.function != 1 or vm.module_states[1] != 1) return error.RuntimeFailed;
+            if (try self.completed or vm.steps != 1 or region.function != 1 or vm.module_states[1] != 1) return error.RuntimeFailed;
             const thread = std.Thread.spawn(.{}, execute, .{ self, vm.program }) catch |err| return vm.taskFailure(err);
             thread.join();
             return false;
@@ -181,7 +185,7 @@ test "another thread can finish both imports while this machine is entering the 
     var vm = try Machine.init(t.allocator, &p, .{ .tasks = .{ .ptr = &probe, .vtable = &.{ .dispatch = Probe.dispatch } } }, .{ .instructions = 5 });
     defer vm.deinit();
     try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-    try t.expect(probe.completed);
+    try t.expect(try probe.completed);
     try t.expectEqual(5, vm.steps);
     try t.expectEqualSlices(u8, &.{ 1, 1 }, vm.module_states);
     try t.expect(!vm.initialized[0]);
