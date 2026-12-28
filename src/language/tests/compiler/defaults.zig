@@ -287,6 +287,9 @@ test "function defaults keep literal constants and explicit units without changi
             \\    return [angle,point,items]
             \\end
             \\result:=constants()
+            \\fn choose(b:bool=1<2 and (true or 1/0>0))->bool; b; end
+            \\fn project(a,x:float=(1,2).x,s:string="a"+"b")->bool; a==x and s=="ab"; end
+            \\passed:=choose() and not choose(false) and project(1)
             \\cm:=7
             \\fn explicit(cm:float=2,distance:length=1cm)->length return distance end
             \\distance:=explicit()
@@ -295,6 +298,7 @@ test "function defaults keep literal constants and explicit units without changi
         var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         _ = try machine.execute(&.{});
+        try std.testing.expect(machine.getGlobal("passed").?.boolean);
         const result = @import("../../types.zig").sequence(machine.getGlobal("result").?).?;
         try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(0).quantity.value);
         try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(1).vec2.x);

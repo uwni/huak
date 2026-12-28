@@ -27,6 +27,16 @@ pub fn signedMinimum(unary: @FieldType(@FieldType(ast.Expr, "value"), "unary")) 
     return .{ .int = std.math.minInt(i64) };
 }
 
+fn constantOperator(binary: @FieldType(@FieldType(ast.Expr, "value"), "binary")) ?bc.Op {
+    // Concatenation requires execution storage. A nested concatenation
+    // marks its entire default dynamic during the reference walk.
+    if (binary.op == .add and ungroup(binary.left).value == .string) return null;
+    return switch (binary.op) {
+        inline .add, .subtract, .multiply, .divide, .remainder, .power => |tag| @field(bc.Op, @tagName(tag)),
+        else => null,
+    };
+}
+
 pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *ast.Expr, function_parameters: ?[]const ast.Parameter) anyerror!Value {
     try self.enterExpression(expression_.span);
     defer self.expression_depth -= 1;
@@ -36,10 +46,7 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
         .float => |value| .{ .number = value },
         .quantity => |quantity| numeric.arithmetic(.multiply, try constantValue(self, storage, quantity.operand, function_parameters), .{ .quantity = try units.applyUnit(1, quantity.unit) }, .finite) catch |err| self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)}),
         .binary => |binary| blk: {
-            const op: bc.Op = switch (binary.op) {
-                inline .add, .subtract, .multiply, .divide, .remainder, .power => |tag| @field(bc.Op, @tagName(tag)),
-                else => return self.fail(expression_.span, "parameter default must be a constant literal", .{}),
-            };
+            const op = constantOperator(binary) orelse return self.fail(expression_.span, "parameter default must be a constant literal", .{});
             const left = try constantValue(self, storage, binary.left, function_parameters);
             const right = try constantValue(self, storage, binary.right, function_parameters);
             break :blk numeric.arithmetic(op, left, right, .finite) catch |err| self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)});
@@ -146,8 +153,11 @@ const DefaultReferences = struct {
                     if (namedConstant(name) == null or unit.resolverAt(expression.span.start).readable(0, name) != null) self.dynamic = true;
                 }
             },
-            .call, .mixfix_call, .block, .conditional, .expansion, .comprehension, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
-            else => {},
+            .binary => |binary| if (constantOperator(binary) == null) {
+                self.dynamic = true;
+            },
+            .integer, .float, .quantity, .boolean, .none, .string, .list, .dict, .vector, .unary, .grouped => {},
+            else => self.dynamic = true,
         }
         return true;
     }
