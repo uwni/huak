@@ -11,12 +11,10 @@ const symbols = @import("symbols.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const Binding = symbols.Binding;
-const Environment = symbols.Environment;
 
-/// A Huak value read by Typst code or a `typ.show` path, resolved where the
-/// read compiles, which may be inside a template expansion. Its environment
-/// is the reading module.
-pub const TypstRead = struct { binding: Binding, environment: *Environment, name: []const u8, span: Span, show: bool };
+/// A show declaration can precede the local module it names. Ordinary
+/// captures load their binding immediately and already know its type.
+pub const ForwardShow = struct { index: u32, environment: *symbols.Environment, value: ast.ExportName };
 
 const unreadable_typst_value = "Typst code reads huak.{s}, which names no readable Huak value here";
 
@@ -59,48 +57,23 @@ pub fn compileTypstModule(self: *Compiler, context: *Context, block: ast.Typst, 
     return emit(context, .typst_module, try context.addConstant(.{ .string = block.code }, code), inputs, block.whole, code);
 }
 
-/// Whether Typst can receive a value of this type: as data, or as the
-/// typ.module a show path starts with. Any/scalar bindings receive the
-/// same check on their actual value when captured. Forward declarations
-/// need not be initialized yet.
-fn passable(read: TypstRead, kind: Type) bool {
-    if (read.show) return Type.accepts(.typst_module, kind);
-    return kind.isTypstPassable();
+fn requireModule(self: *Compiler, value: ast.ExportName, kind: Type) !void {
+    if (!Type.accepts(.typst_module, kind)) return self.fail(value.span, unsupported_show, .{ value.name, self.fmtType(kind) });
 }
 
-fn failTypstRead(self: *Compiler, read: TypstRead, kind: Type) error{LanguageError} {
-    return if (read.show)
-        self.fail(read.span, unsupported_show, .{ read.name, self.fmtType(kind) })
-    else
-        self.fail(read.span, unsupported_typst_value, .{ read.name, self.fmtType(kind) });
-}
-
-/// Rejects a type already known to be unsupported. A binding whose type
-/// is still to be inferred is kept for the check after this body is
-/// compiled.
-fn recordTypstRead(self: *Compiler, context: *Context, read: TypstRead) !void {
-    const kind = try context.type_env.typeOf(context, read.binding);
-    if (!passable(read, kind)) return failTypstRead(self, read, kind);
-    if (read.binding.symbol.inferable) try context.typst_reads.append(self.build.syntax_allocator, read);
-}
-
-/// Checks each read against the type its binding has once this body is
-/// compiled, since a forward declaration may be inferred after the read.
-/// Diagnostics name the reading module.
-pub fn checkTypstReads(self: *Compiler, context: *Context) !void {
+/// A type expression borrows its caller's leading local slots. Let the
+/// defining body finish those declarations before checking their shows.
+pub fn checkShows(context: *Context, parent: ?*Context) !void {
+    const self = context.compiler;
     const current = self.environment;
     defer self.environment = current;
-    for (context.typst_reads.items) |read| {
-        const binding = read.binding;
-        const kind = if (binding.local)
-            context.local_types.items[binding.symbol.index]
-        else if (binding.module != null)
-            binding.symbol.kind
-        else
-            read.environment.globals.get(read.name).?.kind;
-        if (passable(read, kind)) continue;
-        self.environment = read.environment;
-        return failTypstRead(self, read, kind);
+    for (context.forward_shows.items) |show| {
+        if (parent) |outer| if (show.index < outer.local_types.items.len) {
+            try outer.forward_shows.append(outer.localAllocator(), show);
+            continue;
+        };
+        self.environment = show.environment;
+        try requireModule(self, show.value, context.local_types.items[show.index]);
     }
 }
 
@@ -120,25 +93,20 @@ fn compileTypstReads(self: *Compiler, context: *Context, block: ast.Typst, input
             if (std.mem.eql(u8, earlier.name, use.name)) break true;
         } else false;
         if (repeated) continue;
-        const read: TypstRead = .{
-            .binding = try context.resolve(use.name, use.span) orelse {
-                if (block.rebound) continue;
-                return self.fail(use.span, unreadable_typst_value, .{use.name});
-            },
-            .environment = self.environment,
-            .name = use.name,
-            .span = use.span,
-            .show = false,
+        const binding = try context.resolve(use.name, use.span) orelse {
+            if (block.rebound) continue;
+            return self.fail(use.span, unreadable_typst_value, .{use.name});
         };
-        if (block.rebound) {
-            const binding = read.binding;
-            if (!passable(read, try context.type_env.typeOf(context, binding)) or (binding.local and use.span.start < binding.symbol.available_after)) continue;
+        const kind = try context.type_env.typeOf(context, binding);
+        if (!kind.isTypstPassable()) {
+            if (block.rebound) continue;
+            return self.fail(use.span, unsupported_typst_value, .{ use.name, self.fmtType(kind) });
         }
-        try recordTypstRead(self, context, read);
+        if (block.rebound and binding.local and use.span.start < binding.symbol.available_after) continue;
         try checkCapacity(self, inputs.*, use.span);
         // The name is a slice of the module source, which the program keeps.
         inputs.append(try context.constant(.{ .string = use.name }, use.span));
-        inputs.append(try context.load(read.binding, use.span));
+        inputs.append(try context.load(binding, use.span));
     }
 }
 
@@ -167,7 +135,10 @@ pub fn typstShowBase(self: *Compiler, context: *Context, path: []const ast.Expor
     };
     const value = path[base.taken - 1];
     if (base.taken == path.len) return self.fail(value.span, "typ.show needs a member of the typ.module value, such as {s}.style", .{value.name});
-    try recordTypstRead(self, context, .{ .binding = base.binding, .environment = self.environment, .name = value.name, .span = value.span, .show = true });
+    const binding = base.binding;
+    if (binding.local and binding.symbol.inferable) {
+        try context.forward_shows.append(context.localAllocator(), .{ .index = binding.symbol.index, .environment = self.environment, .value = value });
+    } else try requireModule(self, value, try context.type_env.typeOf(context, binding));
     return base;
 }
 

@@ -15,7 +15,6 @@ const Context = @This();
 const Symbol = symbols.Symbol;
 const Loop = control.Loop;
 const Expansion = blocks.Expansion;
-const TypstRead = typst.TypstRead;
 const Binding = symbols.Binding;
 const Instruction = bc.Instruction;
 const Pool = @import("Pool.zig");
@@ -51,9 +50,7 @@ block_depth: usize = 0,
 next_slot: u32 = 0,
 expansion: ?*Expansion = null,
 insertion: ?*Expansion = null,
-/// Huak values read by Typst code in this body, checked again once its
-/// forward declarations are inferred.
-typst_reads: std.ArrayList(TypstRead) = .empty,
+forward_shows: std.ArrayList(typst.ForwardShow) = .empty,
 
 pub fn init(compiler: *Compiler, entry: bool, allow_return: bool, result: Type) Context {
     return .{

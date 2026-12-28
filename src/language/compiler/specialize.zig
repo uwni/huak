@@ -101,6 +101,7 @@ pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror
     var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
     try ast_walk.walk(&decls, .{ .expression = expr });
     const value = try expressions.compileExpression(self, &scratch, expr);
+    try typst.checkShows(&scratch, context);
     try query.availability.asSignature().check(self);
     return value.kind;
 }
@@ -125,7 +126,7 @@ pub fn compileDefaultBody(
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
     if (kind) |expected| try self.require(expected, actual.kind, expression.span);
-    try typst.checkTypstReads(self, &context);
+    try typst.checkShows(&context, null);
     if (context.default_state == .deferred) return error.DeferredDefault;
     if (inference.availability.missing(self)) |dep| {
         if (kind == null) return dep.unknown(self);
@@ -152,50 +153,33 @@ pub fn compileFunctionBody(
     context.inferred_result = null;
     context.result = expected;
 
-    if (!inferring and expected.is(.unit)) {
-        try statements.compileStatements(self, context, function.body);
-        try typst.checkTypstReads(self, context);
-        if (!definitelyReturns(function.body)) {
-            const unit = try context.constant(.unit, statement.span);
-            _ = try context.effect(.{ .op = .return_value }, unit.window(), statement.span);
-        }
-        return Type.unit;
-    }
-
-    if (definitelyReturns(function.body)) {
-        try statements.compileStatements(self, context, function.body);
-        try typst.checkTypstReads(self, context);
-        return if (inferring) context.inferred_result.? else expected;
-    }
-
-    if (function.body.len != 0 and statements.isValueStatement(function.body[function.body.len - 1])) {
-        const last = function.body[function.body.len - 1];
-        try statements.compileStatements(self, context, function.body[0 .. function.body.len - 1]);
+    const body = function.body;
+    const returns = definitelyReturns(body);
+    const tail = !returns and (inferring or !expected.is(.unit)) and
+        body.len > 0 and statements.isValueStatement(body[body.len - 1]);
+    var result = expected;
+    if (tail) {
+        const last = body[body.len - 1];
+        try statements.compileStatements(self, context, body[0 .. body.len - 1]);
         context.block_depth += 1;
-        const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, if (inferring) null else expected);
-        context.block_depth -= 1;
-        const final_type = if (inferring)
-            joinResult(self.build.function_types.items, context.inferred_result, actual.kind)
-        else blk: {
-            try self.require(expected, actual.kind, last.span);
-            break :blk expected;
-        };
+        defer context.block_depth -= 1;
+        const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, known_result);
+        if (inferring) {
+            result = joinResult(self.build.function_types.items, context.inferred_result, actual.kind);
+        } else try self.require(expected, actual.kind, last.span);
         _ = try context.effect(.{ .op = .return_value }, actual.window(), last.span);
-        try typst.checkTypstReads(self, context);
-        return final_type;
+    } else {
+        try statements.compileStatements(self, context, body);
+        if (inferring) result = context.inferred_result orelse Type.unit;
     }
-
-    try statements.compileStatements(self, context, function.body);
-    try typst.checkTypstReads(self, context);
-    if (inferring) {
-        if (context.inferred_result) |returned| if (!returned.is(.unit)) {
-            return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(returned) });
-        };
+    try typst.checkShows(context, null);
+    if (!tail and !returns) {
+        if (!result.is(.unit))
+            return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(result) });
         const unit = try context.constant(.unit, statement.span);
         _ = try context.effect(.{ .op = .return_value }, unit.window(), statement.span);
-        return Type.unit;
     }
-    return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(expected) });
+    return result;
 }
 
 pub fn joinResult(table: []const function_types.FunctionType, previous: ?Type, actual: Type) Type {
