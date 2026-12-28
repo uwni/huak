@@ -328,3 +328,58 @@ test "vector components retain the frame borrow and only missing fields cross th
     try t.expectEqual(5.0, (try aggregates.readField(&vm, z, spatial)).local.number);
     try t.expectEqual(7.0, (try aggregates.readField(&vm, z, point)).host.number);
 }
+
+test "a discarded native field still has to match its declared representation" {
+    const Native = struct {
+        fn field(ctx: ?*anyopaque, _: std.mem.Allocator, _: bc.Value, _: []const u8) !bc.Value {
+            const response: *const bc.Value = @ptrCast(@alignCast(ctx.?));
+            return response.*;
+        }
+    };
+    const ins = testing.ins;
+    var program = try testing.testProgram(&.{.{
+        .name = "main",
+        .code = &.{ ins(.constant, 0), ins(.field, 1), ins(.pop, 0), ins(.halt, 0) },
+        .parameters = &.{},
+        .result = .unit,
+        .local_types = &.{},
+    }}, &.{ .{ .handle = .{ .kind = .color, .index = 0 } }, .{ .string = "r" } }, &.{}, &.{});
+    defer program.deinit();
+    for ([_]bc.Value{ .{ .number = 1 }, .{ .int = 1 }, .{ .string = "bad" } }) |value| {
+        var response = value;
+        var vm = try Machine.init(t.allocator, &program, .{ .ptr = &response, .vtable = &.{ .field = Native.field } }, .{});
+        defer vm.deinit();
+        if (value == .number) {
+            _ = try vm.execute(&.{});
+        } else {
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(2, vm.steps);
+            try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "field 'r' expects"));
+        }
+    }
+}
+
+test "only the selected preloaded vector component crosses the field boundary" {
+    const ins = testing.ins;
+    var program = try testing.testProgram(&.{.{
+        .name = "main",
+        .code = &.{ ins(.load_global, 0), ins(.field, 0), ins(.pop, 0), ins(.halt, 0) },
+        .parameters = &.{},
+        .result = .unit,
+        .local_types = &.{},
+    }}, &.{.{ .string = "x" }}, &.{"point"}, &.{.vec2});
+    defer program.deinit();
+    for ([_]f64{ 1, std.math.nan(f64) }) |x| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        vm.globals[0] = .{ .vec2 = .{ .x = x, .y = std.math.nan(f64) } };
+        vm.initialized[0] = true;
+        if (std.math.isFinite(x)) {
+            _ = try vm.execute(&.{});
+        } else {
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(2, vm.steps);
+            try t.expectEqualStrings("arithmetic produced a non-finite value", vm.failure.?.text());
+        }
+    }
+}

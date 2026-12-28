@@ -20,10 +20,16 @@ pub fn readField(self: *Machine, instruction: bytecode.Instruction, object: Valu
         if (!validation.verifiedInput(self, object)) try validation.checkStoredField(self, name, field.kind, field.value.*);
         return .{ .local = try templates.materialize(self, field.value.*) };
     }
-    if (object.vectorField(name)) |component| return .{ .local = component };
+    if (object.vectorField(name)) |component| {
+        try validation.checkInput(self, component);
+        return .{ .local = component };
+    }
     if (self.host.vtable.field == null) return self.fail("unknown field '{s}' of {f}", .{ name, self.program.fmtType(object.valueType()) });
     try validation.checkInput(self, object);
-    return Result.fromHost(self, self.native().field(self.arena.allocator(), object, name));
+    const kind = object.valueType().fieldType(name);
+    const result = try Result.fromHost(self, self.native().field(self.arena.allocator(), object, name));
+    if (kind) |expected| try validation.checkStoredField(self, name, expected, result.host);
+    return result;
 }
 
 /// Writes a field of a record this execution owns.
