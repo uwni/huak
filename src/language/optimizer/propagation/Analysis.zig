@@ -143,7 +143,7 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             const y = self.pop();
             const x = self.pop();
             const value = if (x.value != null and y.value != null and z.value != null)
-                @import("../../numeric.zig").makeVector(3, .{ x.value.?, y.value.?, z.value.? }) catch null
+                @import("../../numeric.zig").makeVector(3, .{ x.value.?, y.value.?, z.value.? }, .unchecked) catch null
             else
                 null;
             try self.push(.{ .value = value });

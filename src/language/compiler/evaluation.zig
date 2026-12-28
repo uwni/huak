@@ -64,7 +64,10 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
         .vector => |v| blk: {
             const x = try constantValue(self, storage, v.x, function_parameters);
             const y = try constantValue(self, storage, v.y, function_parameters);
-            break :blk (if (v.z) |z| numeric.makeVector(3, .{ x, y, try constantValue(self, storage, z, function_parameters) }) else numeric.makeVec2(x, y)) catch |err| self.fail(expression_.span, "invalid constant vector: {s}", .{@errorName(err)});
+            break :blk (if (v.z) |z|
+                numeric.makeVector(3, .{ x, y, try constantValue(self, storage, z, function_parameters) }, .finite)
+            else
+                numeric.makeVector(2, .{ x, y }, .finite)) catch |err| self.fail(expression_.span, "invalid constant vector: {s}", .{@errorName(err)});
         },
         .string => |value| .{ .string = try storage.dupe(u8, value) },
         .name => |name| blk: {
@@ -104,7 +107,7 @@ pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *
             const operand = try constantValue(self, storage, unary.operand, function_parameters);
             switch (unary.op) {
                 .positive => if (operand.valueType().isScalar() or operand.valueType().isVector()) break :blk operand,
-                .negate => break :blk numeric.negateScalarValidated(operand) catch |err|
+                .negate => break :blk numeric.negateValidated(operand) catch |err|
                     self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)}),
                 .logical_not => if (operand == .boolean) break :blk .{ .boolean = !operand.boolean },
             }

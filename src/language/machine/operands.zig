@@ -26,8 +26,7 @@ pub inline fn borrow(frame: View, source: I.Source, index: u32) Error!*const Val
             const value = &vm.program.constants[index];
             switch (value.*) {
                 .omitted, .int, .boolean, .none, .unit, .string => {},
-                .number, .quantity => if (vm.program_state != .verified) try validation.checkScalar(vm, value.*),
-                .vec2, .vec3 => try validation.checkFiniteLeaf(vm, value.*),
+                .number, .quantity, .vec2, .vec3 => if (vm.program_state != .verified) try validation.checkFiniteLeaf(vm, value.*),
                 else => try validation.checkFiniteExternal(vm, value.*),
             }
             return value;

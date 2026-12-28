@@ -70,7 +70,7 @@ column counts toward bytecode bytes and adds no dispatches.
 
 [Scalar dispatch](../src/language/machine/scalars.zig) checks register
 bounds and tags in source order. Equality charges the root pair before
-comparing. Producers validate results. Immutable scalar constants are
+comparing. Producers validate results. Immutable scalar and vector constants are
 checked once at entry. A nonfinite constant still fails only if reached,
 at the charged load. Host results, external arguments and public equality
 operands receive full validation.
@@ -80,6 +80,9 @@ such invocation the VM revokes its input proofs before any re-entry.
 Consumers then check inputs even on matching ownership. A table may declare `globals = .vm`
 only if every write uses VM stores, including during re-entry. With finite
 inputs such executions reuse producer checks on copies and conversions.
+Vector arithmetic reuses the same proof for each component. A borrowed
+scale factor is checked with the first component. Every new component
+still receives a result check.
 With preloaded graphs they instead check borrowed values on use. Prepared
 nodes stay writable by their original owner. A fresh identity lets newly
 created nodes retain their validation proof. See the [unit and boundary

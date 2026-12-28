@@ -1,4 +1,4 @@
-//! Exact scalar arithmetic shared by the executor and compile-time optimizer.
+//! Arithmetic shared by the executor and compile-time optimizer.
 const std = @import("std");
 const Op = @import("bytecode.zig").Op;
 const Mode = @import("Instruction.zig").Mode;
@@ -7,9 +7,8 @@ const types = @import("types.zig");
 const Value = types.Value;
 const units = types.units;
 
-/// A parser or execution boundary may already establish finite scalar
-/// inputs. Every operation still checks its newly computed result.
-pub const ScalarInputs = enum { unchecked, finite };
+/// Includes every component of a vector. It never covers a new result.
+pub const Inputs = enum { unchecked, finite };
 
 pub const NumericError = error{ Overflow, DivisionByZero, NonFinite };
 pub const ValueError = NumericError || units.Error || error{TypeMismatch};
@@ -21,8 +20,15 @@ pub fn extremum(kind: @import("drawing").expr.Extremum, a: Value, b: Value) !Val
 }
 
 pub fn negate(value: Value) ValueError!Value {
-    try checkScalar(value);
-    return negateScalarValidated(value);
+    try checkFinite(value);
+    return negateValidated(value);
+}
+
+pub fn checkFinite(value: Value) error{NonFinite}!void {
+    switch (value) {
+        inline .vec2, .vec3 => |v| if (!v.isFinite()) return error.NonFinite,
+        else => try checkScalar(value),
+    }
 }
 
 pub fn checkScalar(value: Value) error{NonFinite}!void {
@@ -33,13 +39,12 @@ pub fn checkScalar(value: Value) error{NonFinite}!void {
     }
 }
 
-pub fn negateScalarValidated(value: Value) ValueError!Value {
+pub fn negateValidated(value: Value) ValueError!Value {
     return switch (value) {
         .int => |integer| .{ .int = try integerSubtract(0, integer) },
         .number => |x| .{ .number = -x },
         .quantity => |q| .{ .quantity = q.negate() },
-        .vec2 => |pair| .{ .vec2 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
-        .vec3 => |pair| .{ .vec3 = if (pair.isFinite()) pair.scale(-1) else return error.NonFinite },
+        inline .vec2, .vec3 => |v, tag| @unionInit(Value, @tagName(tag), v.scale(-1)),
         else => error.TypeMismatch,
     };
 }
@@ -114,11 +119,12 @@ fn primitiveEquality(left: Value, right: Value, comptime order: @TypeOf(compare)
     };
 }
 
-pub fn makeVector(comptime size: usize, coordinates: [size]Value) ValueError!Value {
+pub fn makeVector(comptime size: usize, coordinates: [size]Value, inputs: Inputs) ValueError!Value {
     var dimension: ?units.Dimension = null;
     var components: [size]f64 = undefined;
     for (coordinates, &components) |value, *component| {
-        const q = try (try types.asQuantity(value)).checked();
+        const q = try types.asQuantity(value);
+        if (inputs == .unchecked) _ = try q.checked();
         component.* = q.value;
         if (q.value == 0 and q.dimension.eql(.scalar)) continue;
         if (dimension) |d| if (!d.eql(q.dimension)) return error.DimensionMismatch;
@@ -126,10 +132,6 @@ pub fn makeVector(comptime size: usize, coordinates: [size]Value) ValueError!Val
     }
     const d = dimension orelse units.Dimension.scalar;
     return if (size == 2) .{ .vec2 = .{ .x = components[0], .y = components[1], .dimension = d } } else .{ .vec3 = .{ .x = components[0], .y = components[1], .z = components[2], .dimension = d } };
-}
-
-pub fn makeVec2(x: Value, y: Value) ValueError!Value {
-    return makeVector(2, .{ x, y });
 }
 
 pub fn arithmeticOp(op: Op) ?units.Arithmetic {
@@ -165,8 +167,7 @@ pub fn valueArithmetic(op: Op, left: Value, right: Value) ValueError!Value {
     return arithmetic(op, left, right, .unchecked);
 }
 
-/// Validation of aggregate and vector operands stays with their own rules.
-pub fn arithmetic(op: Op, left: Value, right: Value, inputs: ScalarInputs) ValueError!Value {
+pub fn arithmetic(op: Op, left: Value, right: Value, inputs: Inputs) ValueError!Value {
     inline for (.{ "vec2", "vec3" }) |name| {
         const tag = @field(std.meta.Tag(Value), name);
         if (left == tag or right == tag) {
@@ -178,7 +179,9 @@ pub fn arithmetic(op: Op, left: Value, right: Value, inputs: ScalarInputs) Value
                 const operation = arithmeticOp(op).?;
                 _ = try operation.resultDimension(result.dimension, other.dimension);
                 inline for (.{ "x", "y", "z" }) |axis| if (@hasField(@TypeOf(result), axis)) {
-                    @field(result, axis) = try operation.scalar(@field(result, axis), @field(other, axis));
+                    const a = @field(result, axis);
+                    const b = @field(other, axis);
+                    @field(result, axis) = if (inputs == .finite) try operation.applyFinite(a, b) else try operation.scalar(a, b);
                 };
             } else {
                 if (op != .multiply and !(left == tag and op == .divide)) return error.TypeMismatch;
@@ -186,11 +189,17 @@ pub fn arithmetic(op: Op, left: Value, right: Value, inputs: ScalarInputs) Value
                 const scalar = try types.asQuantity(if (left == tag) right else left);
                 // A vector carries one dimension. Resolve it with the first
                 // component so scalar checks retain their diagnostic order.
-                const first = try units.arithmetic(operation, .{ .value = result.x, .dimension = result.dimension }, scalar);
+                const x: units.Quantity = .{ .value = result.x, .dimension = result.dimension };
+                const first = if (inputs == .finite)
+                    try units.arithmeticFinite(operation, x, scalar, null)
+                else
+                    try units.arithmetic(operation, x, scalar);
                 result.x = first.value;
                 result.dimension = first.dimension;
                 inline for (.{ "y", "z" }) |axis| if (@hasField(@TypeOf(result), axis)) {
-                    @field(result, axis) = try operation.scalar(@field(result, axis), scalar.value);
+                    const component = @field(result, axis);
+                    if (inputs == .unchecked and !std.math.isFinite(component)) return error.NonFinite;
+                    @field(result, axis) = try operation.applyFinite(component, scalar.value);
                 };
             }
             return @unionInit(Value, name, result);
@@ -316,11 +325,28 @@ test "shared floating arithmetic preserves finite results and runtime errors" {
     try std.testing.expectError(error.NonFinite, units.Arithmetic.power.scalar(-1, 0.5));
 }
 
+test "vector arithmetic checks new results and preserves component error order" {
+    const t = std.testing;
+    const x: Value = .{ .vec3 = .{ .x = 1, .y = 2, .z = 1e308 } };
+    const y: Value = .{ .vec2 = .{ .x = 1, .y = std.math.nan(f64) } };
+    const zero: Value = .{ .number = -0.0 };
+    try t.expectError(error.NonFinite, negate(y));
+    try t.expectError(error.NonFinite, valueArithmetic(.multiply, y, zero));
+    try t.expectError(error.DivisionByZero, valueArithmetic(.divide, y, zero));
+    try t.expectError(error.NonFinite, valueArithmetic(.multiply, .{ .number = std.math.nan(f64) }, x));
+    for ([_]Inputs{ .finite, .unchecked }) |inputs| {
+        try t.expectError(error.NonFinite, arithmetic(.multiply, x, .{ .int = 2 }, inputs));
+        try t.expectError(error.NonFinite, arithmetic(.add, x, x, inputs));
+        try t.expectError(error.DivisionByZero, arithmetic(.divide, x, zero, inputs));
+        try t.expectEqual(x, try arithmetic(.divide, x, .{ .number = 1 }, inputs));
+    }
+}
+
 test "shared dimensional arithmetic retains vectors quantities and unit ratios" {
     const centimetre: Value = .{ .quantity = try units.applyUnit(1, .cm) };
     const millimetre: Value = .{ .quantity = try units.applyUnit(1, .mm) };
     try std.testing.expectEqual(@as(f64, 10), (try valueArithmetic(.divide, centimetre, millimetre)).number);
-    const vector = (try makeVec2(.{ .int = 0 }, centimetre)).vec2;
+    const vector = (try makeVector(2, .{ .{ .int = 0 }, centimetre }, .unchecked)).vec2;
     try std.testing.expect(vector.dimension.eql(.distance));
     const scaled = (try valueArithmetic(.multiply, .{ .vec2 = vector }, centimetre)).vec2;
     try std.testing.expectEqual(units.Dimension{ .length = 2 }, scaled.dimension);
@@ -328,7 +354,7 @@ test "shared dimensional arithmetic retains vectors quantities and unit ratios" 
     const normalized = (try valueArithmetic(.divide, .{ .vec2 = vector }, centimetre)).vec2;
     try std.testing.expect(normalized.dimension.eql(.scalar));
     try std.testing.expectEqual(@as(f64, 1), normalized.y);
-    try std.testing.expectError(error.DimensionMismatch, makeVec2(.{ .int = 1 }, centimetre));
+    try std.testing.expectError(error.DimensionMismatch, makeVector(2, .{ .{ .int = 1 }, centimetre }, .unchecked));
     try std.testing.expectError(error.DimensionMismatch, valueArithmetic(.add, centimetre, .{ .int = 1 }));
     try std.testing.expectError(error.DivisionByZero, valueArithmetic(.divide, centimetre, .{ .int = 0 }));
 }

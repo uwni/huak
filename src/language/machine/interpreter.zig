@@ -207,12 +207,12 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                     },
                     .make_vec3 => {
                         const xyz = (try frame.inputs(ins.b, 3))[0..3];
-                        try frame.write(ins.dst, numeric.makeVector(3, xyz.*) catch |err| return failures.numericFailure(self, err));
+                        try frame.write(ins.dst, numeric.makeVector(3, xyz.*, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
                     },
                     .make_vec2 => {
                         const x = try frame.read(ins.a);
                         const y = try frame.read(ins.b);
-                        try frame.write(ins.dst, numeric.makeVec2(x, y) catch |err| return failures.numericFailure(self, err));
+                        try frame.write(ins.dst, numeric.makeVector(2, .{ x, y }, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err));
                     },
                     .make_list => try frame.write(ins.dst, try lists.literal(self, try frame.inputs(ins.b, ins.a))),
                     .make_dict => {

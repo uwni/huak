@@ -103,7 +103,7 @@ fn validateInput(vm: *Machine, op: bc.Op, value: Value) Error!void {
 
 fn unary(vm: *Machine, op: bc.Op, operand: Value) Error!Value {
     if (op == .positive) return operand;
-    return numeric.negateScalarValidated(operand) catch |err| failures.numericFailure(vm, err);
+    return numeric.negateValidated(operand) catch |err| failures.numericFailure(vm, err);
 }
 
 fn evaluate(vm: *Machine, function: *const bc.Function, ins: I, a: anytype, b: anytype, power: *Power) Error!Value {

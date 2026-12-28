@@ -1,4 +1,4 @@
-//! Scalar proofs across register moves and physical quantity modes.
+//! Numeric proofs across register moves and physical quantity modes.
 const std = @import("std");
 const t = std.testing;
 const bc = @import("../../bytecode.zig");
@@ -39,6 +39,37 @@ test "unused malformed constants do not fail until the addressed load is paid" {
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
         try t.expectEqual(@min(limit, 2), vm.steps);
         try t.expectEqualStrings(if (limit < 2) "instruction limit (1) exceeded" else "arithmetic produced a non-finite value", vm.failure.?.text());
+    }
+}
+
+test "vector constants and borrowed vectors fail at the charged consumer" {
+    const constant: I = .{ .op = .constant, .mode = .tagged };
+    const load: I = .{ .op = .load_global, .mode = .tagged };
+    const store: I = .{ .op = .store_global, .mode = .tagged, .a = 1 };
+    for ([_]Value{
+        .{ .vec2 = .{ .x = 0, .y = std.math.inf(f64) } },
+        .{ .vec3 = .{ .x = 0, .y = 1, .z = std.math.nan(f64) } },
+    }) |invalid| {
+        const kind = invalid.valueType();
+        var program = try testing.registerProgram(&.{entry(&.{ halt, constant })}, &.{invalid}, &.{ "input", "copy" }, &.{ kind, kind });
+        defer program.deinit();
+        {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            _ = try vm.execute(&.{});
+        }
+        for ([_]I{ constant, load }, 1..) |read, step| {
+            program.functions = &.{entry(&.{ read, store, halt })};
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            if (read.op == .load_global) {
+                vm.globals[0] = invalid;
+                vm.initialized[0] = true;
+            }
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(step, vm.steps);
+            try t.expectEqualStrings("arithmetic produced a non-finite vector", vm.failure.?.text());
+        }
     }
 }
 

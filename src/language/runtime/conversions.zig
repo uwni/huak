@@ -191,7 +191,7 @@ test "native geometry converts physical lengths while vector arithmetic retains 
     const scalar: Value = .{ .quantity = .{ .value = 2.5 } };
     try std.testing.expectEqual(2, (try builtin_calls.invoke(&runtime, a, .floor, &.{scalar})).number);
     try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, a, .floor, &.{cm}));
-    const centre = try numeric_ops.makeVec2(cm, .{ .int = 0 });
+    const centre = try numeric_ops.makeVector(2, .{ cm, .{ .int = 0 } }, .unchecked);
     const canvas = try builtin_calls.invoke(&runtime, a, .picture, &.{ cm, cm });
     try std.testing.expectApproxEqAbs(@as(f64, 720.0 / 25.4), (try testOwner(canvas).scene.settings(canvas.object.index)).size.?.x, 1e-12);
     const curve = try builtin_calls.invoke(&runtime, a, .circle, &.{ centre, cm });

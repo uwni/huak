@@ -16,7 +16,7 @@ const SequenceKey = templates.SequenceKey;
 pub const ProgramState = enum { unchecked, verified, check_on_use };
 
 /// Internal helpers accept VM-owned graphs, but may receive unchecked
-/// scalar arguments. Running code either has a closed set of producers or
+/// numeric arguments. Running code either has a closed set of producers or
 /// can see raw host writes. Check the latter at the consuming instruction
 /// so copying, indexing or dropping a value cannot move a diagnostic.
 pub const Inputs = enum {
@@ -25,15 +25,16 @@ pub const Inputs = enum {
     borrowed,
     external,
 
+    pub fn numericInputs(self: Inputs) numeric.Inputs {
+        return if (self == .finite) .finite else .unchecked;
+    }
+
     pub fn entry(self: *Machine) Error!Inputs {
         var inputs: Inputs = .finite;
         for (self.initialized, self.globals) |present, value| {
             if (!present) continue;
             switch (value) {
-                .number, .quantity => numeric.checkScalar(value) catch {
-                    inputs = .borrowed;
-                },
-                inline .vec2, .vec3 => |v| if (!v.isFinite()) {
+                .number, .quantity, .vec2, .vec3 => numeric.checkFinite(value) catch {
                     inputs = .borrowed;
                 },
                 else => if (isContainer(value)) {
@@ -50,7 +51,7 @@ pub const Inputs = enum {
     }
 };
 
-/// Immutable bytecode, including scalar constants, is checked once per
+/// Immutable bytecode, including numeric constants, is checked once per
 /// execution. A malformed constant can be unreachable. In that case leave
 /// the error at the original charged load, including in a fused instruction.
 pub fn checkProgram(self: *Machine) Error!void {
@@ -65,7 +66,7 @@ pub fn checkProgram(self: *Machine) Error!void {
             if (plan.pc >= function.code.len or !plan.valid(function.code[plan.pc].op)) verified = false;
         }
     }
-    for (program.constants) |value| numeric.checkScalar(value) catch {
+    for (program.constants) |value| numeric.checkFinite(value) catch {
         self.program_state = .check_on_use;
         return;
     };
@@ -194,6 +195,11 @@ pub inline fn exactPrimitive(self: *Machine, value: *const Value, expected: Type
         inline .string, .boolean, .unit, .none => |_, tag| return expected.is(@field(types.Builtin, @tagName(tag))) or expected.is(.any),
         .number => if (!expected.is(.number) and !expected.is(.scalar) and !expected.is(.any)) return false,
         .quantity => if (!expected.is(.scalar) and !expected.eql(value.valueType()) and !expected.is(.any)) return false,
+        inline .vec2, .vec3 => |_, tag| {
+            if (!expected.is(@field(types.Builtin, @tagName(tag))) and !expected.is(.any)) return false;
+            if (inputs != .finite) try checkFiniteLeaf(self, value.*);
+            return true;
+        },
         else => return false,
     }
     if (inputs != .finite) try checkScalar(self, value.*);
@@ -221,7 +227,7 @@ pub inline fn scalarArgument(self: *Machine, value: Value, comptime expected: Ty
 pub inline fn checkInput(self: *Machine, value: Value) Error!void {
     switch (value) {
         .int, .string, .boolean, .unit, .none => return,
-        .number, .quantity => if (self.inputs != .finite) try checkScalar(self, value),
+        .number, .quantity, .vec2, .vec3 => if (self.inputs != .finite) try checkFiniteLeaf(self, value),
         else => try checkFinite(self, value),
     }
 }
@@ -374,7 +380,7 @@ pub fn checkFiniteLeaf(self: *Machine, value: Value) Error!void {
     switch (value) {
         .omitted => return self.fail("omitted argument marker cannot be used as a value", .{}),
         .number, .quantity => try checkScalar(self, value),
-        inline .vec2, .vec3 => |pair| if (!pair.isFinite()) {
+        .vec2, .vec3 => numeric.checkFinite(value) catch {
             return self.fail("arithmetic produced a non-finite vector", .{});
         },
         .handle => |handle| if (!isValidHandleKind(handle.kind)) {

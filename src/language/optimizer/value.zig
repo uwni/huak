@@ -77,7 +77,7 @@ pub fn binary(op: bc.Op, left: Value, right: Value) ?Value {
             const order = numeric.compare(left, right) catch return null;
             return .{ .boolean = numeric.comparisonOp(op).?.matches(order) };
         },
-        .make_vec2 => return numeric.makeVec2(left, right) catch return null,
+        .make_vec2 => return numeric.makeVector(2, .{ left, right }, .unchecked) catch return null,
         .add, .subtract, .multiply, .divide, .remainder, .power => {
             return numeric.valueArithmetic(op, left, right) catch return null;
         },

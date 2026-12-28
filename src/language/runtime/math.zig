@@ -42,8 +42,8 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
             _ = try units.compare(y, x);
             return .{ .quantity = .{ .value = std.math.atan2(y.value, x.value), .dimension = .rotation } };
         },
-        .vec2 => return numeric_ops.makeVec2(arg.x, arg.y),
-        .vec3 => return numeric_ops.makeVector(3, .{ arg.x, arg.y, arg.z }),
+        .vec2 => return numeric_ops.makeVector(2, .{ arg.x, arg.y }, .unchecked),
+        .vec3 => return numeric_ops.makeVector(3, .{ arg.x, arg.y, arg.z }, .unchecked),
         .dot, .norm, .unit => switch (if (id == .dot) arg.a else arg.value) {
             inline .vec2, .vec3 => |v, tag| {
                 if (!v.isFinite()) return error.NonFinite;
