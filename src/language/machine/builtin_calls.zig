@@ -56,6 +56,10 @@ const max_fixed = size: {
 };
 
 fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    return adapt(self, id, args, .operands);
+}
+
+pub fn adapt(self: *Machine, id: builtin.Id, args: []const Value, source: enum { operands, validated }) Error!Value {
     const signature = &builtin.signatures[@backingInt(id)];
     if (!signature.acceptsCount(args.len)) return invalidCount(self, id);
     // A hand-built caller may still need a later operand. Borrow the
@@ -66,7 +70,8 @@ fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
     for (args, 0..) |arg, index| {
         const parameter = signature.parameter(index).?;
         if (arg == .omitted and parameter.allows_omitted) continue;
-        const mode = try validation.inputConversion(self, arg, parameter.kind);
+        const mode = try validation.conversion(self, arg, parameter.kind);
+        if (source == .operands) try validation.checkInput(self, arg);
         if (mode == .tagged) continue;
         if (copy == null) {
             copy = if (args.len <= fixed.len) fixed[0..args.len] else try self.gpa.alloc(Value, args.len);

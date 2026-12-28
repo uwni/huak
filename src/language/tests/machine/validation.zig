@@ -17,6 +17,48 @@ const ins = testing.ins;
 const TypstRequest = Machine.TypstRequest;
 const TypstBatchDiagnostic = Machine.TypstBatchDiagnostic;
 
+test "callback to a native function validates a borrowed argument once per invocation" {
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    var samples = [_]Value{.{ .number = 1 }};
+    const input = types.listView(&samples);
+    const len: Value = .{ .function = .{ .native = @backingInt(builtin.Id.len) } };
+    const callback = try Machine.Callback.init(&vm, len, null);
+    var counter = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const saved = vm.gpa;
+    vm.gpa = counter.allocator();
+    defer vm.gpa = saved;
+    try validation.checkFiniteExternal(&vm, input);
+    const check = counter.alloc_index;
+    try std.testing.expect(check > 0);
+    try std.testing.expectEqual(1, (try callback.invoke(&.{input})).int);
+    try std.testing.expectEqual(check, counter.alloc_index - check);
+    samples[0] = .{ .number = std.math.nan(f64) };
+    try std.testing.expectError(error.RuntimeFailed, callback.invoke(&.{input}));
+}
+
+test "callback records contain stored field representations even in nested lists" {
+    for ([_]Type{ .number, .length, .angle }) |kind| {
+        var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+        defer program.deinit();
+        program.records = &.{.{ .name = "Box", .fields = &.{.{ .name = "v", .kind = kind, .span = .{ .start = 0, .end = 0 } }} }};
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        const raw: Value = .{ .int = 1 };
+        const stored = try validation.coerceExternal(&vm, raw, kind);
+        var fields = [_]Value{stored};
+        var item: types.Record = .{ .kind = Type.record(0), .fields = &fields };
+        const input = types.listView(&.{.{ .record = &item }});
+        const len: Value = .{ .function = .{ .native = @backingInt(builtin.Id.len) } };
+        try std.testing.expectEqual(1, (try vm.invokeFunction(len, &.{input})).int);
+        fields[0] = raw;
+        try std.testing.expectError(error.RuntimeFailed, vm.invokeFunction(len, &.{input}));
+        try std.testing.expect(std.mem.find(u8, vm.failure.?.text(), "field 'v' expects") != null);
+    }
+}
+
 test "aggregate VM finite validation walks cyclic nested containers" {
     var dict: types.Dict = .{};
     defer dict.entries.deinit(std.testing.allocator);

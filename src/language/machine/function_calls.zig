@@ -50,11 +50,18 @@ pub fn callValue(self: *Machine, value: Value, args: Args, destination: Machine.
         },
         .native => |index| {
             const id = builtin.idAt(index) orelse return self.fail("invalid native function reference", .{});
-            if (!builtin.signature(id).hasNamedParameters()) return try builtin_calls.callBuiltin(self, id, args.values(self));
+            if (!builtin.signature(id).hasNamedParameters()) return try callNative(self, id, args.values(self), destination);
         },
         .bound => {},
     }
     return applyFunction(self, value.function, args.values(self), &.{}, false, destination);
+}
+
+/// A synchronous Callback has validated the bound function, context and
+/// fresh arguments. Ordering a native call cannot run script defaults.
+fn callNative(self: *Machine, id: builtin.Id, args: []const Value, destination: Machine.Return) Error!Value {
+    if (destination == .external) return builtin_calls.adapt(self, id, args, .validated);
+    return builtin_calls.callBuiltin(self, id, args);
 }
 
 pub fn indirect(self: *Machine, ins: bytecode.Instruction, base: usize, callee: Value) Error!?Value {
@@ -117,7 +124,7 @@ fn applyFunction(self: *Machine, function: types.Function, args: []const Value, 
                 .omitted => .omitted,
                 else => return self.fail("missing function argument '{s}'", .{parameters.names[i]}),
             };
-            return try builtin_calls.callBuiltin(self, builtin.idAt(index).?, values);
+            return try callNative(self, builtin.idAt(index).?, values, destination);
         },
     }
 }

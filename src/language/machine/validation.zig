@@ -116,13 +116,9 @@ fn acceptsRuntimeValue(self: *Machine, expected: Type, actual: Type, value: Valu
 }
 
 pub fn coerce(self: *Machine, value: Value, expected: Type) Error!Value {
-    return convert(self, value, try inputConversion(self, value, expected));
-}
-
-pub fn inputConversion(self: *Machine, value: Value, expected: Type) Error!bytecode.Instruction.Mode {
     const mode = try conversion(self, value, expected);
     try checkInput(self, value);
-    return mode;
+    return convert(self, value, mode);
 }
 
 /// Coerces a value whose reachable graph has already been validated.
@@ -130,7 +126,8 @@ pub fn coerceValidated(self: *Machine, value: Value, expected: Type) Error!Value
     return convert(self, value, try conversion(self, value, expected));
 }
 
-fn conversion(self: *Machine, value: Value, expected: Type) Error!bytecode.Instruction.Mode {
+/// Select a type conversion independently of input graph validation.
+pub fn conversion(self: *Machine, value: Value, expected: Type) Error!bytecode.Instruction.Mode {
     if (expected.is(.any)) return .tagged;
     const actual = value.valueType();
     if (expected.eql(actual)) return .tagged;
@@ -354,7 +351,9 @@ fn checkFiniteGraph(self: *Machine, value: Value, external: bool) Error!void {
                 const descriptor = try aggregates.recordDescriptor(self, record_value);
                 for (descriptor.fields, record_value.fields) |field, field_value| {
                     const actual = field_value.valueType();
-                    if (!try acceptsRuntimeValue(self, field.kind, actual, field_value)) return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(actual) });
+                    // A field read copies the stored value without an assignment.
+                    if (field.kind.convertsOnStore(actual) or !try acceptsRuntimeValue(self, field.kind, actual, field_value))
+                        return self.fail("field '{s}' expects {f}, received {f}", .{ field.name, self.program.fmtType(field.kind), self.program.fmtType(actual) });
                 }
                 try checkChildren(self, &pending, .{ .view = record_value.fields }, external);
             },
