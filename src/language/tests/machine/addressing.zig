@@ -81,21 +81,26 @@ test "direct sources and local writes report their own failures in source order"
         .{ .a = 1, .b = 10, .steps = 2, .msg = "invalid bytecode constant index" },
         .{ .a = 1, .steps = 3, .msg = "invalid bytecode numeric input" },
         .{ .b = 2, .steps = 3, .msg = "integer overflow" },
+        .{ .dst = 1, .a = 10, .steps = 1, .msg = "invalid bytecode constant index" },
+        .{ .dst = 1, .b = 2, .steps = 3, .msg = "integer overflow" },
         .{ .dst = 1, .steps = 4, .msg = "invalid bytecode local index" },
         .{ .addr = .{ .left = .constant, .right = .constant, .bind = .to_number }, .steps = 4, .msg = "invalid bytecode numeric conversion" },
     };
     inline for (cases) |case| {
         const ins: I = .{ .op = .add, .mode = .int, .a = case.a, .b = case.b, .dst = case.dst, .address = case.addr };
-        const entry = script(&.{ins}, &@as([case.addr.steps() - 1]u8, @splat(0)), comptime case.addr.steps(), &.{.int}, 1);
+        const entry = script(&.{ ins, halt }, &@as([case.addr.steps() - 1]u8, @splat(0)), comptime case.addr.steps() + 1, &.{.int}, 1);
         var program = try testing.registerProgram(&.{entry}, &.{ .{ .int = 1 }, .{ .boolean = true }, .{ .int = std.math.maxInt(i64) } }, &.{"x"}, &.{.int});
         defer program.deinit();
-        var vm = try Machine.init(t.allocator, &program, .{}, .{});
-        defer vm.deinit();
-        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-        try t.expectEqualStrings(case.msg, vm.failure.?.text());
-        try t.expectEqual(case.steps, vm.steps);
-        try t.expectEqual(2 * (case.steps - 1), vm.failure.?.diagnostic.span.start);
-        try t.expectEqual(.empty, vm.registers.status.items[0]);
+        // The same error must win at the window boundary and with room for the next PC.
+        for ([_]u64{ case.addr.steps(), std.math.maxInt(u64) }) |limit| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqualStrings(case.msg, vm.failure.?.text());
+            try t.expectEqual(case.steps, vm.steps);
+            try t.expectEqual(2 * (case.steps - 1), vm.failure.?.diagnostic.span.start);
+            try t.expectEqual(.empty, vm.registers.status.items[0]);
+        }
     }
 }
 
