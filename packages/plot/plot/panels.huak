@@ -152,16 +152,17 @@ struct Prepared(x:int, y:int)
     groups:list = []
 end
 
-fn prepare_layers(layers:list, axes:list, xscale:Scale, yscale:Scale, inputs:list) -> Prepared
+fn prepare_layers(layers:list, axes:list, xscale:Scale, yscale:Scale, inputs:list; projection:radial.Description? = none) -> Prepared
     groups := {}
     ordered := []
-    result := Prepared(slot(inputs, xscale), slot(inputs, yscale))
+    y_slot := if projection == none then slot else radial.radius_slot end
+    result := Prepared(slot(inputs, xscale), y_slot(inputs, yscale), radial: projection)
     for i in 0:len(layers)-1 do
         layer:any := layers[i]
         assert(layer.kind != "radar_series", "Radar requires a radar panel")
         x := result.x; y := result.y
         if layer.x != none then x = slot(inputs, layer.x) end
-        if layer.y != none then y = slot(inputs, layer.y) end
+        if layer.y != none then y = y_slot(inputs, layer.y) end
         key := str(x)+"/"+str(y)
         if not dict_contains(groups, key) then groups[key] = Group(x, y) end
         group:Group := groups[key]
@@ -293,11 +294,9 @@ export fn prepare(fig:Figure) -> list
         elseif panel.kind == "polar" or panel.kind == "radar" then
             d := radial.describe(panel, inputs)
             if d.categories != none then
-                prepared += [Prepared(slot(inputs, d.theta), slot(inputs, d.r), radial: d, layers: panel.layers, indices: [k for k in 0:len(panel.layers)-1], axis_scales: [slot(inputs, a.scale) for a in d.axes])]
+                prepared += [Prepared(slot(inputs, d.theta), radial.radius_slot(inputs, d.r), radial: d, layers: panel.layers, indices: [k for k in 0:len(panel.layers)-1], axis_scales: [slot(inputs, a.scale) for a in d.axes])]
             else
-                data := prepare_layers(panel.layers, d.axes, d.theta, d.r, inputs)
-                data.radial = d
-                prepared += [data]
+                prepared += [prepare_layers(panel.layers, d.axes, d.theta, d.r, inputs, projection: d)]
             end
         else
             p2:Panel := panel

@@ -29,6 +29,15 @@ pub fn source(pixels: []const u8) !void {
     }
 }
 
+pub fn polarSource(pixels: []const u8) !void {
+    // At the top spoke theta = 1.5, so t = 4 ± sqrt(2.5) and r = 90t/8.
+    for ([_]f64{ 4 - @sqrt(2.5), 4 + @sqrt(2.5) }) |t| {
+        try sample(pixels, 100, @intFromFloat(100 - 90 * t / 8), redBlue((t - 1) / 6));
+    }
+    // Angles 7.5 units above the lower limit would wrap onto this spoke.
+    for ([_]usize{ 22, 50, 88 }) |row| try sample(pixels, 100, row, .{ 255, 255, 255 });
+}
+
 pub fn fade(pixels: []const u8) !void {
     // Blue over red. Opacity reaches 50% at a quarter of the panel height
     // and 2/3 halfway up, independently of the height of either run.

@@ -61,6 +61,15 @@ export fade := probe("fade")
 export ramp := probe("ramp")
 export source := probe("source")
 
+// Only [2,3] and [5,6] are visible. Both runs retain the original clock.
+fn spiral(t:float) -> vec2; ((t-4)*(t-4)-1, t/8) end
+export polar_source := block
+    ink := pen(gradient.source([color.rgb(1,0,0), color.rgb(0,0,1)], levels: [1, 7]), 8pt)
+    layer := Parametric(spiral, [1, 7], x: Scale(limits: [0, 3]), samples: 1, pen: ink)
+    p := PolarPanel(r: Scale(limits: [0, 1]), axes: [], grid: false, sweep: 180deg, layers: [layer])
+    render(Figure(200pt, 200pt, margin: 0pt, background: white, panels: [p]))
+end
+
 // Translucent, wide butt-capped ticks make gaps and double paint visible.
 export joined := block
     edges := Scale(limits: [0, 1])

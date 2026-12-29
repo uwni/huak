@@ -16,7 +16,7 @@ export struct Description(theta:Scale, r:Scale, start:angle, sweep:angle)
     spokes:list = []
 end
 
-fn radial_slot(inputs:list, scale:Scale) -> int
+export fn radius_slot(inputs:list, scale:Scale) -> int
     i := slot(inputs, scale)
     inputs[i].radial = true
     i
@@ -54,7 +54,7 @@ fn radar(p:RadarPanel, inputs:list) -> Description
     for i in 0:n-1 do
         assert(labels[i] != none and scales.index(labels, labels[i]) == i, "radar categories must be unique and nonempty")
         spec := if multi then p.scales[i] else p.r end
-        desc.spokes += [radial_slot(inputs, spec)]
+        desc.spokes += [radius_slot(inputs, spec)]
     end
     for layer in p.layers do
         assert(layer.kind == "radar_series", "use Radar(values) in a radar panel")
@@ -83,7 +83,6 @@ end
 
 export fn describe(panel:any, inputs:list) -> Description
     d := if panel.kind == "polar" then polar(panel) else radar(panel, inputs) end
-    radial_slot(inputs, d.r)
     for a in d.axes do
         s:Axis := a
         assert(s.side == "theta" or s.side == "r", "radial axis requires theta or r")

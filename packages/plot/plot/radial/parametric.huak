@@ -1,0 +1,131 @@
+// Determine visibility before polar projection, where an out-of-domain
+// angle would become indistinguishable from a visible angle one turn away.
+import math.{abs, log10, max, min}
+import geometry.{clip_lines, point_at, subpaths}
+import object.{append, draw}
+import transform.mapped
+import "../panels.huak".{View, projected_point}
+import "../scales.huak" as scales
+import "../statistics.huak".sorted
+import "geometry.huak" as polar
+
+struct Curve(panel:View, f:function, clock:list, width:length, tolerance:length)
+end
+
+struct Samples(curve:Curve)
+    times:list = []
+    outside:bool = false
+end
+
+fn side(value:float, theta:scales.Domain) -> int
+    // Test bounds in data units where available. Normalization can round
+    // a value just outside an endpoint onto the endpoint itself.
+    if theta.kind == "category" then
+        u := scales.coordinate(theta, value)
+        return if u < 0 then -1 elseif u > 1 then 1 else 0 end
+    end
+    limits := theta.spec.limits
+    if theta.kind == "log10" and limits != none then
+        return if value < limits[0] then -1 elseif value > limits[1] then 1 else 0 end
+    end
+    x := if theta.kind == "log10" then log10(value) else value end
+    if x < theta.low then -1 elseif x > theta.high then 1 else 0 end
+end
+
+fn classify(t:float, curve:Curve) -> int
+    f := curve.f
+    q:vec2 := f(t)
+    side(q.x, curve.panel.x)
+end
+
+// Bisect in source time so the two sides of a cut cannot introduce
+// distinct grid points with identical source-gradient parameters.
+fn boundary(a:float, b:float, outside:int, curve:Curve) -> float
+    mid := a/2+b/2
+    while mid != a and mid != b do
+        if classify(mid, curve) == outside then a = mid else b = mid end
+        mid = a/2+b/2
+    end
+    b
+end
+
+// Fit the two boundary distances separately. Within the angular domain
+// their sum is at most the physical radius, even for a full turn.
+fn clearance(p:vec2, samples:Samples; upper:bool) -> vec2
+    curve := samples.curve
+    f := curve.f
+    t := p.x/1mm
+    q:vec2 := f(t)
+    samples.times += [t]
+    u := scales.coordinate(curve.panel.x, q.x)
+    width := curve.width*max(0, scales.coordinate(curve.panel.y, q.y))
+    (p.x, width*(if upper then 1-u else u end))
+end
+
+// Huak stores lengths in millimetres. Using its native unit keeps
+// crossing times unchanged when they travel through path coordinates.
+fn source_time(p:vec2, samples:Samples) -> float
+    p.x/1mm
+end
+
+fn project(t:float, samples:Samples) -> vec2
+    curve := samples.curve
+    f := curve.f
+    q:vec2 := f(t)
+    samples.times += [t]
+    if side(q.x, curve.panel.x) != 0 then samples.outside = true end
+    projected_point(curve.panel, q.x, q.y)
+end
+
+// Keep the original subdivision knots and the actual crossing times.
+// A clipped or strongly curved piece may receive new probes during
+// projection. Split only that piece again if they reveal another gap.
+fn emit(dst:picture, curve:Curve, stroke:pen, low:float, high:float, times:list)
+    left := low
+    start := low
+    previous := classify(left, curve)
+    for right in sorted(times) do
+        if right <= left or right > high then continue end
+        current := classify(right, curve)
+        if previous != current and previous != 0 then start = boundary(left, right, previous, curve) end
+        stop := if previous != current and current != 0 then boundary(right, left, current, curve)
+        elseif right == high and current == 0 then high else start end
+        previous = current
+        left = right
+        if stop <= start then continue end
+        first := scales.searchsorted(curve.clock, start, right: true)
+        last := scales.searchsorted(curve.clock, stop)
+        grid := [(start*1mm, 0pt)]
+        for i in first:last-1 do grid += [(curve.clock[i]*1mm, 0pt)] end
+        grid += [(stop*1mm, 0pt)]
+        samples := Samples(curve)
+        piece := mapped(draw(path(grid), stroke), project, samples, parameter: source_time, tolerance: curve.tolerance, max_step: (stop-start)*1mm)
+        if samples.outside then emit(dst, curve, stroke, start, stop, samples.times)
+        else append(dst, piece) end
+    end
+end
+
+export fn paint(dst:picture, panel:View, f:function, clock:list, g:polar.Layout, stroke:pen, tolerance:length)
+    low:float := clock[0]
+    high:float := clock[len(clock)-1]
+    width := g.radius*min(1, abs(g.spec.sweep/1rad))
+    curve := Curve(panel, f, clock, width, tolerance)
+    samples := Samples(curve)
+    grid := path([(t*1mm, 0pt) for t in clock])
+    for upper in [false, true] do
+        trace := mapped(grid, clearance.with(upper:), samples, tolerance:, max_step: (high-low)*1mm)
+        visible := clip_lines(trace, (low*1mm, 0pt), (high*1mm, width))
+        // Fitted runs and gaps supply additional probes. Visibility is always
+        // decided by the original function, including at tangencies.
+        last := low
+        for run in subpaths(visible) do
+            a := point_at(run, 0).x/1mm
+            b := point_at(run, len(run)).x/1mm
+            if a > last then samples.times += [a/2+last/2] end
+            samples.times += [a/2+b/2]
+            last = b
+        end
+        if last < high then samples.times += [last/2+high/2] end
+    end
+    emit(dst, curve, stroke, low, high, samples.times)
+end

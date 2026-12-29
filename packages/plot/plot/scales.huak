@@ -142,7 +142,15 @@ export fn value_at(s:Domain, t:float) -> float
     n := s.low
     if u == 1 then n = s.high
     elseif u != 0 then n = 2*(s.low/2+u*(s.high/2-s.low/2)) end
-    if s.kind == "log10" then pow(10, n) else n end
+    if s.kind != "log10" then return n end
+    // Conversions need the original endpoints, even when log10 rounded
+    // them. A piece on a broken axis may have a different endpoint.
+    limits := s.spec.limits
+    if limits != none and (u == 0 or u == 1) then
+        endpoint := float(limits[int(u)])
+        if log10(endpoint) == n then return endpoint end
+    end
+    pow(10, n)
 end
 
 // Only tick selection uses the new numeric interval. Coordinate transforms

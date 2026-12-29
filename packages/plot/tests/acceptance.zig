@@ -70,7 +70,7 @@ pub fn main(init: std.process.Init) !void {
     try raster.verifyLabelCuts(try check.read("target/acceptance/label-cuts.ppm"));
     _ = try check.huak(&.{ "run", "tests/layout.huak", "--output=first=target/acceptance/first.svg", "--output=second=target/acceptance/second.svg" }, true);
     if (!std.mem.eql(u8, try check.read("target/acceptance/first.svg"), try check.read("target/acceptance/second.svg"))) return error.RepeatedRenderChanged;
-    const Probe = enum { linear, logarithmic, crossing, fade, ramp, source, shared, joined };
+    const Probe = enum { linear, logarithmic, crossing, fade, ramp, source, polar_source, shared, joined };
     const probes = std.enums.values(Probe);
     var cmd: [2 + probes.len][]const u8 = undefined;
     cmd[0] = "run";
@@ -91,6 +91,7 @@ pub fn main(init: std.process.Init) !void {
             .fade => try gradients.fade(try raster.probePixels(ppm)),
             .ramp => try gradients.ramp(try raster.probePixels(ppm)),
             .source => try gradients.source(try raster.probePixels(ppm)),
+            .polar_source => try gradients.polarSource(try raster.probePixels(ppm)),
         }
     }
     try contains(try check.huak(&.{ "run", "tests/axes.huak", "--output=target/acceptance/axes.pdf" }, true), "axis checks passed");

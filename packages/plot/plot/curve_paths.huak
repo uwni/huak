@@ -8,6 +8,7 @@ import geometry.circle
 import object.{append, draw, fill}
 import transform.mapped
 import "curves.huak".prepare
+import "radial/parametric.huak" as polar_curves
 import "label_cuts.huak" as label_cuts
 import "model.huak".PreparedCurve
 import "panels.huak".{View, affine_point, projected_point}
@@ -68,11 +69,16 @@ fn graph_at(x:float, context:CurveMap) -> vec2
     project(context.panel, x, y)
 end
 
-fn parametric_point(p:vec2, context:CurveMap) -> vec2
+fn parameter(p:vec2, context:CurveMap) -> float
     low := context.low
     high := context.high
+    if p.x == 1pt then return high end
+    min(max(low+(high-low)*(p.x/1pt), low), high)
+end
+
+fn parametric_point(p:vec2, context:CurveMap) -> vec2
     f := context.f
-    q:vec2 := f(min(max(low+(high-low)*(p.x/1pt), low), high))
+    q:vec2 := f(parameter(p, context))
     project := context.project
     project(context.panel, q.x, q.y)
 end
@@ -122,13 +128,20 @@ fn adaptive(dst:picture, panel:View, item:PreparedCurve, stroke:pen, low:float, 
     end
     project := if panel.radial == none then affine_point else projected_point end
     context := CurveMap(panel, item.f, low, high, piece, a*1pt, b*1pt, start*1pt, stop*1pt, slow_start, slow_stop, project)
-    if stroke.uses_source then
+    g := panel.radial
+    if g != none and item.kind == "prepared_parametric" then
+        clock := [low]
+        for p in grid do
+            t := parameter(p, context)
+            if t > clock[len(clock)-1] then clock += [t] end
+        end
+        polar_curves.paint(dst, panel, item.f, clock, g, stroke, item.tolerance)
+    elseif stroke.uses_source then
         if item.kind == "prepared_graph" then
             source := draw(path(grid), stroke)
             append(dst, mapped(source, graph_at, context, parameter: argument, tolerance: item.tolerance, max_step: 1pt))
         else
-            parameters := [low+(high-low)*(p.x/1pt) for p in grid]
-            parameters[len(grid)-1] = high
+            parameters := [parameter(p, context) for p in grid]
             source := draw(path(grid), stroke, parameters:)
             append(dst, mapped(source, point, context, tolerance: item.tolerance, max_step: 1pt))
         end
