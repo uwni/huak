@@ -55,7 +55,13 @@ pub fn negate(self: *Machine, value: Value) Error!Result {
     return .{ .local = result };
 }
 
-pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
+pub inline fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
+    if (left == .int and right == .int)
+        return .{ .local = numeric.arithmeticFinite(op, null, left.int, right.int) catch |err| return failures.numericFailure(self, err) };
+    return arithmeticOther(self, op, left, right);
+}
+
+fn arithmeticOther(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
     if (left == .handle or right == .handle) return nativeBinary(self, op, left, right);
     if (op == .add and left == .string and right == .string) {
         const len = std.math.add(usize, left.string.len, right.string.len) catch return error.OutOfMemory;

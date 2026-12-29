@@ -41,13 +41,14 @@ pub const Power = struct {
     }
 };
 
-/// Registers and verified constants can be inspected without changing VM state.
+/// No host call can invalidate a borrow before the scalar write.
 inline fn resident(frame: View, source: I.Source, index: u32) ?*const Value {
+    const vm = frame.machine;
     const end = switch (source) {
-        .constant => return if (index < frame.machine.program.constants.len) &frame.machine.program.constants[index] else null,
+        .constant => return if (index < vm.program.constants.len) &vm.program.constants[index] else null,
+        .global => return if (index < vm.globals.len and vm.initialized[index]) &vm.globals[index] else null,
         .register => frame.values.len,
         .local => frame.locals,
-        else => return null,
     };
     if (index >= end or frame.status[index] != .value) return null;
     return &frame.values[index];
@@ -56,17 +57,12 @@ inline fn resident(frame: View, source: I.Source, index: u32) ?*const Value {
 /// Within a funded window, commit pure arithmetic as a single write.
 /// A failed check leaves all events for ordinary dispatch, including diagnostics.
 inline fn tryArithmetic(frame: View, function: *const bc.Function, ins: I) bool {
-    const tags = ins.mode.inputs() orelse return false;
     switch (ins.op) {
         .add, .subtract, .multiply, .divide => {},
         else => return false,
     }
     const addr = ins.address;
-    switch (addr.bind) {
-        .none => if (ins.dst < frame.locals or ins.dst >= frame.values.len) return false,
-        .tagged => if (ins.dst >= frame.locals) return false,
-        else => return false,
-    }
+    if (addr.bind != .none and addr.bind != .tagged) return false;
     const x = resident(frame, addr.left, ins.a) orelse return false;
     const y = resident(frame, addr.right, ins.b) orelse return false;
     const value = switch (ins.mode) {
@@ -78,14 +74,22 @@ inline fn tryArithmetic(frame: View, function: *const bc.Function, ins: I) bool 
             numeric.arithmeticFinite(ins.op, null, x.number, y.number) catch return false
         else
             return false,
-        else => if (accepts(tags[0], x) and accepts(tags[1], y))
-            arithmetic(frame.machine, function, ins, bc.types.asQuantity(x.*) catch unreachable, bc.types.asQuantity(y.*) catch unreachable) catch return false
+        .quantity => if (x.* == .quantity and y.* == .quantity)
+            arithmetic(frame.machine, function, ins, x.quantity, y.quantity) catch return false
         else
             return false,
+        else => mixed: {
+            const tags = ins.mode.inputs() orelse return false;
+            if (!accepts(tags[0], x) or !accepts(tags[1], y)) return false;
+            const a = bc.types.asQuantity(x.*) catch unreachable;
+            const b = bc.types.asQuantity(y.*) catch unreachable;
+            if (x.* == .quantity or y.* == .quantity) break :mixed arithmetic(frame.machine, function, ins, a, b) catch return false;
+            break :mixed numeric.arithmeticFinite(ins.op, null, a.value, b.value) catch return false;
+        },
     };
-    if (addr.bind == .tagged and
-        !(validation.exactPrimitive(frame.machine, &value, function.local_types[ins.dst], .finite) catch unreachable))
-        return false;
+    if (addr.bind == .tagged) {
+        if (ins.dst >= frame.locals or !(validation.exactPrimitive(frame.machine, &value, function.local_types[ins.dst], .finite) catch unreachable)) return false;
+    } else if (ins.dst < frame.locals or ins.dst >= frame.values.len) return false;
     frame.machine.steps += addr.steps() - 1;
     frame.put(ins.dst, value);
     return true;
