@@ -287,7 +287,7 @@ test "real reductions respect replacement builtins, budget and domain errors" {
         "math.log10(x)",
         "math.floor(x-0.5)",
         "math.ceil(x-0.5)",
-        "math.round(x-0.5)",
+        "math.round(j/4-1.0)",
     };
     const invalid = [_][]const u8{
         "math.sqrt(0.95-x)",
