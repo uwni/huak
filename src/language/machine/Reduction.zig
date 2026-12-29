@@ -35,6 +35,7 @@ const Node = union(enum) {
             .literal => |bits| return @splat(@as(f64, @bitCast(bits))),
             .sequence => |r| {
                 inline for (0..lanes) |i| v[i] = @floatFromInt(r.first +% r.step *% @as(i64, @intCast(offset + i)));
+                return v;
             },
             .load => |col| {
                 inline for (0..lanes) |i| v[i] = col.data[col.first +% col.step *% (offset + i)];
@@ -43,7 +44,7 @@ const Node = union(enum) {
             .binary => |b| {
                 const x = values[b.lhs];
                 const y = values[b.rhs];
-                return switch (b.op) {
+                v = switch (b.op) {
                     .multiply => x * y,
                     .add => x + y,
                     .subtract => x - y,
@@ -52,6 +53,10 @@ const Node = union(enum) {
                 };
             },
         }
+        // Literals were checked at insertion, integers convert to finite
+        // reals and applyUnary checks its result. Check loads and binary
+        // results here, before another node can consume them.
+        if (!@reduce(.And, @abs(v) <= @as(Vector, @splat(std.math.floatMax(f64))))) return null;
         return v;
     }
 };
@@ -239,9 +244,7 @@ fn accumulate(self: *const Reduction, item: u8, initial: f64, n: usize) ?f64 {
     var i: usize = 0;
     while (i < n) : (i += lanes) {
         for (self.nodes[0..self.count], 0..) |node, j| {
-            const v = node.value(values[0..j], @min(i, n - lanes)) orelse return null;
-            if (!@reduce(.And, @abs(v) <= @as(Vector, @splat(std.math.floatMax(f64))))) return null;
-            values[j] = v;
+            values[j] = node.value(values[0..j], @min(i, n - lanes)) orelse return null;
         }
         // Products and the ordered sum round separately, including zeros.
         if (i >= n - lanes) {
@@ -344,12 +347,30 @@ test "ordered real reductions preserve cancellation and reject dependent ranges"
     }
 }
 
+test "a loaded non-finite lane cannot be hidden by later arithmetic" {
+    var data: [lanes]f64 = @splat(1);
+    const read: Node = .{ .load = .{ .data = &data, .first = 0, .step = 1 } };
+    for ([_]f64{ std.math.inf(f64), -std.math.inf(f64), std.math.nan(f64) }) |x| {
+        data[lanes - 1] = x;
+        try std.testing.expect(read.value(&.{}, 0) == null);
+    }
+}
+
 test "a fault on the last trip preserves the preceding local" {
     const t = std.testing;
     const compiler = @import("../compiler.zig");
     const Machine = @import("../Machine.zig");
     var diagnostic: ?compiler.Diagnostic = null;
-    var p = try compiler.compile(t.allocator, "s:=0.0\nfor i in 0:8 do\n u:=1.0/(8-i)\n s=s+u*u\nend\nresult:=s\n", "fault.huak", .{}, &diagnostic);
+    // The outer reciprocal would mask an infinite intermediate as zero.
+    const input =
+        \\s:=0.0
+        \\for i in 0:8 do
+        \\    u:=1.0/(1.0/(8-i))
+        \\    s=s+u*u
+        \\end
+        \\result:=s
+    ;
+    var p = try compiler.compile(t.allocator, input, "fault.huak", .{}, &diagnostic);
     defer p.deinit();
     var vm = try Machine.init(t.allocator, &p, .{}, .{});
     defer vm.deinit();
