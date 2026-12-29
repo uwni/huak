@@ -114,7 +114,7 @@ pub fn advance(self: *Indentation, allocator: std.mem.Allocator, line_tokens: []
     }
     if (last) |token| {
         const inside_delim = self.scopes.items.len != 0 and self.scopes.items[self.scopes.items.len - 1] == .delim;
-        if (token.value_colon or continues(token.kind, previous, inside_delim)) {
+        if (token.value_colon or (!token.ends_mixfix and continues(token.kind, previous, inside_delim))) {
             self.continuation = self.continuation orelse depth + 1;
         } else {
             self.continuation = null;

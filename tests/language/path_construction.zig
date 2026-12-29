@@ -279,6 +279,38 @@ test "polygon argument and topology errors stay checked with bytecode optimizati
     }
 }
 
+test "winding counts stationary crossings and shared vertices but not tangencies" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var program = try compileModulesOptimized(&library,
+        \\import assertions.assert
+        \\import geometry.{bezier, joined, reverse, winding_at}
+        \\p := (0pt, 0pt)
+        \\// x = 3(5t-2), y = (5t-2)^3. The stationary crossing is at t = 2/5.
+        \\crossing := bezier((-6pt,-8pt),(-1pt,12pt),(4pt,-18pt),(9pt,27pt))
+        \\a := joined(crossing, path((9pt,27pt),(40pt,27pt),(40pt,-8pt)))
+        \\for x in [-1e-9pt,1e-9pt] do
+        \\    w := if x > 0pt then -1 else 0 end
+        \\    assert(winding_at(a,(x,0pt)) == w and winding_at(reverse(a),(x,0pt)) == -w)
+        \\end
+        \\assert(winding_at(a,(0pt,-1e-16pt)) == -1 and winding_at(a,(0pt,1e-16pt)) == 0)
+        \\s := bezier((0pt,-1pt),(1pt,-4pt),(2pt,0pt),(3pt,-3pt))
+        \\assert(winding_at(s,(0.375pt,-2pt)) == 0 and winding_at(reverse(s),(0.375pt,-2pt)) == 0)
+        \\assert(winding_at(s,(1.875pt,-2pt)) == -1 and winding_at(reverse(s),(1.875pt,-2pt)) == 1)
+        \\flat := bezier((2pt,1pt),(-2pt,1pt),(-6pt,0pt),(-10pt,0pt))
+        \\b := joined(flat, path((-10pt,0pt),(-10pt,-1pt),(10pt,-1pt),(10pt,1pt)))
+        \\assert(winding_at(b,p) == 1 and winding_at(reverse(b),p) == -1)
+        \\tangent := bezier((-10pt,3pt),(-6pt,-1pt),(-2pt,-1pt),(2pt,3pt))
+        \\assert(winding_at(tangent,p) == 0 and winding_at(reverse(tangent),p) == 0)
+    , &.{}, true);
+    defer program.deinit();
+    var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+    defer runtime.deinit();
+    var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
+    defer machine.deinit();
+    try execute(&machine);
+}
+
 test "analytic circles survive the DSL, transforms, ink extraction and offsets" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
@@ -286,7 +318,7 @@ test "analytic circles survive the DSL, transforms, ink extraction and offsets" 
         var program = try compileModulesOptimized(&library,
             \\import assertions.assert
             \\import math.{abs, PI, norm, cos, sin}
-            \\import geometry.{circle, offset, signed_area, sample_at_fraction, arclength, point_at, intersections, arc, trimmed, reverse}
+            \\import geometry.{circle, compound, offset, signed_area, winding_at, sample_at_fraction, arclength, point_at, intersections, arc, trimmed, reverse}
             \\import transform.{transformed, rotate, translate}
             \\import object.{filldraw, region}
             \\ink := color.rgb(0, 0, 0)
@@ -297,6 +329,22 @@ test "analytic circles survive the DSL, transforms, ink extraction and offsets" 
             \\assert(abs(arclength(c)-200pt*PI) < 1e-9pt)
             \\assert(norm(sample_at_fraction(c, 0.05)[1]-p) < 1e-9pt)
             \\assert(abs(signed_area(c)-10000*PI) < 1e-9)
+            \\assert(winding_at(c, (10pt, 15pt)) == 1 and winding_at(c, (110pt, 0pt)) == 0)
+            \\assert(winding_at(reverse(c), (10pt, 15pt)) == -1)
+            \\for angle in [3deg, 8deg, 30deg, 45deg] do
+            \\    ring := transformed(circle((0pt,0pt), 10pt), rotate(angle))
+            \\    for y in [-9.999999999999998pt, 9.999999999999998pt] do
+            \\        assert(winding_at(ring, (0pt,y)) == 1 and winding_at(reverse(ring), (0pt,y)) == -1)
+            \\    end
+            \\    for i in 0:3 do
+            \\        v := point_at(ring, i)
+            \\        q := (v.x/2, v.y)
+            \\        assert(winding_at(ring, q) == 1 and winding_at(reverse(ring), q) == -1)
+            \\    end
+            \\end
+            \\hole := compound([c, reverse(circle((0pt, 0pt), 20pt))])
+            \\assert(winding_at(hole, (0pt, 0pt)) == 0 and winding_at(hole, (50pt, 0pt)) == 1)
+            \\assert(winding_at(path((0pt, 0pt), (10pt, 0pt), (10pt, 10pt)), (7pt, 1pt)) == 1)
             \\s := transformed(transformed(c, rotate(27deg)), translate((6pt, 2pt)))
             \\d := offset(s, 17pt)
             \\assert(len(d) == 4 and abs(arclength(d)-234pt*PI) < 1e-9pt)

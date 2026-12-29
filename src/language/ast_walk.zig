@@ -8,6 +8,16 @@ const ast = @import("ast.zig");
 
 pub const Node = union(enum) { statement: *ast.Stmt, expression: *ast.Expr };
 
+/// The gaps around arguments contain the template words. The last gap
+/// includes any words consumed before an omitted clause.
+pub fn mixfixWordSpan(expr: *const ast.Expr, gap: usize) ast.Span {
+    const args = expr.value.mixfix_call.args;
+    return .{
+        .start = if (gap == 0) expr.span.start else args[gap - 1].span.end,
+        .end = if (gap == args.len) expr.span.end else args[gap].span.start,
+    };
+}
+
 pub fn walkStatements(visitor: anytype, statements: []const *ast.Stmt) anyerror!void {
     for (statements) |statement| try walk(visitor, .{ .statement = statement });
 }

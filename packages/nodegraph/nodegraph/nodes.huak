@@ -1,0 +1,127 @@
+// A resolved node owns its local geometry. Layout and painting use the same
+// frame, artwork and text when placing a separate upright label.
+import assertions.assert
+import color.rgb
+import geometry.offset
+import math.{dot, max, norm}
+import object.{bounds, draw, fill, region}
+import transform.{apply, transformed}
+import "shapes.huak" as shapes
+import "layers.huak".same_color
+
+export struct ResolvedNode
+    name:string
+    placement:transform
+    to_local:transform
+    center:vec2
+    body_center:vec2
+    body_offset:vec2
+    body:text
+    source:any
+    local_snapping:path
+    snapping:path
+    size:vec2
+    local_outline:path
+    outline:path
+    axis:vec2 = (1, 0)
+    anchors:dict = {}
+    kind:string = "node"
+end
+
+export struct NodeShell
+    content:picture
+    solid:color? = none
+end
+
+// Projecting A x onto an axis is the same as projecting x onto Aᵀ axis.
+export fn projection_axis(linear:transform, axis:vec2) -> vec2
+    (dot(axis, apply(linear, (1, 0))), dot(axis, apply(linear, (0, 1))))
+end
+
+// Project the shell onto the x axis. Unpainted nodes reserve their outline.
+// A round stroke is the sum of its centerline and a disk.
+export fn shell_extent(item:ResolvedNode, frame:transform, shell:picture?) -> length
+    extent:length := bounds(transformed(item.local_outline, frame))[1].x
+    node := item.source
+    kind := shapes.shape_kind(node.shape)
+    if not shapes.is_glyph(kind) then
+        if kind == "none" or node.thickness == 0pt or node.stroke.a == 0 then return extent end
+        if kind != "cylinder" and node.extrude == [0pt] and node.cap == "round" and node.join == "round" then
+            return extent+node.thickness/2*norm(projection_axis(frame, (1, 0)))
+        end
+    end
+    // Measure the painted region for glyphs, composite frames and other
+    // joins. Stroke bounds alone can include the whole miter limit.
+    ink := region(shell ?? node_shell(item).content)
+    box := bounds(transformed(ink, frame))
+    if len(box) == 2 then max(extent, box[1].x) else extent end
+end
+
+export fn node_shell(item:ResolvedNode) -> NodeShell
+    node:any := item.source
+    result := picture()
+    outline := item.local_outline
+    ink:color := node.stroke
+    width:length := node.thickness
+    assert(width >= 0pt, "node thickness must be nonnegative")
+    kind:string := shapes.shape_kind(node.shape)
+    if shapes.is_glyph(kind) then
+        side:string := node.shape.dir
+        sep:length := node.shape.sep
+        assert(sep >= 0pt, "node graph separator must be nonnegative")
+        extent:length := item.size.x
+        if side == "left" or side == "right" then extent = item.size.y end
+        fill_opt:color? := node.fill
+        style_opt:typ.module? := node.shape.style
+        glyph := shapes.stretched_glyph(kind, extent, side, fill_opt, style_opt)
+        glyph_center := (0pt, 0pt)
+        if side == "bottom" then glyph_center = (0pt, -item.size.y/2-sep-glyph.height/2) end
+        if side == "top" then glyph_center = (0pt, item.size.y/2+sep+glyph.height/2) end
+        if side == "left" then glyph_center = (-item.size.x/2-sep-glyph.width/2, 0pt) end
+        if side == "right" then glyph_center = (item.size.x/2+sep+glyph.width/2, 0pt) end
+        shapes.text_center(result, glyph, glyph_center)
+        return NodeShell(content: result)
+    end
+    if kind == "none" then return NodeShell(content: result) end
+    fill_opt:color? := node.fill
+    object.append(result, fill(outline, fill_opt ?? rgb(0, 0, 0, 0)))
+    solid:color? := none
+    if fill_opt != none then
+        fill_color:color := fill_opt
+        if fill_color.a > 0 then solid = fill_color end
+    end
+    stroked := false
+    extrude:list := node.extrude
+    if width > 0pt then
+        brush := pen(ink, width, cap: node.cap, join: node.join)
+        for i in 0:len(extrude)-1 do
+            stroke_path := outline
+            if extrude[i] != 0pt then stroke_path = offset(outline, extrude[i], join: "round") end
+            if len(stroke_path) > 0 then
+                object.append(result, draw(stroke_path, brush))
+                stroked = true
+            end
+        end
+        if kind == "cylinder" then
+            size:vec2 := item.size
+            cyl:shapes.Cylinder := node.shape
+            rim := shapes.cylinder_rim(size, cyl)
+            top := shapes.ellipse_shape((0pt, size.y/2-rim), (size.x, 2*rim))
+            object.append(result, draw(top, brush))
+            for i in 0:len(cyl.rings)-1 do
+                ring_offset:length := cyl.rings[i]
+                ring := shapes.ellipse_shape((0pt, ring_offset), (size.x, 2*rim))
+                object.append(result, draw(ring, brush))
+            end
+            stroked = true
+        end
+    end
+    if stroked and ink.a > 0 then
+        if solid == none then solid = ink
+        else
+            prev:color := solid
+            if not same_color(prev, ink) then solid = none end
+        end
+    end
+    NodeShell(content: result, solid:)
+end

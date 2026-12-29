@@ -7,14 +7,16 @@ import assertions.assert
 import transform.{compose, rotate}
 import "@uwni/arrows" as tips
 import "@uwni/nodegraph" as ng
-import "@uwni/nodegraph".{Edge, Mark, Node, Scene, between, insert, port}
+import "@uwni/nodegraph".{Mark, Node, Scene, between, insert, port}
 import "core.huak".{Style, modulus, pole_radius, wire}
 import "components.huak".{connection_point, terminal}
+
+default_ports := ["A", "B"]
 
 /// Two-terminal component placed at `between(first, last, pos)`, auto-oriented
 /// along `first -> last`, and wired to both endpoints with optional pole marks.
 export struct Bipole(device:Node, first:any, last:any)
-    ports:list = ["A", "B"]
+    ports:list = copy(default_ports)
     pos:float = 0.5
     poles:string = "--"
     style:Style = Style()
@@ -23,7 +25,8 @@ export struct Bipole(device:Node, first:any, last:any)
 end
 
 /// Build a `Bipole` from any two-port symbol constructor and two endpoints.
-export fn bipole(make:function, first:any, last:any; ports:list = ["A", "B"], base_rotation:angle = 0deg, style:Style = Style()) -> Bipole
+/// Each instance owns its port order, even when a shorthand binds `ports` once.
+export fn bipole(make:function, first:any, last:any; ports:list = default_ports, base_rotation:angle = 0deg, style:Style = Style()) -> Bipole
     assert(len(ports) == 2, "bipole requires exactly two port names")
     node:Node := make(between(first, last), style:)
     node.label_side = "left"
@@ -31,7 +34,7 @@ export fn bipole(make:function, first:any, last:any; ports:list = ["A", "B"], ba
     if base_rotation != 0deg then
         node.transform = compose(node.transform, rotate(base_rotation))
     end
-    Bipole(node, first, last, ports:, style:)
+    Bipole(node, first, last, ports: copy(ports), style:)
 end
 
 pole_table := {
@@ -63,8 +66,7 @@ fn open_pole(line:tips.Line; diameter:length, fill:any) -> tips.Mark
     tips.disk(line, length: diameter+line.thickness, fill:, align: "center")
 end
 
-fn pole_marks(spec:string, style:Style) -> list
-    ends := pole_ends(spec)
+fn pole_marks(ends:list, style:Style) -> list
     result := []
     diameter := 2*pole_radius(style)
     open_fill:any := false
@@ -84,6 +86,7 @@ end
 fn pole_node(spec:string, at:any, style:Style) -> Node
     item := if spec == "*" then connection_point(at, style:) else terminal(at, style:) end
     item.floating = true
+    item.auto_target = false
     item.snap = spec == "o"
     item.layer = 1
     item
@@ -91,7 +94,7 @@ end
 
 /// Attach or replace CircuiTikZ-style pole marks (`*`, `o`, `-`) on a wire `Edge` or `Bipole`.
 export fn poles(item:any, spec:string; style:Style? = none) -> any
-    _ := pole_ends(spec)
+    ends := pole_ends(spec)
     k:string := item.kind
     if k == "circuit_bipole" then
         r:Bipole := copy(item)
@@ -100,12 +103,10 @@ export fn poles(item:any, spec:string; style:Style? = none) -> any
         return r
     end
     assert(k == "edge", "poles requires a wire Edge or Bipole")
-    r:Edge := copy(item)
-    base:list := r.marks ?? [Mark("head")]
-    filtered := [m for m in base if m.kind != "pole_dot" and m.kind != "pole_open"]
-    filtered += pole_marks(spec, style ?? Style())
-    r.marks = filtered
-    r
+    // A stack starts at the endpoint and advances inward from the pole.
+    marks := pole_marks(ends, style ?? Style())
+    marks += [m for m in ng.edge_marks(item) if m.kind != "pole_dot" and m.kind != "pole_open"]
+    ng.marked(item, marks)
 end
 
 // Used by `c.schematic`'s `_ poles _` mixfix: apply the schematic's default style
@@ -163,24 +164,17 @@ export fn insert_item(target:Scene, item:any) -> any
         node.position = between(b.first, b.last, b.pos)
         node.orient = [b.first, b.last]
         h := target.insert(node)
-        p0:string := b.ports[0]
-        p1:string := b.ports[1]
         ends := pole_ends(b.poles)
-        first_spec:string := ends[0]
-        last_spec:string := ends[1]
         p_style := b.pole_style ?? b.style
-        start:any := b.first
-        if first_spec != "-" then
-            p_first := target.insert(pole_node(first_spec, b.first, p_style))
-            if first_spec == "o" then start = p_first end
+        endpoints := [b.first, b.last]
+        for i in 0:1 do
+            spec:string := ends[i]
+            if spec == "-" then continue end
+            pole := target.insert(pole_node(spec, endpoints[i], p_style))
+            if spec == "o" then endpoints[i] = pole end
         end
-        stop:any := b.last
-        if last_spec != "-" then
-            p_last := target.insert(pole_node(last_spec, b.last, p_style))
-            if last_spec == "o" then stop = p_last end
-        end
-        target.insert(wire(start, h.port(p0), snap: first_spec == "o", style: b.style))
-        target.insert(wire(h.port(p1), stop, snap: last_spec == "o", style: b.style))
+        target.insert(wire(endpoints[0], h.port(b.ports[0]), snap: ends[0] == "o", style: b.style))
+        target.insert(wire(h.port(b.ports[1]), endpoints[1], snap: ends[1] == "o", style: b.style))
         return h
     end
     target.insert(item)

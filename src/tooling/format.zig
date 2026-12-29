@@ -208,6 +208,23 @@ test "formatter preserves doc comments, multiline documented positional fields, 
     try expectFormat(input, expected, .{});
 }
 
+test "formatter preserves a compound word before an omitted clause" {
+    try expectFormat(
+        \\fn f(a:int,b:int=1)->int; a+b; end
+        \\mixfix(f) tag _ <> with _ in unary
+        \\x:=[tag 1 <>,tag 2 <> with 1]
+        \\y:=tag 1 <>
+        \\print(y)
+    ,
+        \\fn f(a:int, b:int = 1)->int; a+b; end
+        \\mixfix(f) tag _ <> with _ in unary
+        \\x := [tag 1 <>, tag 2 <> with 1]
+        \\y := tag 1 <>
+        \\print(y)
+        \\
+    , .{});
+}
+
 test "formatter keeps compound symbolic mixfix operators intact while spacing comparisons" {
     const input =
         \\fn op(a:int,b:int)->int; a+b; end

@@ -181,7 +181,11 @@ fn parseScript(self: *ModuleGraph, unit: *ModuleGraph.Unit, depth: usize) anyerr
     }
     var mixfix_context: MixfixContext = .{ .graph = self, .unit = unit };
     var options = self.options;
-    options.mixfix = .{ .ptr = &mixfix_context, .vtable = &.{ .lookup = MixfixContext.lookup } };
+    try headers.collectCompoundHeads(self.syntax, &self.compound_heads);
+    if (options.mixfix) |fallback| for (fallback.compound_heads) |head| {
+        try self.compound_heads.put(self.syntax, head, {});
+    };
+    options.mixfix = .{ .ptr = &mixfix_context, .vtable = &.{ .lookup = MixfixContext.lookup }, .compound_heads = self.compound_heads.keys() };
     options.blocks = .{ .ptr = &mixfix_context, .vtable = &.{ .lookup = MixfixContext.block, .enter = MixfixContext.enterBlock } };
     var frontend = Parser.init(self.syntax, text, options, self.diagnostic) catch |err| {
         if (self.diagnostic.*) |*detail| detail.setSource(name, text);

@@ -1,35 +1,18 @@
 // Deferred coordinates and elastic rows/columns. Resolution is independent of
 // paint order; unknown names and dependency cycles are errors, never (0,0).
 import math.{abs, atan2, ceil, dot, floor, lerp, max, min, norm, sqrt, unit}
-import geometry.{intersections, offset, point_at, rectangle, sample_path}; import object.{bounds}
+import geometry.{intersections, offset, point_at, rectangle, sample_path}; import object.bounds
 import transform.{apply, compose, inverse, matrix, rotate, transformed, translate}
 import assertions.assert
 import "model.huak" as model
 import "shapes.huak" as shapes
+import "nodes.huak".{ResolvedNode, shell_extent}
+export ResolvedNode
 
 export struct AxisCell
     index:int
     center:length
     width:length
-end
-
-export struct ResolvedNode
-    name:string
-    placement:transform
-    to_local:transform
-    center:vec2
-    body_center:vec2
-    body_offset:vec2
-    body:text
-    source:any
-    local_snapping:path
-    snapping:path
-    size:vec2
-    local_outline:path
-    outline:path
-    axis:vec2 = (1, 0)
-    anchors:dict = {}
-    kind:string = "node"
 end
 
 // Preserve source order separately from the lookup table of user-chosen names.
@@ -115,8 +98,7 @@ fn fit_axis(previous:length, needed:length, diameter:length) -> length
 end
 
 fn spans(size:vec2, outline:path, placement:transform, projection:transform) -> vec2
-    local := compose(placement, translate(-apply(placement, (0pt, 0pt))))
-    frame := compose(local, projection)
+    frame := compose(linear_part(placement), projection)
     a := bounds(transformed(rectangle(-size/2, size.x, size.y), frame))
     b := bounds(transformed(outline, frame))
     assert(len(b) == 2, "node outline must be nonempty")
@@ -176,8 +158,10 @@ export fn known(nodes:Geometry, name:string) -> bool
     dict_contains(nodes.by_name, name)
 end
 
-fn linear_part(xform:transform) -> transform
-    compose(xform, translate(-apply(xform, (0pt, 0pt))))
+export fn linear_part(xform:transform) -> transform
+    // Keep the translation in native points. Converting it to a length
+    // and back can leave a nonzero translation on every mapped vector.
+    compose(xform, translate(-apply(xform, (0, 0))))
 end
 
 fn outline_anchor(curve:path, origin:vec2, direction:vec2) -> vec2
@@ -266,8 +250,24 @@ fn snapping_outline(outline:path, outset:length) -> path
     if outset > 0pt then offset(outline, outset, join: "round") else outline end
 end
 
-// External upright label center for a resolved Node or Enclosure.
-export fn external_label_center(item:ResolvedNode) -> vec2?
+// The label must clear the shell, optional artwork and the text box.
+fn label_extent(item:ResolvedNode, dir:vec2, shell:picture?) -> length
+    frame := compose(linear_part(item.placement), matrix(dir.x, -dir.y, dir.y, dir.x, 0pt, 0pt))
+    extent := shell_extent(item, frame, shell)
+    content:object? := item.source.content
+    if content != none then
+        box := bounds(transformed(content, frame))
+        if len(box) == 2 then extent = max(extent, box[1].x) end
+    end
+    body := item.body
+    if body.width > 0pt and body.height > 0pt then
+        box := rectangle(item.body_offset-(body.width/2, body.height/2), body.width, body.height)
+        extent = max(extent, bounds(transformed(box, frame))[1].x)
+    end
+    extent
+end
+
+export fn external_label_center(item:ResolvedNode; shell:picture? = none) -> vec2?
     lbl_opt:text? := item.source.label
     if lbl_opt == none then return none end
     lbl:text := lbl_opt
@@ -275,20 +275,14 @@ export fn external_label_center(item:ResolvedNode) -> vec2?
     sep:length := item.source.label_sep
     off:vec2 := item.source.label_offset
     compass := shapes.label_compass(side)
-    if compass != none then
-        dir:vec2 := compass
-        if dir.x == 0 and dir.y == 0 then return item.center+off end
-        hit := outline_anchor(item.outline, item.center, dir)
-        return hit+unit(dir)*sep+(dir.x*lbl.width/2, dir.y*lbl.height/2)+off
-    end
-    if side == "left" or side == "right" then
-        dir := if side == "left" then (-item.axis.y, item.axis.x) else (item.axis.y, -item.axis.x) end
-        hit := outline_anchor(item.outline, item.center, dir)
-        half_lbl := abs(dir.x)*lbl.width/2+abs(dir.y)*lbl.height/2
-        return hit+dir*(sep+half_lbl)+off
-    end
-    panic("unknown label_side: "+side)
-    item.center
+    assert(compass != none or side == "left" or side == "right", "unknown label_side: "+side)
+    normal := (-item.axis.y, item.axis.x)
+    direction := compass ?? (if side == "left" then normal else -normal end)
+    if direction == (0, 0) then return item.center+off end
+    dir := unit(direction)
+    boundary := item.center+dir*(label_extent(item, dir, shell)+sep)
+    if compass != none then return boundary+(direction.x*lbl.width/2, direction.y*lbl.height/2)+off end
+    boundary+dir*(abs(dir.x)*lbl.width/2+abs(dir.y)*lbl.height/2)+off
 end
 
 fn member_bounds(member:ResolvedNode, local:transform) -> list
@@ -355,6 +349,7 @@ fn anchor_offset(item:any, local_snap:path, xform:transform) -> vec2
 end
 
 fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt); xform:transform? = none, axis:vec2? = none) -> ResolvedNode
+    assert(item.snap_radius == none or item.snap_radius >= 0pt, "snap_radius must be nonnegative")
     local := local_outline(item, size)
     outset:length := item.outset
     local_snapping := snapping_outline(local, outset)

@@ -21,12 +21,15 @@ translated files retain their copyright notices.
 | --- | --- |
 | `numeric.zig`, `point.zig`, `roots.zig`, `curve.zig` | Binary64 predicates, compensated arithmetic, polynomial roots and line/quadratic/cubic queries |
 | `Intersections.zig`, `intersections/` | Primitive intersection dispatch, paired source parameters, `SkTSect` subdivision and bounded refinement |
-| `winding.zig` | Read-only Bézier ray winding used by stroke-section regression probes |
+| `winding.zig` | Signed winding for lines, cubic Béziers and arcs, used by region fills and `geometry.winding_at` |
 
 These modules are implementation details. Path crossing queries preserve
 source path, contour and parameter identities. They do not construct filled
-regions. `windingAt` consumes an existing Path and returns a signed count; it
-has no contour normalization or output responsibility.
+regions. `windingAt` evaluates a point off the boundary and implicitly closes
+each open contour. It counts transitions across a half-open horizontal ray.
+Cubic subdivision uses control bounds to discard spans or sum their net
+transitions. Arc queries include the stored endpoints alongside analytic
+intersections, so adjacent arcs share the same knot heights.
 
 ## Numeric and resource contracts
 

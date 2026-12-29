@@ -22,7 +22,7 @@ const AfterToken = struct {
 
 pub const SymbolicMatch = struct {
     name: ast.OperatorName,
-    forms: []const MixfixLookup.Binding,
+    forms: []MixfixLookup.Binding,
     lexer: Lexer,
     next: Lexer.Token,
 };
@@ -87,166 +87,135 @@ fn templateWord(self: *Parser) !TemplateWord {
     return .{ .text = self.lexer.source[start..end], .span = .{ .start = start, .end = end } };
 }
 
-const OperatorRun = struct {
-    start: usize,
-    lexer: Lexer,
-    token: Lexer.Token,
-    done: bool,
-
-    const Step = struct {
-        span: ast.Span,
-        lexer: Lexer,
-        next: Lexer.Token,
-    };
-
-    fn init(lexer: Lexer, current: Lexer.Token) OperatorRun {
-        return .{
-            .start = current.span.start,
-            .lexer = lexer,
-            .token = current,
-            .done = !Lexer.isOperator(current.kind),
-        };
+// Match an entire spelling on token boundaries. A prefix ending inside a lexer
+// token (for example the '<' of '<=') may not consume part of that token.
+fn matchSpelling(lexer: Lexer, first: Lexer.Token, word: []const u8) !?WordMatch {
+    const start = first.span.start;
+    if (!std.mem.startsWith(u8, lexer.source[start..], word)) return null;
+    const end = start + word.len;
+    var look = lexer;
+    var token = first;
+    while (token.span.end < end) {
+        const previous = token.span.end;
+        token = try look.next();
+        if (token.span.start != previous or !Lexer.isOperator(token.kind)) return null;
     }
-
-    fn nextStep(self: *OperatorRun) !?Step {
-        if (self.done) return null;
-        const end = self.token.span.end;
-        const next_tok = try self.lexer.next();
-        const step: Step = .{ .span = .{ .start = self.start, .end = end }, .lexer = self.lexer, .next = next_tok };
-        if (!Lexer.isOperator(next_tok.kind) or next_tok.span.start != end) {
-            self.done = true;
-        } else {
-            self.token = next_tok;
-        }
-        return step;
-    }
-};
-
-fn canExtendOperator(lexer: Lexer, end: usize) bool {
-    return end < lexer.source.len and Lexer.isOperatorStart(lexer.source[end]);
+    if (token.span.end != end) return null;
+    return .{ .word = lexer.source[start..end], .end = end, .next = try look.next(), .lexer = look };
 }
 
-fn containsWord(candidates: []const []const u8, word: []const u8) bool {
-    for (candidates) |candidate| {
-        if (std.mem.eql(u8, word, candidate)) return true;
-    }
-    return false;
+fn canExtend(lexer: Lexer, token: Lexer.Token) bool {
+    const end = token.span.end;
+    return Lexer.isOperator(token.kind) and end < lexer.source.len and Lexer.isOperatorStart(lexer.source[end]);
 }
 
-/// Longest-match a contiguous sequence of operator tokens at `self.current`
-/// against visible `mixfix` declarations in the current scope.
-pub fn matchSymbolicMixfix(self: *Parser, leading: bool) !?SymbolicMatch {
-    if (!Lexer.isOperator(self.current.kind)) return null;
-    // Applicability: when the byte after `self.current` cannot start an operator,
-    // no multi-token symbolic operator can begin here, so checking `lookupForms`
-    // before `look.next()` avoids speculative lexing on ordinary operators while
-    // preserving the exact single-token result (falling through to `canStartCall`
-    // and `filterForms` when a declaration exists).
-    if (!canExtendOperator(self.lexer, self.current.span.end)) {
-        const name: ast.OperatorName = .{ .name = self.text(self.current), .span = self.current.span };
-        const found = try lookupForms(self, name, leading);
-        if (found.len == 0) return null;
-        var look = self.lexer;
-        const next_tok = try look.next();
-        const after: ?AfterToken = if (leading) null else .{ .lexer = look, .current = next_tok };
-        if (!canStartCall(after, name, leading, true)) return null;
-        const forms = try filterForms(self, after, name, leading, found) orelse return null;
-        return .{ .name = name, .forms = forms, .lexer = look, .next = next_tok };
-    }
+fn longerSymbol(self: *Parser, lexer: Lexer, token: Lexer.Token, end: usize, leading: bool) anyerror!?SymbolicMatch {
+    if (!canExtend(lexer, token)) return null;
     var best: ?SymbolicMatch = null;
-    var run = OperatorRun.init(self.lexer, self.current);
-    while (try run.nextStep()) |step| {
-        const name: ast.OperatorName = .{
-            .name = self.lexer.source[step.span.start..step.span.end],
-            .span = step.span,
-        };
-        const after: ?AfterToken = if (leading) null else .{ .lexer = step.lexer, .current = step.next };
-        if (try mixfixName(self, after, name, leading, true)) |forms| {
-            best = .{ .name = name, .forms = forms, .lexer = step.lexer, .next = step.next };
-        }
+    for (self.compound_heads) |head| {
+        const min_end = if (best) |m| m.name.span.end else end;
+        if (head.len <= min_end - token.span.start) continue;
+        const match = try matchSpelling(lexer, token, head) orelse continue;
+        const name: ast.OperatorName = .{ .name = match.word, .span = .{ .start = token.span.start, .end = match.end } };
+        const after: AfterToken = .{ .lexer = match.lexer, .current = match.next };
+        const forms = try mixfixName(self, after, name, leading, true) orelse continue;
+        best = .{ .name = name, .forms = forms, .lexer = match.lexer, .next = match.next };
     }
     return best;
 }
 
-/// Matches either an identifier or the longest contiguous symbolic operator
-/// sequence at `(lexer, current)` against `candidates`, refusing to split a
-/// strictly longer declared symbolic operator at the same position.
-fn matchWordAt(self: *Parser, lexer: Lexer, current: Lexer.Token, candidates: []const []const u8) !?WordMatch {
-    if (Lexer.isOperator(current.kind) and canExtendOperator(lexer, current.span.end)) {
-        var best: ?WordMatch = null;
-        var longest_declared: usize = 0;
-        var run = OperatorRun.init(lexer, current);
-        while (try run.nextStep()) |step| {
-            const word = self.lexer.source[step.span.start..step.span.end];
-            if (containsWord(candidates, word)) {
-                best = .{ .word = word, .end = step.span.end, .lexer = step.lexer, .next = step.next };
-            } else if (best != null) {
-                const name: ast.OperatorName = .{ .name = word, .span = step.span };
-                if ((try lookupForms(self, name, true)).len != 0 or (try lookupForms(self, name, false)).len != 0) {
-                    longest_declared = step.span.end;
-                }
-            }
-        }
-        const matched = best orelse return null;
-        if (longest_declared > matched.end) return null;
-        return matched;
+pub fn matchSymbolicMixfix(self: *Parser, leading: bool) !?SymbolicMatch {
+    const token = self.current;
+    if (try longerSymbol(self, self.lexer, token, token.span.end, leading)) |match| return match;
+    const name: ast.OperatorName = .{ .name = self.text(token), .span = token.span };
+    const found = try lookupForms(self, name, leading);
+    if (found.len == 0) return null;
+    var look = self.lexer;
+    const next = try look.next();
+    const after: AfterToken = .{ .lexer = look, .current = next };
+    if (!canStartCall(after, name, leading, true)) return null;
+    const forms = try filterForms(self, after, name, leading, true, found) orelse return null;
+    return .{ .name = name, .forms = forms, .lexer = look, .next = next };
+}
+
+// Before a fixed word, a line break either rules out the call, continues
+// an incomplete clause, or permits a new statement. On the same line only
+// an operand (including a bare name) can compete for an infix operator.
+const WordContext = struct {
+    line_break: enum { stop, required, optional } = .stop,
+    after_operand: bool = false,
+};
+
+fn matchWordAt(self: *Parser, start: Lexer, first: Lexer.Token, candidates: []const []const u8, context: WordContext) !?WordMatch {
+    const newline = first.kind == .newline;
+    if (newline and context.line_break == .stop) return null;
+    var lexer = start;
+    var token = first;
+    while (token.kind == .newline) token = try lexer.next();
+    var best: ?WordMatch = null;
+    for (candidates) |word| {
+        if (best) |match| if (word.len <= match.word.len) continue;
+        if (try matchSpelling(lexer, token, word)) |match| best = match;
     }
-    const word = self.text(current);
-    if (containsWord(candidates, word)) {
-        var look = lexer;
-        const next_tok = try look.next();
-        return .{ .word = word, .end = current.span.end, .lexer = look, .next = next_tok };
-    }
-    return null;
+    const matched = best orelse return null;
+    const competes = if (newline) context.line_break == .optional else context.after_operand;
+    if (competes and try longerSymbol(self, lexer, token, matched.end, !newline) != null) return null;
+    return matched;
 }
 
 pub fn atBoundary(self: *Parser, candidates: []const []const u8) !bool {
-    if (Lexer.isOperator(self.current.kind) and canExtendOperator(self.lexer, self.current.span.end)) {
-        return (try matchWordAt(self, self.lexer, self.current, candidates)) != null;
-    }
-    return containsWord(candidates, self.text(self.current));
+    if (canExtend(self.lexer, self.current)) return try matchWordAt(self, self.lexer, self.current, candidates, .{ .after_operand = true }) != null;
+    for (candidates) |word| if (std.mem.eql(u8, word, self.text(self.current))) return true;
+    return false;
 }
 
 fn canStartCall(after: ?AfterToken, name: ast.OperatorName, leading: bool, symbolic: bool) bool {
     if (leading) return true;
-    const next = after.?;
-    return startsOperand(next.current.kind) and (symbolic or next.current.kind != .lparen or next.current.span.start != name.span.end);
+    const next = after.?.current;
+    if (symbolic) return next.kind == .newline or startsOperand(next.kind);
+    return startsOperand(next.kind) and (next.kind != .lparen or next.span.start != name.span.end);
 }
 
 fn lookupForms(self: *Parser, name: ast.OperatorName, leading: bool) ![]const MixfixLookup.Binding {
     return if (self.options.mixfix) |lookup| try lookup.lookup(name, leading) else try declared(self, name, leading);
 }
 
-fn filterForms(self: *Parser, after: ?AfterToken, name: ast.OperatorName, leading: bool, found: []const MixfixLookup.Binding) !?[]const MixfixLookup.Binding {
-    var alternatives: std.ArrayList(MixfixLookup.Binding) = .empty;
-    for (found) |binding| {
+fn filterForms(self: *Parser, after: ?AfterToken, name: ast.OperatorName, leading: bool, symbolic: bool, found: []const MixfixLookup.Binding) !?[]MixfixLookup.Binding {
+    // Lookahead may query the same provider, invalidating its last result.
+    const alternatives = try self.allocator.dupe(MixfixLookup.Binding, found);
+    for (alternatives) |*binding| {
         const form = binding.form;
         if (form.leading != leading or form.parts.len == 0 or form.parts.len > ast.MixfixForm.max_parts or form.parts[form.parts.len - 1] != null)
             return self.fail(name.span, "invalid mixfix template", .{});
         for (form.parts, 0..) |part, index| {
             if (part == null and index != 0 and form.parts[index - 1] == null) return self.fail(name.span, "invalid mixfix template", .{});
         }
-        // A head followed by a word is a call only when that word comes next.
-        if (form.parts[0]) |word| {
-            if (!leading) {
-                const next = after.?;
-                const single = [_][]const u8{word};
-                if ((try matchWordAt(self, next.lexer, next.current, &single)) == null) continue;
-            }
-        }
-        try alternatives.append(self.allocator, binding);
+        binding.form.parts = try self.allocator.dupe(?[]const u8, form.parts);
     }
-    if (alternatives.items.len == 0) return null;
-    return alternatives.items;
+    if (leading and !symbolic) return alternatives;
+    var kept: usize = 0;
+    // The first word commits the call. Subsequent words belong to mixfixCall,
+    // which can diagnose a missing label instead of reinterpreting the head.
+    const next = after.?;
+    for (alternatives) |binding| {
+        if (binding.form.parts[0]) |word| {
+            const matched = try matchWordAt(self, next.lexer, next.current, &.{word}, .{
+                .line_break = if (leading) .required else .stop,
+                .after_operand = !symbolic,
+            });
+            if (matched == null) continue;
+        }
+        alternatives[kept] = binding;
+        kept += 1;
+    }
+    return if (kept == 0) null else alternatives[0..kept];
 }
 
-/// The templates that can start a call at this head, or null if none can.
-/// Pass `after` when `leading == false`; ignored when `leading == true`.
-pub fn mixfixName(self: *Parser, after: ?AfterToken, name: ast.OperatorName, leading: bool, symbolic: bool) !?[]const MixfixLookup.Binding {
+pub fn mixfixName(self: *Parser, after: ?AfterToken, name: ast.OperatorName, leading: bool, symbolic: bool) !?[]MixfixLookup.Binding {
     if (!canStartCall(after, name, leading, symbolic)) return null;
     const found = try lookupForms(self, name, leading);
     if (found.len == 0) return null;
-    return filterForms(self, after, name, leading, found);
+    return filterForms(self, after, name, leading, symbolic, found);
 }
 
 /// Without a module graph: the declarations of the innermost scope that has
@@ -271,8 +240,9 @@ fn declared(self: *Parser, name: ast.OperatorName, leading: bool) ![]const Mixfi
 /// Reads one call. Templates sharing the head read alike until they part at
 /// a word, so each argument ends at the next word of any template still in
 /// play, and the word found there decides between them.
-pub fn mixfixCall(self: *Parser, head: ast.OperatorName, found: []const MixfixLookup.Binding, left: ?*ast.Expr) anyerror!*ast.Expr {
-    var alive = try self.allocator.dupe(MixfixLookup.Binding, found);
+pub fn mixfixCall(self: *Parser, head: ast.OperatorName, found: []MixfixLookup.Binding, left: ?*ast.Expr) anyerror!*ast.Expr {
+    var alive = found;
+    var span = if (left) |operand| ast.Span.join(operand.span, head.span) else head.span;
     // The lexer has already entered a first operand's opening delimiter.
     // Clause words belong to the level before that token, not its group.
     const nesting = self.lexer.nesting - @as(usize, @intFromBool(switch (self.current.kind) {
@@ -293,12 +263,13 @@ pub fn mixfixCall(self: *Parser, head: ast.OperatorName, found: []const MixfixLo
         }
         if (part != null) {
             const expected = try wordsAt(self, alive, index);
-            var look = self.lexer;
-            var token = self.current;
-            while (token.kind == .newline) token = try look.next();
-            const matched = try matchWordAt(self, look, token, expected);
+            const has_argument = arguments.items.len > @intFromBool(left != null);
+            const matched = try matchWordAt(self, self.lexer, self.current, expected, .{
+                .line_break = if (has_argument and alive.len == 1) .optional else .required,
+                .after_operand = index != 0 and alive[0].form.parts[index - 1] == null,
+            });
             if (matched == null) {
-                if (arguments.items.len != 0 and switch (self.current.kind) {
+                if (has_argument and switch (self.current.kind) {
                     .newline, .semicolon, .eof, .kw_end, .kw_else, .kw_elseif, .kw_then, .kw_do, .kw_for, .kw_if, .comma, .rparen, .rbracket, .rbrace => true,
                     else => false,
                 }) {
@@ -315,6 +286,7 @@ pub fn mixfixCall(self: *Parser, head: ast.OperatorName, found: []const MixfixLo
                 kept += 1;
             };
             alive = alive[0..kept];
+            span.end = matched.?.end;
             self.lexer = matched.?.lexer;
             self.current = matched.?.next;
         } else {
@@ -326,16 +298,17 @@ pub fn mixfixCall(self: *Parser, head: ast.OperatorName, found: []const MixfixLo
             if (clauses) self.mixfix_argument_nesting = nesting;
             const last = index + 1 == alive[0].form.parts.len;
             self.mixfix_boundary = if (last) previous_boundary else .{ .words = try wordsAt(self, alive, index + 1), .nesting = nesting };
-            try arguments.append(self.allocator, try expressions.expression(self, if (last) 1 else 0));
+            const argument = try expressions.expression(self, if (last) 1 else 0);
+            try arguments.append(self.allocator, argument);
+            span.end = argument.span.end;
         }
     }
     if (alive.len > 1) return self.fail(head.span, "mixfix templates for '{s}' must part at a word", .{head.name});
-    const chosen = alive[0];
+    const chosen = &alive[0];
     var name = head;
     if (chosen.target) |target| name.name = target;
-    const form = try self.allocator.create(ast.MixfixForm);
-    form.* = chosen.form;
-    return self.createExpr(.join(if (left) |operand| operand.span else name.span, arguments.items[arguments.items.len - 1].span), .{ .mixfix_call = .{ .operator = name, .args = try arguments.toOwnedSlice(self.allocator), .form = form, .leading = form.leading, .qualified = chosen.qualified } });
+    const form = &chosen.form;
+    return self.createExpr(span, .{ .mixfix_call = .{ .operator = name, .args = try arguments.toOwnedSlice(self.allocator), .form = form, .leading = form.leading, .qualified = chosen.qualified } });
 }
 
 fn wordsAt(self: *Parser, alive: []const MixfixLookup.Binding, index: usize) ![]const []const u8 {

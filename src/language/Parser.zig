@@ -60,11 +60,14 @@ pub const SourceParser = struct {
 pub const MixfixLookup = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
+    /// All possible multi-token heads, in either role. Supply &.{} for
+    /// single-token providers. Only lookup decides scope and visibility.
+    compound_heads: []const []const u8,
 
     pub const Binding = struct { form: ast.MixfixForm, target: ?[]const u8 = null, qualified: ?*const ast.MixfixBinding = null };
 
-    /// Every template of this head and role visible here. The parser copies
-    /// the result before the next lookup and picks among them by their words.
+    /// The binding and part arrays may be reused on the next lookup. The
+    /// spelling strings and qualified declarations must outlive the AST.
     pub inline fn lookup(self: MixfixLookup, name: ast.OperatorName, leading: bool) anyerror![]const Binding {
         return self.vtable.lookup(self.ptr, name, leading);
     }
@@ -123,6 +126,13 @@ pub const Headers = struct {
     source_identity: ?[]const u8 = null,
     source_blocks: []const source.Span = &.{},
 
+    pub fn collectCompoundHeads(self: Headers, allocator: std.mem.Allocator, set: *std.array_hash_map.String(void)) !void {
+        for (self.operators) |decl| {
+            const head = decl.statement.value.mixfix_binding.form.head;
+            if (head.len > 1 and Lexer.isOperatorStart(head[0])) try set.put(allocator, head, {});
+        }
+    }
+
     pub fn sourceBlockLength(self: *const Headers, input: []const u8, beginning: usize) ?usize {
         const original = self.source_identity orelse return null;
         if (original.ptr != input.ptr or original.len != input.len) return null;
@@ -163,6 +173,7 @@ diagnostic: *?source.Diagnostic,
 depth: usize = 0,
 doc_context: doc.Context = .top_level,
 headers: ?Headers = null,
+compound_heads: []const []const u8 = &.{},
 /// The words that end the argument being read: the next word of each
 /// template still in play.
 mixfix_boundary: ?struct { words: []const []const u8, nesting: usize } = null,
@@ -177,6 +188,13 @@ pub fn init(allocator: std.mem.Allocator, input: []const u8, options: Options, d
 
 pub fn parse(self: *Parser) anyerror!ast.Script {
     if (self.headers == null) self.headers = try scanHeaders(self.allocator, self.lexer.source, self.options, self.diagnostic);
+    if (self.options.mixfix) |provider| {
+        self.compound_heads = provider.compound_heads;
+    } else {
+        var heads: std.array_hash_map.String(void) = .empty;
+        try self.headers.?.collectCompoundHeads(self.allocator, &heads);
+        self.compound_heads = heads.keys();
+    }
     const module_doc = try doc.parseModuleDoc(self);
     const body_ = try statements.body(self);
     if (self.current.kind != .eof) return self.fail(self.current.span, "unexpected block delimiter", .{});

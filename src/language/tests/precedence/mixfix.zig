@@ -128,7 +128,7 @@ test "qualified prefix lowering retains its exported namespace and a single oper
         }
     };
     var found: [1]Binding = undefined;
-    var parser = try @import("../../Parser.zig").init(a, "answer:=ops.wrap values[0]+2", .{ .mixfix = .{ .ptr = &found, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    var parser = try @import("../../Parser.zig").init(a, "answer:=ops.wrap values[0]+2", .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &found, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     const result = try resolve(a, &table, script.statements[0].value.assignment.value, &context, &diagnostic);
     try std.testing.expectEqual(ast.Binary.add, result.value.binary.op);
@@ -209,7 +209,7 @@ test "mixfix binding retains namespace calls and reports unrelated outer groups"
             return result;
         }
     };
-    var parser = try @import("../../Parser.zig").init(a, "answer:=ops.combine with left 1 right (2+3)", .{ .mixfix = .{ .ptr = &found, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    var parser = try @import("../../Parser.zig").init(a, "answer:=ops.combine with left 1 right (2+3)", .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &found, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     const bound = try resolve(a, &table, script.statements[0].value.assignment.value, MixfixTestResolver{}, &diagnostic);
     const call = bound.value.call;

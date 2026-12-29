@@ -3,6 +3,7 @@ const std = @import("std");
 const typst = @import("libtypst");
 const g = @import("drawing").geometry;
 const Path = @import("drawing").Path;
+const region = @import("drawing").region;
 const Measure = @import("drawing").Measure;
 const path_crossings = @import("drawing").crossings;
 const types = @import("../types.zig");
@@ -45,6 +46,7 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
             return .{ .vec2 = types.Vec2.fromPoint(if (id == .point_at) curve.at(curve.t) else curve.derivative(curve.t)) };
         },
         .signed_area => return .{ .number = (try self.path(arg.curve)).signedArea() },
+        .winding_at => return .{ .int = try region.windingAt(try self.path(arg.curve), try conversions.point(arg.point)) },
         .arclength, .sample_path, .sample_at_length, .sample_at_fraction, .samples_at_length => {
             var options: Measure.Options = .{};
             if (arg.tolerance) |given| options.tolerance = try lengthPoints(given);

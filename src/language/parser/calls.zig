@@ -203,7 +203,7 @@ test "call heads probe one mixfix table and preserve ordinary member calls" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var log: Log = .{};
-    const options: Options = .{ .mixfix = .{ .ptr = &log, .vtable = &.{ .lookup = Log.mixfix } } };
+    const options: Options = .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &log, .vtable = &.{ .lookup = Log.mixfix } } };
     var diagnostic: ?source.Diagnostic = null;
     var frontend = try Parser.init(arena.allocator(),
         \\a:=tools.deep.choose item

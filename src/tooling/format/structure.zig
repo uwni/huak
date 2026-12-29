@@ -55,6 +55,8 @@ pub const Token = struct {
     /// token as part of a compound symbolic `mixfix` operator (e.g. `|>`, `<->`).
     glued_left: bool = false,
     glued_right: bool = false,
+    /// A trailing label can finish a call without a following operand.
+    ends_mixfix: bool = false,
 };
 
 pub fn horizontal(byte: u8) bool {
@@ -162,39 +164,43 @@ pub fn analyze(
     defer ast_roles.deinit(allocator);
     var conditional_starts: std.AutoHashMapUnmanaged(usize, void) = .{};
     defer conditional_starts.deinit(allocator);
-    var compound_spans: std.ArrayList(source.Span) = .empty;
+    var compound_spans: std.ArrayList(TemplateWords) = .empty;
     defer compound_spans.deinit(allocator);
     try collectAstRoles(allocator, script, &ast_roles, &conditional_starts, &compound_spans);
 
-    markGluedOperators(tokens.items, compound_spans.items);
+    markTemplateOperators(tokens.items, compound_spans.items);
     try pairAndClassify(allocator, tokens.items, &ast_roles);
     try markAndResolveLayouts(allocator, input, tokens.items, &conditional_starts);
     return tokens.toOwnedSlice(allocator);
 }
 
-fn markGluedOperators(tokens: []Token, spans: []source.Span) void {
-    if (spans.len == 0 or tokens.len < 2) return;
-    // Collected `mixfix_call` argument gaps and `mixfix_binding` template ranges
-    // are pairwise disjoint, so sorting by `.start` permits a single linear scan.
-    std.mem.sort(source.Span, spans, {}, struct {
-        fn lessThan(_: void, a: source.Span, b: source.Span) bool {
-            return a.start < b.start;
+const TemplateWords = struct {
+    span: source.Span,
+    ends_call: bool = false,
+};
+
+// Template ranges exclude the argument subtrees. They are disjoint, so
+// one ordered pass identifies compound tokens and completed calls.
+fn markTemplateOperators(tokens: []Token, words: []TemplateWords) void {
+    if (words.len == 0) return;
+    std.mem.sort(TemplateWords, words, {}, struct {
+        fn lessThan(_: void, a: TemplateWords, b: TemplateWords) bool {
+            return a.span.start < b.span.start;
         }
     }.lessThan);
-    var span_idx: usize = 0;
-    for (0..tokens.len - 1) |i| {
-        const left = tokens[i];
-        const right = tokens[i + 1];
-        if (left.span.end != right.span.start) continue;
-        const left_kind = left.kind orelse continue;
-        const right_kind = right.kind orelse continue;
-        if (!Lexer.isOperator(left_kind) or !Lexer.isOperator(right_kind)) continue;
-        while (span_idx < spans.len and spans[span_idx].end <= left.span.start) span_idx += 1;
-        if (span_idx == spans.len) break;
-        const span = spans[span_idx];
-        if (left.span.start >= span.start and right.span.end <= span.end) {
-            tokens[i].glued_right = true;
-            tokens[i + 1].glued_left = true;
+    var index: usize = 0;
+    for (tokens, 0..) |*token, i| {
+        if (!Lexer.isOperator(token.kind orelse continue)) continue;
+        while (index < words.len and words[index].span.end <= token.span.start) index += 1;
+        if (index == words.len) break;
+        const range = words[index];
+        if (token.span.start < range.span.start or token.span.end > range.span.end) continue;
+        token.ends_mixfix = range.ends_call and token.span.end == range.span.end;
+        if (i == 0 or token.span.start == range.span.start) continue;
+        const previous = &tokens[i - 1];
+        if (previous.span.end == token.span.start and Lexer.isOperator(previous.kind orelse continue)) {
+            previous.glued_right = true;
+            token.glued_left = true;
         }
     }
 }
@@ -235,14 +241,14 @@ fn collectAstRoles(
     script: ast.Script,
     roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
     conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
-    compound_spans: *std.ArrayList(source.Span),
+    compound_spans: *std.ArrayList(TemplateWords),
 ) !void {
     const Collector = struct {
         pub const walk_annotations = true;
         allocator: std.mem.Allocator,
         roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
         conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
-        compound_spans: *std.ArrayList(source.Span),
+        compound_spans: *std.ArrayList(TemplateWords),
 
         pub fn enter(self: *@This(), node: ast_walk.Node) !bool {
             switch (node) {
@@ -256,12 +262,9 @@ fn collectAstRoles(
                     .comprehension => try self.roles.put(self.allocator, expr.span.end, .comprehension),
                     .conditional => try self.conditional_starts.put(self.allocator, expr.span.start, {}),
                     .mixfix_call => |mixed| if (hasSymbolicWord(mixed.form.*)) {
-                        var cursor = expr.span.start;
-                        for (mixed.args) |arg| {
-                            if (cursor < arg.span.start) {
-                                try self.compound_spans.append(self.allocator, .{ .start = cursor, .end = arg.span.start });
-                            }
-                            cursor = arg.span.end;
+                        for (0..mixed.args.len + 1) |gap| {
+                            const span = ast_walk.mixfixWordSpan(expr, gap);
+                            if (span.start < span.end) try self.compound_spans.append(self.allocator, .{ .span = span, .ends_call = gap == mixed.args.len });
                         }
                     },
                     else => {},
@@ -272,7 +275,7 @@ fn collectAstRoles(
                     },
                     .mixfix_binding => |binding| if (hasSymbolicWord(binding.form)) {
                         if (binding.target.span.end < binding.form.group.span.start) {
-                            try self.compound_spans.append(self.allocator, .{ .start = binding.target.span.end, .end = binding.form.group.span.start });
+                            try self.compound_spans.append(self.allocator, .{ .span = .{ .start = binding.target.span.end, .end = binding.form.group.span.start } });
                         }
                     },
                     else => {},

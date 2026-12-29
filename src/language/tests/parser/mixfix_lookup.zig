@@ -68,7 +68,7 @@ test "spaced prefix coordinate groups work in drawing and qualified calls" {
         \\spaced:=paint.sphere (1+2)
         \\ordinary:=paint.sphere(1+2)
         \\unbound:=plain (1+2)
-    , .{ .mixfix = .{ .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    , .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     const statements = script.statements[0].value.expression.value.block;
     for (statements[0..2]) |stmt| {
@@ -98,7 +98,7 @@ test "qualified prefix lookup preserves namespaced ordinary calls" {
         \\x:=tools.wrap -2^2
         \\y:=tools.wrap(2)
         \\z:=tools.image
-    , .{ .mixfix = .{ .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    , .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     const first = script.statements[0].value.assignment.value.value.mixfix_call;
     try std.testing.expectEqualStrings("tools", first.operator.namespace.?);
@@ -143,10 +143,53 @@ test "mixfix callback null cannot be bypassed by header or drawing shortcuts" {
     defer arena.deinit();
     var diagnostic: ?source.Diagnostic = null;
     var context: u8 = 0;
-    var parser = try Parser.init(arena.allocator(), "mixfix(decorate) decorate _ in unary\nx:=decorate (1)\nblock draw (curve) end", .{ .mixfix = .{ .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
+    var parser = try Parser.init(arena.allocator(), "mixfix(decorate) decorate _ in unary\nx:=decorate (1)\nblock draw (curve) end", .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &context, .vtable = &.{ .lookup = Lookup.lookup } } }, &diagnostic);
     const script = try parser.parse();
     try std.testing.expect(script.statements[1].value.assignment.value.value == .call);
     try std.testing.expect(script.statements[2].value.expression.value.block[0].value.expression.value == .call);
+}
+
+test "compound lookup keeps provider bindings across lookahead and skips undeclared runs" {
+    const Provider = struct {
+        rows: [2]MixfixLookup.Binding = undefined,
+        parts: [2]?[]const u8 = undefined,
+        queries: usize = 0,
+
+        fn lookup(ctx: *anyopaque, name: ast.OperatorName, leading: bool) ![]const MixfixLookup.Binding {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.queries += 1;
+            const group: ast.OperatorName = .{ .name = "unary", .span = name.span };
+            if (!leading and std.mem.eql(u8, name.name, "tag")) {
+                self.parts = .{ "+", null };
+                self.rows[0] = .{ .form = .{ .head = "tag", .group = group, .parts = &self.parts } };
+                self.rows[1] = .{ .form = .{ .head = "tag", .group = group, .parts = &.{ "other", null } } };
+                return &self.rows;
+            }
+            self.parts[0] = "other";
+            self.rows[1] = .{ .form = .{ .head = "other", .group = group, .parts = &.{} } };
+            if (!leading and std.mem.eql(u8, name.name, "+-")) {
+                self.rows[0] = .{ .form = .{ .head = "+-", .group = group, .parts = &.{null} } };
+                return self.rows[0..1];
+            }
+            return &.{};
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var provider = Provider{};
+    const options: Options = .{ .mixfix = .{ .ptr = &provider, .vtable = &.{ .lookup = Provider.lookup }, .compound_heads = &.{"+-"} } };
+    var parser = try Parser.init(arena.allocator(), "x:=tag +-1", options, &diagnostic);
+    const call = (try parser.parse()).statements[0].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("+", call.form.parts[0].?);
+    parser = try Parser.init(arena.allocator(), "x:=+-1", options, &diagnostic);
+    const prefix = (try parser.parse()).statements[0].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("+-", prefix.form.head);
+    provider.queries = 0;
+    const signs: [240]u8 = @splat('+');
+    parser = try Parser.init(arena.allocator(), "x:=" ++ signs ++ "1", options, &diagnostic);
+    _ = try parser.parse();
+    try std.testing.expect(provider.queries <= signs.len);
 }
 
 test "mixfix providers support qualified names and reject malformed external templates" {
@@ -165,7 +208,7 @@ test "mixfix providers support qualified names and reject malformed external tem
     defer arena.deinit();
     var diagnostic: ?source.Diagnostic = null;
     var provider: Provider = .{ .form = .{ .head = "make", .parts = &.{ "with", "center", null, "radius", null }, .group = .{ .name = "unary", .span = .{ .start = 0, .end = 0 } } } };
-    const options: Options = .{ .mixfix = .{ .ptr = &provider, .vtable = &.{ .lookup = Provider.lookup } } };
+    const options: Options = .{ .mixfix = .{ .compound_heads = &.{}, .ptr = &provider, .vtable = &.{ .lookup = Provider.lookup } } };
     var parser = try Parser.init(arena.allocator(), "x:=shapes.make with center (0,0) radius 1", options, &diagnostic);
     const script = try parser.parse();
     try std.testing.expectEqualStrings("shapes", script.statements[0].value.assignment.value.value.mixfix_call.operator.namespace.?);

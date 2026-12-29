@@ -202,8 +202,13 @@ export struct Node(
     hidden:bool = false
     /// Exclude the item from space allocation.
     floating:bool = false
+    /// Allow adjacent edges to select this node with `automatic()`.
+    auto_target:bool = true
     /// Trim connecting edges at the outline.
     snap:bool = true
+    /// Limit automatic snapping to endpoints within this local radius of
+    /// the center. By default the node also attracts nearby endpoints.
+    snap_radius:length? = none
     /// Higher values win ties between equally close snapping candidates.
     snap_priority:float = 0
     /// Custom local boundary for the node.
@@ -306,8 +311,12 @@ export struct Enclosure(
     hidden:bool = false
     /// Exclude the item from space allocation.
     floating:bool = false
+    /// Allow adjacent edges to select this enclosure with `automatic()`.
+    auto_target:bool = true
     /// Trim connecting edges at the outline.
     snap:bool = true
+    /// Optional local radius for automatic snapping, as on a node.
+    snap_radius:length? = none
     /// Higher values win ties between equally close snapping candidates.
     snap_priority:float = 0
     /// Custom local boundary for the node.
@@ -730,8 +739,8 @@ export fn shift(origin:any, direction:string, distance:length = 6pt) -> Relative
     relative(origin, (delta.x*distance, delta.y*distance))
 end
 
-/// As the start of an edge, find the previous node or enclosure. As the end, find
-/// the next one. See `diagram` for the list form.
+/// Find the previous node or enclosure at an edge start, or the next one at
+/// an edge end. Skip items with `auto_target: false`.
 export fn automatic() -> AutomaticCoordinate
     AutomaticCoordinate()
 end
@@ -850,6 +859,14 @@ export fn shift_left(origin:any, distance:length) -> RelativeCoordinate; relativ
 /// Shift a coordinate right by `distance`.
 export fn shift_right(origin:any, distance:length) -> RelativeCoordinate; relative(origin, (distance, 0pt)); end
 
+/// Resolve named ends and the default arrow before composing additional marks.
+export fn edge_marks(item:Edge) -> list
+    if item.head != none or item.tail != none then
+        return [Mark(item.tail ?? "none", position: 0, reverse: true), Mark(item.head ?? "head")]
+    end
+    item.marks ?? [Mark("head")]
+end
+
 /// Copy an edge with a new mark list. Use `arrows` for common combinations or a
 /// list of `Mark` objects for custom spacing.
 ///
@@ -873,6 +890,8 @@ export fn shift_right(origin:any, distance:length) -> RelativeCoordinate; relati
 /// ```
 export fn marked(item:Edge, marks:list) -> Edge
     result := copy(item)
+    result.head = none
+    result.tail = none
     result.marks = marks
     result
 end

@@ -5,7 +5,7 @@
 import assertions.assert
 import color.rgb
 import geometry.point_at
-import math.{abs, norm}
+import math.{abs, cos, norm, sin}
 import object.bounds
 import "@uwni/nodegraph" as ng
 import "../circuit.huak" as c
@@ -118,6 +118,22 @@ assert(ng.anchor(all_scene, i_enc_name, "north").y > -52*m+1.5*m)
 assert(abs(ng.anchor(all_scene, i_enc_name, "center").x-5*m) < 0.2pt)
 assert(abs(ng.anchor(all_scene, i_enc_name, "south").y-(-52*m-m)) < 0.2pt)
 
+// Reversing one capacitor must leave both existing and later capacitors wired normally.
+caps := ng.Scene()
+c.schematic(caps, style: ink) do
+    dest := origin right 10*m
+    reversed := Cp from origin to dest
+    other := Cp from origin to dest
+    reversed.ports[0] = "-"
+    reversed.ports[1] = "+"
+    assert(other.ports == ["+", "-"])
+    +Cp from origin to dest called "cap"
+end
+lead_in := caps.geometry.objects[1].curve
+lead_out := caps.geometry.objects[2].curve
+assert(near(point_at(lead_in, len(lead_in)), ng.anchor(caps, "cap", "+")))
+assert(near(point_at(lead_out, 0), ng.anchor(caps, "cap", "-")))
+
 // Zero-length bipole leads (span == resistor native 4M port distance) must not produce 24pt self-loops,
 // and IEC S00016 pole dots (`*`) still paint centered at both endpoints.
 tight_scene := ng.Scene()
@@ -127,6 +143,71 @@ end
 tb := bounds(tight_scene.picture)
 assert(abs((tb[1].x-tb[0].x)-(4*m+m/2)) < 0.2pt)
 assert((tb[1].y-tb[0].y) < 2*m)
+
+// Open terminals touch both device ports, and still trim an incoming wire.
+touching := ng.Scene()
+c.schematic(touching, style: ink) do
+    +R from origin to (origin right 4.5*m) poles "o-o"
+    +c.wire(absolute((-0.6*m, 0pt)), origin, style: ink) called "incoming"
+    +c.wire(absolute((0pt, -m)), absolute((0pt, 0.6*m)), style: ink) called "passing"
+end
+incoming := ng.route(touching, "incoming")
+assert(near(point_at(incoming, 0), (-0.6*m, 0pt)))
+assert(near(point_at(incoming, len(incoming)), (-m/4, 0pt)))
+passing := ng.route(touching, "passing")
+assert(near(point_at(passing, len(passing)), (0pt, 0.6*m)))
+contacts := [item.curve for item in touching.geometry.objects if item.kind == "edge" and item.source.snap and item.name != "incoming" and item.name != "passing"]
+assert(len(contacts) == 2)
+for i in 0:1 do
+    contact := ((0.25+4*i)*m, 0pt)
+    assert(near(point_at(contacts[i], 0), contact) and near(point_at(contacts[i], len(contacts[i])), contact))
+end
+
+// A radial connection need not resolve a second parameter on an arc seam.
+vertical := ng.Scene()
+axis := (cos(90deg), sin(90deg))
+base := (22pt, -13pt)
+pin := base+axis*45pt
+c.schematic(vertical, style: ink) do
+    +terminal(absolute(pin))
+    +c.wire(absolute(pin), absolute(base+axis*90pt), style: ink) called "up"
+end
+assert(near(point_at(ng.route(vertical, "up"), 0), pin+axis*m/4))
+
+// Approaching the same open terminal from an exact rim port leaves no ink inside.
+middle := ng.absolute((0pt, 0pt))
+socket := ng.called(c.terminal(middle, style: ink), "socket")
+ends := [ng.port(socket, "B"), middle]
+for i in 0:1 do
+    lead := ng.called(c.wire(ends[i], ends[1-i], style: ink), "lead")
+    route := ng.route(ng.geometry([socket, lead]), "lead")
+    assert(near(point_at(route, 0), (m/4, 0pt)) and near(point_at(route, len(route)), (m/4, 0pt)))
+end
+
+// Decorations cannot change which device an adjacent wire connects to.
+automatic_starts := []
+for spec in ["--", "*-", "-o", "o-o"] do
+    scene := ng.Scene()
+    c.schematic(scene, style: ink) do
+        +R from origin to (origin right 8*m) poles spec
+        +wire from automatic() to (origin up 8*m) called "auto"
+    end
+    automatic_starts += [point_at(ng.route(scene, "auto"), 0)]
+end
+for start in automatic_starts do assert(near(start, automatic_starts[0])) end
+
+// The output lead extends past the modulator's nominal right edge.
+display := ng.Scene()
+caption := typ[TEST]
+device := c.dsb_modulator(ng.absolute((0pt, 0pt)), style: ink)
+c.schematic(display, style: ink) do
+    h := +device called "mod" labeled caption on "east"
+    +Enclosure([h], typ[], inset: 0pt) called "frame"
+    +c.wire(absolute((-m, -20*m)), absolute((m, -20*m)), style: ink) called "below"
+end
+assert(near(point_at(ng.route(display, "below"), 0), (-m, -20*m)))
+right_edge := bounds(device.content)[1].x
+assert(abs(ng.anchor(display, "frame", "east").x-right_edge-device.label_sep-caption.width) < 0.05pt)
 
 // Generic `bipole _ from _ to _`, `enclose ... containing ...`, and `poles` replacement / style override.
 extra_scene := ng.Scene()
@@ -156,7 +237,17 @@ assert(abs((cb[1].x-cb[0].x)-9*m) < 0.2pt)
 e_twice := c.poles(c.poles(c.wire(ng.grid(0, 0), ng.grid(1, 0)), "*-*"), "-o")
 assert(len(e_twice.marks) == 1 and e_twice.marks[0].kind == "pole_open")
 e_head := c.poles(ng.Edge(ng.grid(0, 0), ng.grid(1, 0)), "*-")
-assert(len(e_head.marks) == 2 and e_head.marks[0].kind == "head" and e_head.marks[1].kind == "pole_dot")
+assert(len(e_head.marks) == 2)
+assert([mark.kind for mark in e_head.marks if mark.position == 0] == ["pole_dot"])
+assert([mark.kind for mark in e_head.marks if mark.position == 1] == ["head"])
+// A pole stays centered at each endpoint, including when a named arrow shares it.
+for head in [none, "head", "none"] do
+    edge := ng.Edge(ng.absolute((0pt, 0pt)), ng.absolute((10*m, 0pt)), snap: false, thickness: ink.thickness, head:)
+    marked_box := bounds(ng.diagram([c.poles(edge, "*-*", style: ink)]))
+    assert(abs(marked_box[1].x-marked_box[0].x-(10*m+m/2)) < 0.01pt)
+    height := marked_box[1].y-marked_box[0].y
+    if head == "none" then assert(abs(height-m/2) < 0.01pt) else assert(height > m/2) end
+end
 
 // Pole dots (`*`) are centered on endpoints with IEC S00016 diameter M/2 (radius M/4),
 // and open poles (`o`) match IEC S00017 (`c.terminal`) centerline diameter M/2 (outer M/2 + thickness).

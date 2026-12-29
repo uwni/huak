@@ -50,13 +50,8 @@ const Collector = struct {
         switch (node) {
             .expression => |expr| switch (expr.value) {
                 .expansion => |call| try self.words(call.name.span, call.name.span),
-                .mixfix_call => |call| {
-                    var cursor = expr.span.start;
-                    for (call.args) |argument| {
-                        try self.words(.{ .start = cursor, .end = argument.span.start }, call.operator.span);
-                        cursor = argument.span.end;
-                    }
-                    try self.words(.{ .start = cursor, .end = expr.span.end }, call.operator.span);
+                .mixfix_call => |call| for (0..call.args.len + 1) |gap| {
+                    try self.words(ast_walk.mixfixWordSpan(expr, gap), call.operator.span);
                 },
                 .name => |name| {
                     const resolver = self.unit.resolverAt(expr.span.start);

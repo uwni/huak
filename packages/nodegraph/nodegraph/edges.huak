@@ -1,10 +1,12 @@
-import math.{abs, atan2, cos, max, min, norm, pow, sin}
-import geometry.{arclength, intersection_times, point_at, samples_at_length, smooth, trimmed}; import object.{bounds}
+import math.{abs, atan2, cos, dot, max, min, norm, pow, sin, sqrt}
+import geometry.{arclength, intersection_times, point_at, reverse, samples_at_length, smooth, trimmed, winding_at}; import object.bounds
 import assertions.assert
 import transform.apply
 import "layout.huak" as layout
+import "nodes.huak".projection_axis
 import "curves.huak" as curves
 import "model.huak" as model
+import "shapes.huak" as shapes
 
 export struct ResolvedEdge
     name:string
@@ -24,15 +26,100 @@ struct Snap(time:float)
     target:layout.ResolvedNode? = none
 end
 
-fn snap_time(curve:path, outline:path, from_start:bool) -> float
-    hit_times := intersection_times(curve, outline)
-    selected := float(len(curve))
-    if not from_start then selected = 0 end
-    for i in 0:len(hit_times)-1 do
-        time := hit_times[i].x
-        if from_start then selected = min(selected, time) else selected = max(selected, time) end
+// Contact is measured in the drawing, independent of each node's local scale.
+contact_tolerance := 1e-9pt
+unit_roundoff := pow(2, -53)
+
+// Coordinate rounding happens in the drawing, before the local projection.
+// Only the components along the projected normal affect the comparison.
+// Budget four roundings for the world point and its unit conversions and
+// sixteen for local arithmetic, bounded by the physical contact tolerance.
+fn projection_error(linear:transform, center:vec2, normal:vec2, scale:length) -> length
+    axis := projection_axis(linear, normal)
+    shift := abs(axis.x*center.x)+abs(axis.y*center.y)
+    min((4*shift+16*scale)*unit_roundoff, norm(axis)*contact_tolerance)
+end
+
+// Intersection times are ordered by the first path. A missing hit is
+// different from a real contact at the opposite endpoint.
+fn snap_time(curve:path, outline:path, from_start:bool) -> float?
+    hits := intersection_times(curve, outline)
+    if len(hits) == 0 then return none end
+    hits[if from_start then 0 else len(hits)-1 end].x
+end
+
+// Keep both original endpoints. Parameterize from the fixed end so cuts
+// very close to a port retain their distance from zero instead of rounding
+// to one. Only the last crossing can be nearest the free end.
+fn remaining_hit(curve:path, outline:path, from_start:bool, occupied:float, tolerance:float) -> float?
+    start := if from_start then 1-occupied else occupied end
+    if start+tolerance >= 1 then return none end
+    line := if from_start then reverse(curve) else curve end
+    time := snap_time(line, outline, false)
+    if time != none and time > start+tolerance then
+        return if from_start then 1-time else time end
     end
-    selected
+    // With no crossing the whole interval is on one side of the outline.
+    // An inward lead terminates at its port only if that port is an exit.
+    if winding_at(outline, point_at(line, (start+1)/2)) == 0 then return none end
+    beyond := point_at(line, start)+(point_at(line, 0)-point_at(line, 1))*tolerance
+    if winding_at(outline, beyond) == 0 then occupied else none end
+end
+
+// A straight segment keeps its parameter under an affine change of frame.
+// In the circle's own frame the two cuts are the foot of the perpendicular
+// plus or minus half the chord. Measure from the end requesting the snap.
+fn circle_time(curve:path, target:layout.ResolvedNode, from_start:bool, tolerance:float, occupied:float?) -> float?
+    end_time := if from_start then 0 else 1 end
+    p := point_at(curve, end_time)
+    q := point_at(curve, 1-end_time)
+    linear := layout.linear_part(target.to_local)
+    a := apply(linear, p-target.center)
+    delta := apply(linear, q-p)
+    span := norm(delta)
+    if span == 0pt then return none end
+    dir := delta/span
+    radius := max(target.size.x, target.size.y)/2
+    foot := -dot(a, dir)
+    limit := if occupied == none then 1.0 elseif from_start then occupied else 1-occupied end
+    // Classify the free end geometrically. A point just inside the circle
+    // must reach the exit even if the entry behind it is within contact
+    // tolerance. Extending the far end does not change this comparison.
+    distance := norm(a)
+    scale := distance+radius
+    if distance > 0pt and abs(distance-radius) <= projection_error(linear, target.center, a/distance, scale) then return end_time end
+    endpoint := a+delta*limit
+    reach := norm(endpoint)
+    on_rim := occupied != none and reach > 0pt and abs(reach-radius) <= projection_error(linear, target.center, endpoint/reach, scale)
+    half := if on_rim then
+        // Reflect the known cut about the foot, also at tangency.
+        abs(foot-limit*span)
+    else
+        normal := (-dir.y, dir.x)
+        height := abs(dot(a, normal))
+        margin := projection_error(linear, target.center, normal, scale)
+        if height > radius+margin then return none end
+        if height >= radius-margin then 0pt else sqrt((radius-height)*(radius+height)) end
+    end
+    entry := (foot-half)/span
+    // An entry at the opposite port belongs to that port. An exit there
+    // means the entire lead lies inside the circle and reduces to contact.
+    if occupied != none and entry >= limit-tolerance then return none end
+    cut := if distance < radius then (foot+half)/span else entry end
+    if cut < 0 or cut > limit+tolerance then return none end
+    time := if abs(cut-limit) <= tolerance then limit else cut end
+    if from_start then time else 1-time end
+end
+
+fn node_snap_time(curve:path, target:layout.ResolvedNode, from_start:bool, tolerance:float?, occupied:float? = none) -> float?
+    node := target.source
+    if tolerance != none then
+        if node.outline == none and shapes.shape_kind(node.shape) == "circle" and node.outset == 0pt then
+            return circle_time(curve, target, from_start, tolerance, occupied)
+        end
+        if occupied != none then return remaining_hit(curve, target.snapping, from_start, occupied, tolerance) end
+    end
+    snap_time(curve, target.snapping, from_start)
 end
 
 fn is_exact_endpoint(coordinate:any, objects:layout.Geometry) -> bool
@@ -45,19 +132,35 @@ fn is_exact_endpoint(coordinate:any, objects:layout.Geometry) -> bool
     false
 end
 
-fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool) -> Snap
-    endpoint:float := 0
-    if not from_start then endpoint = float(len(curve)) end
-    if is_exact_endpoint(coordinate, objects) then return Snap(endpoint) end
-    if coordinate.kind == "named" then
+// Test proximity in the node's own frame, before applying shear or stretch.
+fn in_snap_range(target:layout.ResolvedNode, endpoint:vec2) -> bool
+    local := apply(target.to_local, endpoint)
+    radius:length? := target.source.snap_radius
+    if radius != none then return norm(local) <= radius end
+    box := bounds(target.local_snapping)
+    dx := max(0pt, max(box[0].x-local.x, local.x-box[1].x))
+    dy := max(0pt, max(box[0].y-local.y, local.y-box[1].y))
+    reach := max(target.size.x, target.size.y)
+    dx*dx+dy*dy <= reach*reach
+end
+
+fn fixed_snap(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool, tolerance:float?) -> Snap?
+    if is_exact_endpoint(coordinate, objects) then return Snap(if from_start then 0 else float(len(curve)) end) end
+    if coordinate.kind == "named" or coordinate.kind == "part" then
         target := layout.find(objects, coordinate.name)
-        return Snap(snap_time(curve, target.snapping, from_start), target:)
+        part := coordinate.kind == "part"
+        time := if part then snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start)
+                else node_snap_time(curve, target, from_start, tolerance) end
+        if time != none then return Snap(time, target: if part then none else target end) end
+        panic("connector is fully enclosed by the nodes or parts it joins")
     end
-    if coordinate.kind == "part" then
-        return Snap(snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start))
-    end
-    // Grid, between and absolute endpoints snap to nearby nodes. Highest
-    // numeric snap priority wins; snap: false disables a node.
+    none
+end
+
+// Grid, between and absolute endpoints select the nearest available hit.
+// Higher snap priority breaks ties.
+fn nearest_snap(curve:path, objects:layout.Geometry, from_start:bool, tolerance:float?, other:any, fixed:Snap?) -> Snap
+    endpoint:float := if from_start then 0 else float(len(curve)) end
     selected := Snap(endpoint)
     best_distance := 1e300
     best_priority := -1e300
@@ -65,25 +168,16 @@ fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool)
     for i in 0:len(objects.objects)-1 do
         target := objects.objects[i]
         if target.kind != "node" then continue end
-        if not target.source.snap then continue end
+        if not target.source.snap or not in_snap_range(target, endpoint_point) then continue end
+        occupied := if fixed != none and other.kind == "named" and other.name == target.name then fixed.time else none end
+        time := node_snap_time(curve, target, from_start, tolerance, occupied)
+        if time == none then continue end
         priority:float := target.source.snap_priority
-        // Test proximity in the node's own frame so a shear or stretch
-        // cannot bring a distant endpoint into its snapping range.
-        local:vec2 := apply(target.to_local, endpoint_point)
-        box := bounds(target.local_snapping)
-        dx := max(0pt, max(box[0].x-local.x, local.x-box[1].x))
-        dy := max(0pt, max(box[0].y-local.y, local.y-box[1].y))
-        reach := max(target.size.x, target.size.y)
-        if dx*dx+dy*dy > reach*reach then continue end
-        hit_times := intersection_times(curve, target.snapping)
-        for j in 0:len(hit_times)-1 do
-            time := hit_times[j].x
-            distance := abs(time-endpoint)
-            if selected.target == none or distance < best_distance - 1e-12 or (abs(distance-best_distance) <= 1e-12 and priority > best_priority) then
-                selected = Snap(time, target:)
-                best_distance = distance
-                best_priority = priority
-            end
+        distance := abs(time-endpoint)
+        if selected.target == none or distance < best_distance - 1e-12 or (abs(distance-best_distance) <= 1e-12 and priority > best_priority) then
+            selected = Snap(time, target:)
+            best_distance = distance
+            best_priority = priority
         end
     end
     selected
@@ -106,6 +200,13 @@ fn defocused(point:vec2, coordinate:any, objects:layout.Geometry, other:vec2) ->
     dx := max(0pt, size.x/2*(1-1/mu))*cos(angle)
     dy := max(0pt, size.y/2*(1-mu))*sin(angle)
     apply(node.placement, (dx, dy))
+end
+
+fn contact(item:model.Edge, source_index:int, point:vec2) -> ResolvedEdge
+    assert(item.shift == 0pt, "zero-length edge cannot be shifted")
+    dodge:list := item.dodge
+    assert(len(dodge) == 2 and dodge[0] == 0pt and dodge[1] == 0pt, "dodge leaves no visible connector")
+    ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve: path(point, point), source_index:)
 end
 
 fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> ResolvedEdge
@@ -131,16 +232,14 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
     curve := path(first, last)
     bend:angle := item.bend
     explicit := item.curve
+    tolerance:float? := none
     if explicit != none then
         curve = explicit
     elseif len(clean) == 1 then
         assert(item.loop_size >= 0pt, "edge loop_size must be nonnegative")
         if item.loop_size == 0pt then
             assert(not item.snap or (is_exact_endpoint(item.first, objects) and is_exact_endpoint(item.last, objects)), "zero-length edge requires exact endpoints or snap: false")
-            assert(item.shift == 0pt, "zero-length edge cannot be shifted")
-            dodge:list := item.dodge
-            assert(len(dodge) == 2 and dodge[0] == 0pt and dodge[1] == 0pt, "dodge leaves no visible connector")
-            return ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve: path(first, first), source_index:)
+            return contact(item, source_index, first)
         end
         loop_dir:angle := item.loop_angle
         radius:length := item.loop_size
@@ -151,17 +250,27 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
         curve = curves.bent(first, last, bend)
     else
         curve = curves.rounded_route(clean, item.corner_radius)
+        // Straight segments have a constant distance per unit of path time.
+        if item.snap and len(clean) == 2 and item.shift == 0pt then tolerance = contact_tolerance/norm(last-first) end
     end
     curve = curves.parallel_route(curve, item.shift)
     start_target:layout.ResolvedNode? := none
     end_target:layout.ResolvedNode? := none
     if item.snap then
-        start := snapped(curve, item.first, objects, true)
-        stop := snapped(curve, item.last, objects, false)
-        assert(start.time < stop.time, "connector is fully enclosed by the nodes or parts it joins")
-        curve = trimmed(curve, start.time, stop.time)
+        left := fixed_snap(curve, item.first, objects, true, tolerance)
+        right := fixed_snap(curve, item.last, objects, false, tolerance)
+        start := left ?? nearest_snap(curve, objects, true, tolerance, item.last, right)
+        stop := right ?? nearest_snap(curve, objects, false, tolerance, item.first, left)
         start_target = start.target
         end_target = stop.target
+        if tolerance != none and item.loop_size == 0pt and abs(start.time-stop.time) <= tolerance then
+            distinct := start_target == none or end_target == none or start_target.name != end_target.name
+            if distinct and (start_target != none or end_target != none) then
+                return contact(item, source_index, point_at(curve, (start.time+stop.time)/2))
+            end
+        end
+        assert(start.time < stop.time, "connector is fully enclosed by the nodes or parts it joins")
+        curve = trimmed(curve, start.time, stop.time)
     end
     dodge:list := item.dodge
     assert(len(dodge) == 2, "dodge requires two lengths")

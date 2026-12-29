@@ -72,11 +72,6 @@ pub const Line = struct {
         if (unequal) |u| u.* = largest != largest + dist;
         return n.pinT(t);
     }
-    pub fn horizontalIntersect(self: Line, y: f64, out: *[1]f64) usize {
-        if (self.points[0].y == self.points[1].y) return 0;
-        out[0] = n.pinT((y - self.points[0].y) / (self.points[1].y - self.points[0].y));
-        return @intFromBool(n.between(0, out[0], 1));
-    }
 };
 
 pub const Cubic = struct {

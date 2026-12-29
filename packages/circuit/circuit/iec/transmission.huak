@@ -4,7 +4,7 @@ import assertions.assert
 import geometry.{arc, circle, rectangle}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
-import "@uwni/nodegraph".{Anchor, Node, grid}
+import "@uwni/nodegraph".{Anchor, Circle, Node, grid}
 import "../core.huak".{Style, arrow, legend, modulus, pole_radius, terminals, trace, with_leads}
 import "../parts.huak".{hatched_rod, winding}
 import "grid.huak".symbol
@@ -147,7 +147,10 @@ export fn terminal(at:any = grid(0, 0); style:Style = Style()) -> Node
         Anchor("N", (0pt, r), port: true),
         Anchor("S", (0pt, -r), port: true),
     ]
-    symbol(at, (2*r, 2*r), pins, style, outline: circle((0pt, 0pt), r), grid_reference: "S00017")
+    node := symbol(at, (2*r, 2*r), pins, style, grid_reference: "S00017")
+    node.shape = Circle()
+    node.snap_radius = r
+    node
 end
 
 // S00042: plug and socket, coaxial.

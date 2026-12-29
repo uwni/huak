@@ -194,6 +194,7 @@ test "mixfix declarations reject ambiguous templates and unparenthesized nested 
         .{ .input = "mixfix(f) f from _ until _ in unary; x:=f from f from 1 until 2 until 3", .message = "require parentheses" },
         .{ .input = "mixfix(crop) _ crop from _ to _ in addition; x:=1 crop 2", .message = "expected mixfix word 'from'" },
         .{ .input = "mixfix(crop) _ crop from _ to _ in addition; x:=1 crop(2)", .message = "expected mixfix word 'from'" },
+        .{ .input = "mixfix(named) + when _ in unary; x:=+\nwhen 3", .message = "expected an expression" },
     };
     for (invalid) |case| {
         var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -203,6 +204,53 @@ test "mixfix declarations reject ambiguous templates and unparenthesized nested 
         try std.testing.expectError(error.LanguageError, parser.parse());
         try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
     }
+}
+
+test "compound prefixes continue onto operands but cannot steal an inline clause boundary" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(),
+        \\mixfix(tag) tagged _ + _ in unary
+        \\mixfix(neg) +- _ in unary
+        \\x := tagged 1+-2
+        \\y := +-
+        \\    2
+        \\z := tagged 1
+        \\+- 2
+    , .{}, &diagnostic);
+    const s = (try parser.parse()).statements;
+    const args = s[2].value.assignment.value.value.mixfix_call.args;
+    try std.testing.expectEqual(2, args.len);
+    try std.testing.expectEqual(.negate, args[1].value.unary.op);
+    try std.testing.expectEqualStrings("neg", s[3].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqual(1, s[4].value.assignment.value.value.mixfix_call.args.len);
+    try std.testing.expectEqualStrings("neg", s[5].value.expression.value.mixfix_call.operator.name);
+}
+
+test "compound head must match its fixed words in the competing role" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(),
+        \\mixfix(tag) tagged _ + _ in unary
+        \\mixfix(tag) other _ via + _ in unary
+        \\mixfix(glue) +- when _ in unary
+        \\mixfix(add) _ +- _ in addition
+        \\x := other 1 via +-2
+        \\y := tagged 1
+        \\+-2
+        \\z := tagged 1
+        \\+- when 2
+        \\w := other 1 via
+        \\+- when 3
+    , .{}, &diagnostic);
+    const s = (try parser.parse()).statements;
+    for (s[4..6]) |statement| try std.testing.expectEqual(2, statement.value.assignment.value.value.mixfix_call.args.len);
+    try std.testing.expectEqual(1, s[6].value.assignment.value.value.mixfix_call.args.len);
+    try std.testing.expectEqualStrings("glue", s[7].value.expression.value.mixfix_call.operator.name);
+    try std.testing.expectEqual(1, s[8].value.assignment.value.value.mixfix_call.args.len);
+    try std.testing.expectEqualStrings("glue", s[9].value.expression.value.mixfix_call.operator.name);
 }
 
 test "compound symbolic mixfix matches longest declared operator in scope without breaking unary signs" {

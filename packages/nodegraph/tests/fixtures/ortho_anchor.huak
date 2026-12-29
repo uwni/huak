@@ -4,10 +4,11 @@
 // and zero-length (`loop_size: 0pt`) edges.
 import assertions.assert
 import geometry.{arclength, circle, point_at}
-import math.{abs, norm}
+import math.{abs, norm, sqrt}
 import object.bounds
-import transform.rotate
+import transform.{apply, rotate, scale}
 import "../../nodegraph.huak" as ng
+import "../../nodegraph/layout.huak" as layout
 import "../../nodegraph.huak".{Anchor, Scene, absolute, between, grid, hv, vh}
 
 fn near(a:vec2, b:vec2) -> bool
@@ -179,6 +180,138 @@ assert(ng.anchor(g3, "enc_nw", "north").y > -68pt)
 // `grid_orient` points rightward along +x.
 assert(ng.anchor(g3, "grid_orient", "B").x > ng.anchor(g3, "grid_orient", "A").x)
 assert(abs(ng.anchor(g3, "grid_orient", "B").y-ng.anchor(g3, "grid_orient", "A").y) < 0.05pt)
+
+// A compass label clears the full projection, even when the center ray misses.
+caption := typ[Wide label]
+tilted := ng.Node(typ[], absolute((0pt, 0pt)), name: "tilted", width: 100pt, height: 10pt,
+    transform: rotate(45deg), label: caption, label_sep: 4pt)
+offset := ng.Node(typ[], absolute((0pt, 0pt)), name: "offset", width: 10pt, height: 10pt,
+    outline: circle((15pt, 20pt), 10pt), label: caption, label_sep: 4pt)
+round_node := ng.Node(typ[], absolute((0pt, 0pt)), name: "round", shape: ng.Circle(), radius: 50pt,
+    transform: rotate(45deg), label: caption, label_sep: 4pt)
+double_frame := ng.Node(typ[], absolute((0pt, 0pt)), name: "frame", width: 120pt, height: 20pt,
+    thickness: 1pt, extrude: [0pt, 8pt], label: caption, label_sep: 4pt)
+stretched := ng.Node(typ[], absolute((0pt, 0pt)), name: "stretched", width: 40pt, height: 20pt,
+    thickness: 2pt, cap: "round", join: "round", transform: scale(2, 3), label: caption, label_sep: 4pt)
+brace := ng.Node(typ[], absolute((0pt, 0pt)), name: "brace", width: 120pt, height: 20pt,
+    shape: ng.Brace(dir: "top", sep: 8pt), label: caption, label_sep: 4pt)
+brace_top := 18pt+ng.stretched_glyph("brace", 120pt, "top").height
+for sample in [[tilted, norm((27.5pt, 27.5pt))], [offset, 30pt], [round_node, 50pt],
+               [double_frame, 18.5pt], [stretched, 33pt], [brace, brace_top]] do
+    node := ng.geometry([sample[0]]).by_name[sample[0].name]
+    center := layout.external_label_center(node)
+    assert(center != none and abs(center.y-caption.height/2-4pt-sample[1]) < 0.01pt)
+end
+
+// The same contact must be found whichever end of the chord is measured first.
+for radius in [1pt, 2pt, 7pt, 9pt] do
+    left := ng.Node(typ[], absolute((0pt, 0pt)), name: "a", shape: ng.Circle(), radius:)
+    right := ng.Node(typ[], absolute((10pt, 0pt)), name: "b", shape: ng.Circle(), radius: 10pt-radius)
+    join_edge := ng.Edge(left, right, name: "contact", marks: [], loop_size: 0pt)
+    contact := ng.route(ng.geometry([left, right, join_edge]), "contact")
+    assert(arclength(contact) == 0pt and near(point_at(contact, 0), (radius, 0pt)))
+end
+
+// The free endpoint lies within reach of the node the wire leaves.
+hub := ng.junction(absolute((0pt, 0pt)), name: "hub", radius: 2pt)
+short := ng.Edge(hub, absolute((4pt, 0pt)), name: "short", marks: [], loop_size: 0pt)
+assert(abs(arclength(ng.route(ng.geometry([hub, short]), "short"))-2pt) < 0.001pt)
+
+// An exact port owns its one point, not the entire outline of its node.
+origin := absolute((0pt, 0pt))
+box := ng.Node(typ[], origin, name: "box", width: 20pt, height: 20pt,
+    transform: rotate(1deg),
+    anchors: [Anchor("outside", (-40pt, 0pt), port: true), Anchor("rim", (-10pt, 0pt), port: true)])
+tip := absolute(apply(box.transform, (-15pt, 0pt)))
+for pair in [[ng.port(box, "outside"), origin, 30pt], [ng.port(box, "rim"), tip, 5pt],
+             [ng.port(box, "rim"), origin, 0pt]] do
+    for i in 0:1 do
+        wire := ng.Edge(pair[i], pair[1-i], name: "wire", marks: [], loop_size: 0pt)
+        route := ng.route(ng.geometry([box, wire]), "wire")
+        assert(abs(arclength(route)-pair[2]) < 0.001pt)
+    end
+end
+
+// The interior of this horizontal lead is level with an arc junction.
+ring := ng.Node(typ[], origin, name: "ring", shape: ng.Circle(), radius: 10pt, transform: rotate(45deg),
+    anchors: [Anchor("pin", (0pt, 10pt), port: true)])
+pin := apply(ring.transform, (0pt, 10pt))
+inward := ng.Edge(ng.port(ring, "pin"), absolute((0pt, pin.y)), name: "inward", marks: [], loop_size: 0pt)
+assert(arclength(ng.route(ng.geometry([ring, inward]), "inward")) == 0pt)
+
+// A diameter crosses the far seam. A tangent only touches the occupied port.
+ring.transform = rotate(6deg)
+for pair in [[(0pt, -15pt), 20pt], [(15pt, 10pt), 15pt], [(15pt, -10pt), 16pt]] do
+    ends := [absolute(apply(ring.transform, pair[0])), ng.port(ring, "pin")]
+    for i in 0:1 do
+        lead := ng.Edge(ends[i], ends[1-i], name: "lead", marks: [], loop_size: 0pt)
+        assert(abs(arclength(ng.route(ng.geometry([ring, lead]), "lead"))-pair[1]) < 1e-6pt)
+    end
+end
+
+// The fixed port and the opposite crossing can each be a shared arc knot.
+for shape in [ng.Node(typ[], origin, name: "oval", shape: ng.Ellipse(), width: 30pt, height: 20pt),
+              ng.Node(typ[], origin, name: "custom", outline: circle((0pt, 0pt), 10pt), radius: 10pt)] do
+    shape.transform = ring.transform
+    shape.anchors = ring.anchors
+    ends := [absolute(apply(shape.transform, (0pt, -15pt))), ng.port(shape, "pin")]
+    for i in 0:1 do
+        lead := ng.Edge(ends[i], ends[1-i], name: "lead", marks: [], loop_size: 0pt)
+        assert(abs(arclength(ng.route(ng.geometry([shape, lead]), "lead"))-20pt) < 1e-6pt)
+    end
+end
+
+// A free endpoint can snap at a tangent anywhere on the segment. The
+// integer example has foot (13, 84) and tangent vector (-84, 13).
+for sample in [[ring, (-15pt, 10pt), (15pt, 10pt), 15pt],
+               [ring, (-10pt, 0pt), (20pt, 0pt), 30pt],
+               [ring, (-9.9999999999pt, 0pt), (20pt, 0pt), 10pt],
+               [ring, (-15pt, 10.0000000005pt), (15pt, 10.0000000005pt), 30pt],
+               [ring, (-15pt, 10.0000000005pt), (1000000pt, 10.0000000005pt), 1000015pt],
+               [ring, (-15pt, 9.9999999995pt), (15pt, 9.9999999995pt), (15+sqrt(100-9.9999999995*9.9999999995))*1pt],
+               [ng.Node(typ[], origin, name: "disk", shape: ng.Circle(), radius: 85pt), (97pt, 71pt), (-71pt, 97pt), 85pt]] do
+    ends := [absolute(sample[1]), ng.relative(origin, sample[2])]
+    for i in 0:1 do
+        lead := ng.Edge(ends[i], ends[1-i], name: "lead", marks: [], loop_size: 0pt)
+        assert(abs(arclength(ng.route(ng.geometry([sample[0], lead]), "lead"))-sample[3]) < 1e-6pt)
+    end
+end
+
+// A translation cannot alter a tangent at a port or on a free line.
+for center in [(300pt, 300pt), (1600pt, 1600pt)] do
+    for angle in [17deg, 60deg] do
+        disk := copy(ring)
+        disk.position = absolute(center)
+        disk.transform = rotate(angle)
+        fixed := [absolute(center+apply(disk.transform, (15pt, 10pt))), ng.port(disk, "pin")]
+        free := [absolute(center+(-15pt, 10pt)), ng.relative(disk.position, (15pt, 10pt))]
+        for ends in [fixed, free] do
+            lead := ng.Edge(ends[0], ends[1], name: "lead", marks: [], loop_size: 0pt)
+            g := ng.geometry([disk, lead])
+            linear := layout.linear_part(g.by_name["ring"].to_local)
+            assert(apply(linear, (0pt, 0pt)) == (0pt, 0pt))
+            assert(abs(arclength(ng.route(g, "lead"))-15pt) < 1e-6pt)
+        end
+    end
+end
+
+// Each arm of a concave node can supply a different contact on one segment.
+fork := path([(-5pt, -5pt), (25pt, -5pt), (25pt, 5pt), (15pt, 5pt),
+    (15pt, -2pt), (5pt, -2pt), (5pt, 5pt), (-5pt, 5pt)], true)
+fork_node := ng.Node(typ[], origin, name: "fork", width: 30pt, height: 10pt, outline: fork)
+arms := [fork_node, absolute((20pt, 0pt))]
+for i in 0:1 do
+    bridge := ng.Edge(arms[i], arms[1-i], name: "bridge", marks: [], loop_size: 0pt)
+    route := ng.route(ng.geometry([fork_node, bridge]), "bridge")
+    assert(near(point_at(route, i), (5pt, 0pt)) and near(point_at(route, 1-i), (15pt, 0pt)))
+end
+
+// Reparameterizing the local drawing cannot turn a visible gap into contact.
+for k in [1, 1e9] do
+    disk := ng.Node(typ[], origin, name: "disk", shape: ng.Circle(), radius: 10pt/k, transform: scale(k))
+    gap := ng.Edge(disk, ng.relative(origin, (10.5pt, 0pt)), name: "gap", marks: [], loop_size: 0pt)
+    assert(abs(arclength(ng.route(ng.geometry([disk, gap]), "gap"))-0.5pt) < 0.001pt)
+end
 
 // Render zero-length unmarked edge via `diagram` and verify it emits no geometry.
 zero_pic := ng.diagram([ng.Edge(absolute((0pt, 0pt)), absolute((0pt, 0pt)), loop_size: 0pt, snap: false, marks: [])])
