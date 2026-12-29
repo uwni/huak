@@ -14,6 +14,37 @@ const testing = @import("testing.zig");
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
+test "a failed status allocation leaves a register window unpublished" {
+    const t = std.testing;
+    var p = try testing.registerProgram(&.{.{
+        .name = "script",
+        .code = &.{.{ .op = .halt, .mode = .tagged }},
+        .frame_len = 1,
+        .parameters = &.{},
+        .result = .unit,
+        .local_types = &.{},
+    }}, &.{}, &.{}, &.{});
+    defer p.deinit();
+    var failing = t.FailingAllocator.init(t.allocator, .{ .resize_fail_index = 0 });
+    var vm = try Machine.init(failing.allocator(), &p, .{}, .{});
+    defer vm.deinit();
+    const file = &vm.registers;
+    file.values = try .initCapacity(vm.gpa, 1);
+    file.status = try .initCapacity(vm.gpa, 1);
+    _ = try file.reserve(&vm, &p.functions[0], 0, null);
+    file.put(0, .{ .int = 42 });
+    failing.fail_index = failing.alloc_index + 1;
+    try t.expectError(error.OutOfMemory, file.reserve(&vm, &p.functions[0], 0, null));
+    try t.expect(file.values.capacity > 1 and file.status.capacity == 1);
+    try t.expectEqual(1, file.values.items.len);
+    try t.expectEqual(1, file.status.items.len);
+    try t.expectEqual(.value, file.status.items[0]);
+    try t.expectEqual(42, file.values.items[0].int);
+    failing.fail_index = std.math.maxInt(usize);
+    try t.expectEqual(1, try file.reserve(&vm, &p.functions[0], 0, null));
+    try t.expectEqual(.empty, file.status.items[1]);
+}
+
 test "aggregate VM default mixed graphs clone cycles and aliases freshly per call" {
     var dict: types.Dict = .{};
     defer dict.entries.deinit(std.testing.allocator);

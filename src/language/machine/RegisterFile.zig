@@ -46,14 +46,21 @@ pub fn reserve(self: *RegisterFile, machine: *Machine, function: *const bc.Funct
     // Pending calls may also hold explicit variadic arguments until the
     // defaults finish. This count comes from the actual argument buffer.
     const end = std.math.add(usize, base, @max(function.frame_len, supplied)) catch return error.OutOfMemory;
-    if (end > std.math.maxInt(usize) / @sizeOf(Value)) return error.OutOfMemory;
-    try self.values.ensureTotalCapacity(machine.gpa, end);
-    try self.status.ensureTotalCapacity(machine.gpa, end);
+    if (end > @min(self.values.capacity, self.status.capacity)) try self.grow(machine.gpa, end);
     self.values.items.len = end;
     self.status.items.len = end;
     // Undefined slots can never be read, even on a reused frame.
     @memset(self.status.items[first..], .empty);
     return base;
+}
+
+// The two lists grow independently. If the second allocation fails, both
+// lengths still describe the caller and the next reservation can retry.
+fn grow(self: *RegisterFile, allocator: std.mem.Allocator, end: usize) Error!void {
+    @branchHint(.cold);
+    if (end > std.math.maxInt(usize) / @sizeOf(Value)) return error.OutOfMemory;
+    try self.values.ensureTotalCapacity(allocator, end);
+    try self.status.ensureTotalCapacity(allocator, end);
 }
 
 pub inline fn release(self: *RegisterFile, base: usize) void {

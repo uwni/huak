@@ -118,27 +118,44 @@ test "a transferred variadic tail cannot initialize callee temporaries" {
 }
 
 test "transferred calls reject nonfinite preloaded arguments at the call site" {
-    var program = try testing.testProgram(&.{
-        script(&.{ .{ .op = .load_global }, .{ .op = .call, .a = 1, .b = 1 }, .{ .op = .halt } }, 0),
+    var program = try testing.registerProgram(&.{
+        script(&.{
+            .{ .op = .constant, .mode = .tagged },
+            .{ .op = .constant, .mode = .tagged, .dst = 1 },
+            .{ .op = .load_global, .mode = .tagged, .dst = 2 },
+            .{ .op = .call, .mode = .tagged, .dst = 1, .a = 1, .b = 2, .address = .{ .transfer = true } },
+            halt,
+        }, 3),
         .{
-            .name = "id",
-            .parameters = &.{.number},
-            .local_types = &.{.number},
+            .name = "second",
+            .parameters = &.{ .number, .number },
+            .local_types = &.{ .number, .number },
+            .frame_len = 3,
             .result = .number,
-            .code = &.{ .{ .op = .load_local }, .{ .op = .return_value } },
+            .code = &.{.{ .op = .return_value, .mode = .tagged, .b = 1 }},
         },
-    }, &.{}, &.{"input"}, &.{.number});
+    }, &.{.{ .int = 5 }}, &.{"input"}, &.{.number});
     defer program.deinit();
-    try t.expect(program.functions[0].code[1].address.transfer);
-    for ([_]Value{ .{ .number = std.math.nan(f64) }, .{ .quantity = .{ .value = std.math.inf(f64), .dimension = .scalar } }, .omitted }) |invalid| {
+    const bad = [_]Value{ .{ .number = std.math.nan(f64) }, .{ .quantity = .{ .value = std.math.inf(f64), .dimension = .scalar } }, .omitted };
+    for (bad, [_][]const u8{
+        "arithmetic produced a non-finite value",
+        "arithmetic produced a non-finite quantity",
+        "expected number, received unit",
+    }) |invalid, expected| {
         var vm = try Machine.init(t.allocator, &program, .{}, .{});
         defer vm.deinit();
         vm.globals[0] = invalid;
         vm.initialized[0] = true;
         try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
-        try t.expectEqual(2, vm.steps);
+        try t.expectEqual(4, vm.steps);
+        try t.expectEqualStrings(expected, vm.failure.?.text());
+        try t.expectEqualDeep(Machine.Cursor{ .instruction = .{ .function = 0, .ip = 3 } }, vm.failure.?.site);
         try t.expectEqual(1, vm.failure.?.trace.len);
-        try t.expectEqual(1, vm.registers.values.items.len);
+        try t.expectEqual(3, vm.registers.values.items.len);
+        try t.expectEqual(3, vm.registers.status.items.len);
+        try t.expectEqual(5, vm.registers.values.items[0].int);
+        try t.expectEqual(.value, vm.registers.status.items[0]);
+        for (vm.registers.status.items[1..]) |s| try t.expectEqual(.empty, s);
     }
 }
 

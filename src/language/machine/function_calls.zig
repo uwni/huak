@@ -65,8 +65,8 @@ fn callNative(self: *Machine, id: builtin.Id, args: []const Value, destination: 
 }
 
 pub fn direct(self: *Machine, ins: bytecode.Instruction, base: usize, end: usize) Error!void {
-    const destination: Machine.Return = if (ins.address.transfer) .{ .transfer = end } else .{ .register = base };
-    try enter(self, ins.a, .{ .window = .{ .base = base, .count = ins.b } }, destination);
+    if (ins.address.transfer) return transferWindow(self, ins.a, base, ins.b, end);
+    return enter(self, ins.a, .{ .window = .{ .base = base, .count = ins.b } }, .{ .register = base });
 }
 
 pub fn indirect(self: *Machine, ins: bytecode.Instruction, base: usize, callee: Value) Error!?Value {
@@ -182,26 +182,43 @@ fn checkSignature(self: *Machine, f: *const bytecode.Function, count: usize) Err
     };
 }
 
-pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Return) Error!void {
+fn entry(self: *Machine, index: u32) Error!*const bytecode.Function {
     if (index >= self.program.functions.len) return self.fail("invalid bytecode function index", .{});
     try checkDepth(self);
-    const f = &self.program.functions[index];
+    return &self.program.functions[index];
+}
+
+fn transferWindow(self: *Machine, index: u32, base: usize, count: usize, end: usize) Error!void {
+    const f = try entry(self, index);
+    // Only a complete non-variadic window is already the parameter prefix
+    // checked by inspectSteps. Every actual value still needs binding.
+    const fixed = f.variadic == null and count == f.parameters.len;
+    if (!fixed or self.program_state != .verified) try checkSignature(self, f, count);
+    _ = try self.registers.reserve(self, f, count, base);
+    errdefer self.registers.restore(base, end);
+    const args = self.registers.values.items[base..][0..count];
+    const destination: Machine.Return = .{ .transfer = end };
+    if (!fixed) return bindPositional(self, f, index, base, destination, args);
+    for (f.parameters, args, base..) |expected, *arg, slot| {
+        try bindSupplied(self, slot, arg, expected, true, false);
+    }
+    return self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination });
+}
+
+pub fn enter(self: *Machine, index: u32, source: Args, destination: Machine.Return) Error!void {
+    @import("std").debug.assert(destination != .transfer);
+    const f = try entry(self, index);
     const count = source.values(self).len;
     try checkParameters(self, f, count);
-    const transfer = destination == .transfer;
-    const base = try self.registers.reserve(self, f, count, if (transfer) source.window.base else null);
-    errdefer if (transfer) self.registers.restore(base, destination.transfer) else self.registers.release(base);
-    const args = source.values(self);
-    // A complete, transferred fixed window is already the callee's
-    // parameter prefix.
-    if (transfer and f.variadic == null and count == f.parameters.len) {
-        for (f.parameters, args, 0..) |expected, *arg, i| {
-            try bindSupplied(self, base + i, arg, expected, true, false);
-        }
-        return self.frames.append(self.gpa, .{ .function = index, .base = base, .destination = destination });
-    }
+    const base = try self.registers.reserve(self, f, count, null);
+    errdefer self.registers.release(base);
+    return bindPositional(self, f, index, base, destination, source.values(self));
+}
+
+fn bindPositional(self: *Machine, f: *const bytecode.Function, index: u32, base: usize, destination: Machine.Return, args: []const Value) Error!void {
+    const count = args.len;
     if (count < f.fixedCount() and f.default_functions.len != 0) {
-        if (!transfer) {
+        if (destination != .transfer) {
             @memcpy(self.registers.values.items[base..][0..count], args);
             @memset(self.registers.status.items[base..][0..count], .value);
         }
@@ -270,6 +287,10 @@ fn bindArgument(self: *Machine, arg: Value, expected: types.Type, validated: boo
 
 inline fn bindSupplied(self: *Machine, slot: usize, arg: *const Value, expected: types.Type, in_place: bool, external: bool) Error!void {
     if (in_place and try validation.exactPrimitive(self, arg, expected, if (external) .finite else self.inputs)) return;
+    return storeArgument(self, slot, arg, expected, external);
+}
+
+fn storeArgument(self: *Machine, slot: usize, arg: *const Value, expected: types.Type, external: bool) Error!void {
     self.registers.put(slot, try bindArgument(self, arg.*, expected, external));
 }
 
