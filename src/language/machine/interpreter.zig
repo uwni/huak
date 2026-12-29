@@ -197,8 +197,11 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const args = try frame.inputs(ins.dst, count);
                             self.frames.items[index].ip = ip;
                             if (ins.op == .call) {
-                                if (try leaf.direct(self, ins, args, destination, base + function.frame_len) and ip < stop_ip) {
-                                    // The leaf kept this frame but spent part of its budget.
+                                const end = base + function.frame_len;
+                                // A self-call proves its target contains a call.
+                                if (ins.a == id or !try leaf.attempt(self, ins, args, destination, end)) {
+                                    try function_calls.direct(self, ins, destination, end);
+                                } else if (ip < stop_ip) {
                                     self.cursor.instruction.function = id;
                                     continue :block;
                                 }

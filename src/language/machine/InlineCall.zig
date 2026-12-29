@@ -1,6 +1,6 @@
 //! A single bounded expansion per dispatch invocation. The key names
 //! immutable code in this Program. Re-entry and workers have their own
-//! scratch. Cache failed eligibility too, especially for recursive calls.
+//! scratch. Cache failed eligibility too.
 const std = @import("std");
 const bc = @import("../bytecode.zig");
 const numeric = @import("../numeric.zig");
@@ -22,7 +22,7 @@ operations: [max_body]Operation = undefined,
 values: [slots]f64 = undefined,
 
 /// True when the entire call completed without leaving the caller's frame.
-pub fn direct(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, dst: usize, end: usize) Machine.Error!bool {
+pub fn attempt(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, dst: usize, end: usize) Machine.Error!bool {
     if (self.target != ins.a) {
         self.target = ins.a;
         self.cost = self.expand(vm, ins.a) orelse 0;
@@ -44,8 +44,6 @@ pub fn direct(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, d
             return true;
         }
     }
-    const destination: Machine.Return = if (ins.address.transfer) .{ .transfer = end } else .{ .register = dst };
-    try calls.enter(vm, ins.a, .{ .window = .{ .base = dst, .count = args.len } }, destination);
     return false;
 }
 

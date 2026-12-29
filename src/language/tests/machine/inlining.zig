@@ -33,7 +33,7 @@ test "a complete arithmetic expression runs without creating a frame" {
             vm.registers.put(call.dst, .{ .number = x });
             vm.registers.put(call.dst + 1, .{ .number = 2 });
             const args = vm.registers.values.items[call.dst..][0..2];
-            try t.expect(try plan.direct(&vm, call, args, call.dst, entry.frame_len));
+            try t.expect(try plan.attempt(&vm, call, args, call.dst, entry.frame_len));
             try t.expectEqual(1, vm.frames.items.len);
             try t.expectEqual(i * f.firstStep(f.code.len), vm.steps);
             try t.expectEqual((x - 2) * (x + 2) + 0.5, vm.registers.values.items[call.dst].number);

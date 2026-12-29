@@ -64,6 +64,11 @@ fn callNative(self: *Machine, id: builtin.Id, args: []const Value, destination: 
     return builtin_calls.callBuiltin(self, id, args);
 }
 
+pub fn direct(self: *Machine, ins: bytecode.Instruction, base: usize, end: usize) Error!void {
+    const destination: Machine.Return = if (ins.address.transfer) .{ .transfer = end } else .{ .register = base };
+    try enter(self, ins.a, .{ .window = .{ .base = base, .count = ins.b } }, destination);
+}
+
 pub fn indirect(self: *Machine, ins: bytecode.Instruction, base: usize, callee: Value) Error!?Value {
     const args: Args = .{ .window = .{ .base = base + 1, .count = ins.b } };
     const destination: Machine.Return = .{ .register = base };
