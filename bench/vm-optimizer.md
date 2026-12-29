@@ -38,11 +38,13 @@ instruction. The same scratch then holds the final indices of surviving PCs.
 Backward edges, including self-jumps, retain their charge.
 
 The [register proof](../src/language/registers.zig) records entry heights
-and block boundaries in one allocation per function. An instruction enters
-the worklist once. Its unused destination in a private copy links pending
-PCs until assignment. The task planner borrows these columns before the
-compiler releases them. The opcode descriptions also generate specialized
-operand counts for variable-width windows and fixed cases.
+and block boundaries in one allocation per function. Each reachable PC
+enters the worklist once. At `d940464`, a private copy of the instructions
+linked pending PCs through unused destinations. The current layout uses
+the `position` column for these links, then reuses it for relocation.
+The task planner borrows the heights and boundaries before the compiler
+releases them. Opcode descriptions supply operand counts for both fixed
+and variable-width windows.
 
 The table uses the [counting allocator](support/Counter.zig) for one
 optimized compilation of each standard input. Bytes include allocator
@@ -81,12 +83,13 @@ added two requests on nine workloads and increased the matrix peak to
 
 For `a + (b * c)`, the multiplication can leave `a` in its local slot if
 its numeric mode excludes host calls. The read of `a` still checks
-initialization and pays its tick before either inner operand. Each pending
-local read points back to its predecessor in the expression, using the
-unused `b` field restored before publication. Reads are pushed and popped
-at most once. A block boundary, assignment, tagged operator or possible
-callback discards the proof. A call, list constructor or other contiguous
-window always gets private staging space, even for one argument. A local
+initialization and pays its tick before either inner operand. At `d940464`,
+pending reads formed a chain through the unused `b` field. The current
+analysis records each slot's defining PC in `defs` and uses `first` to
+bound the slots eligible for forwarding. A block boundary, assignment,
+tagged operator or possible callback discards the proof. A call, list
+constructor or other contiguous window always gets private staging space,
+even for one argument. A local
 can refer to a mutable aggregate. Forwarding its slot gives no permission to
 reuse a field, an element or an operation on that aggregate.
 
@@ -116,17 +119,20 @@ whole straight-line function in the caller. The expression can contain
 up to eight body instructions plus a return. Each operand resolves to an
 argument, a literal or a previous result. Copies become references to the
 same immutable value. Sixteen f64 slots bound the combined input, literal
-and result storage. One dispatch invocation holds one expansion keyed by
-function ID, including a failed eligibility decision. Changing targets
-replaces it. Reentrant interpreters and workers use independent storage.
-This adds no allocation to the program or VM heap.
+and result storage. Each interpreter invocation caches the expansion or
+failed eligibility check for the last function ID it tried to inline.
+A direct self-call proves the function contains a call, so it skips the
+attempt and leaves the cache intact. Reentrant interpreters and workers
+use independent storage. This adds no allocation to the program or VM heap.
 
 Only verified programs with complete fixed arguments, float parameters,
 a float result and checked register accesses qualify. The call still
 checks depth. Each argument must have a finite f64 payload. The expression
 uses the same scalar arithmetic in the original order, including separate
 rounding and finite checks. The return still clears any transferred suffix.
-Control resumes through the regular task and budget checks.
+If the next PC precedes the current scheduling boundary, the caller
+rechecks its remaining budget up to that same boundary. At the boundary
+it returns to regular dispatch.
 
 A partial budget, conversion, unsupported instruction or arithmetic failure
 leaves the caller unchanged and takes the [ordinary call path](vm-calls.md).

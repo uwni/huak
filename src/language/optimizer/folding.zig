@@ -108,7 +108,6 @@ pub fn fold(allocator: Allocator, code: []Instruction, locations: []bc.Location,
         if (instruction.op == .jump and instruction.a == index + 1) continue;
         rewritten.append(instruction, origin);
     }
-    old_to_new[code.len] = rewritten.items.len;
     if (rewritten.items.len != code.len) for (rewritten.items) |*instruction| if (instruction.op.info().flow.hasTarget()) {
         instruction.a = std.math.cast(u32, old_to_new[instruction.a]) orelse return error.BytecodeCapacity;
     };

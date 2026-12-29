@@ -306,15 +306,22 @@ test "pruning exposes another folding round before pipeline convergence" {
     try std.testing.expectEqualDeep(output, again);
 }
 
-test "a duplicated literal retains both writes without another pool lookup" {
+test "a duplicated literal keeps its original slot for both writes without indexing the pool" {
     const t = std.testing;
-    var pool = try @import("testing.zig").pool(t.allocator, &.{.{ .int = 5 }});
+    var pool = try @import("testing.zig").pool(t.allocator, &.{ .{ .int = 5 }, .{ .int = 5 } });
     defer pool.deinit(t.allocator);
-    const code = [_]Instruction{ .{ .op = .constant }, .{ .op = .duplicate }, .{ .op = .store_global }, .{ .op = .store_global, .a = 1 }, .{ .op = .halt } };
-    const result = try optimize(t.allocator, &code, &pool, .{ .global_types = &.{ .int, .int } });
+    var index = @import("../../optimizer.zig").PoolIndex.init(t.allocator);
+    defer index.deinit();
+    const code = [_]Instruction{
+        .{ .op = .constant, .a = 1 },       .{ .op = .duplicate },
+        .{ .op = .store_global, .dst = 1 }, .{ .op = .store_global, .a = 1 },
+        .{ .op = .halt },
+    };
+    const result = try optimize(t.allocator, &code, &pool, .{ .global_types = &.{ .int, .int }, .pool_index = &index });
     defer t.allocator.free(result);
-    try t.expectEqual(code.len, result.len);
-    try t.expectEqualDeep(Instruction{ .op = .constant, .dst = 1 }, result[1]);
-    try t.expectEqualDeep(code[2..], result[2..]);
-    try t.expectEqual(1, pool.items.len);
+    var expected = code;
+    expected[1] = .{ .op = .constant, .dst = 1, .a = 1 };
+    try t.expectEqualDeep(expected[0..], result);
+    try t.expectEqual(2, pool.items.len);
+    try t.expectEqual(0, index.indexed_count);
 }

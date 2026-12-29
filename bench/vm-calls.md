@@ -101,16 +101,19 @@ value or host callback must always resolve to a valid ID and meet its
 actual arity, even after successful program validation. The
 [adapter table](../src/language/machine/builtin_calls.zig) is generated
 by Zig from [the signatures](../src/language/builtin.zig) and shared by
-all machines. An entry with required, fixed scalar inputs and a scalar
-result has a fixed-size argument buffer. For each integer or number
-input the adapter knows the permitted conversion from the registry.
-Quantities can also represent dimensionless values. Their dimension
-still participates in type checking and conversion. The general path
+all machines. A fixed signature with a single required `any` parameter
+uses `unaryAny`, which validates the input and passes the original slice
+without a conversion buffer. For a fixed, nonempty parameter list of
+required scalars and a scalar result, the adapter uses a fixed-size
+argument buffer. The registry specifies the permitted conversion for
+each integer or number input. Even a dimensionless quantity carries
+dimension information for type checking and conversion. The general path
 borrows the original argument slice until it needs a converted copy.
-Omitted optional operands keep their distinct tag.
+Omitted optional operands keep their distinct tag. A host callback
+checks arity and sends its validated inputs directly to `adapt`.
 
-Both paths invoke the same language primitives and the installed
-`Host.vtable.callBuiltin`. They preserve the host's error message,
+All three adapters try the language primitives first and delegate other
+calls to `Host.vtable.callBuiltin`. They preserve the host's error message,
 result type checks, finite payload checks and external graph validation.
 The production [math implementation](../src/language/runtime/math.zig)
 remains in the runtime. The pure VM has no direct dependency on it.
