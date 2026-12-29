@@ -171,6 +171,8 @@ test "conversion of a dimensionless host quantity uses the established points an
 
 test "typed instructions and tagged equivalents fail at the same event for every budget prefix" {
     const cases = [_]struct { source: []const u8, message: []const u8 }{
+        .{ .source = "param n:int=9223372036854775807; if n>0 then x:=n; y:=x-1; z:=y+2 end", .message = "integer overflow" },
+        .{ .source = "param v:float=0.5; if v>0.0 then x:=v; y:=x-x; z:=x/y end", .message = "division by zero" },
         .{ .source = "param n:int=9223372036854775807; a:=n==1; b:float:=n; broken:=n+1", .message = "integer overflow" },
         .{ .source = "param n:int=-9223372036854775808; a:=n%(-1); broken:=-n", .message = "integer overflow" },
         .{ .source = "param x:float=1e308; a:=x!=0.0; broken:=2*x", .message = "arithmetic produced a non-finite value" },

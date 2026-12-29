@@ -55,7 +55,7 @@ pub fn run(ctx: *h.Harness) !void {
     const missing_typesetter = try ctx.invoke(&.{ "check", embedded, "--libtypst", missing_library }, false);
     try h.contains(missing_typesetter.stderr, "cannot load libtypst");
     const bytecode = try ctx.command("disassemble", arithmetic, &.{}, true);
-    for ([_][]const u8{ "fn ", "call", "jump", "return_value", "registers (", "r1 <- r1, r0", "  ; 7:" }) |word| try h.contains(bytecode.stdout, word);
+    for ([_][]const u8{ "fn ", "call", "jump", "return_value", "registers (", "int r1 <- k", ", local r0  ; constant=7:12 load_local=7:16 multiply=7:12", "r1  ; 7:5" }) |word| try h.contains(bytecode.stdout, word);
     const invalid = [_]struct { args: []const []const u8, message: []const u8 }{
         .{ .args = &.{ "--param", "count=bad", "--font", "missing.ttf" }, .message = "must be int" },
         .{ .args = &.{ "--param", "scale=nan" }, .message = "must be finite" },

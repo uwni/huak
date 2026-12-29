@@ -3,6 +3,7 @@
 const std = @import("std");
 const l = @import("huak").language;
 const Loop = @This();
+const Id = @FieldType(@FieldType(l.bytecode.Export, "target"), "builtin");
 
 pub const Counts = struct {
     dispatches: u64 = 0,
@@ -58,7 +59,6 @@ pub const target_count = std.enums.values(Target).len;
 
 /// Both unary calls in the frozen sum execute normally on the last trip.
 fn checkTrig(pcs: anytype, n: usize) !void {
-    const Id = @FieldType(@FieldType(l.bytecode.Export, "target"), "builtin");
     const expected = [_]Id{ .sin, .cos };
     var calls: usize = 0;
     for (pcs) |row| {
@@ -253,4 +253,107 @@ test "a single long trip cannot hide behind a low average or few dispatches" {
     try t.expect(loop.passed());
     loop.normal.record(.{ .dispatches = 5, .instructions = 7, .vm_steps = 21 });
     try t.expect(!loop.passed());
+}
+
+test "real reductions respect replacement builtins, budget and domain errors" {
+    const t = std.testing;
+    const Machine = l.Machine;
+    const Value = l.types.Value;
+    const compiler = l.compiler;
+    const Calls = struct {
+        code: []const l.bytecode.Instruction,
+        skipped: usize = 0,
+
+        fn visit(ptr: *anyopaque, _: u32, pc: usize, kind: Machine.InstructionProbe.Kind, _: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            if (kind == .absorbed and self.code[pc].op == .call_builtin) self.skipped += 1;
+        }
+
+        fn attach(self: *@This(), vm: *Machine) void {
+            vm.instruction_probe = .{ .ptr = self, .vtable = &.{ .visit = @This().visit } };
+        }
+    };
+    const Override = struct {
+        fn call(_: ?*anyopaque, _: std.mem.Allocator, _: Id, _: []const Value, _: ?*Machine) anyerror!Value {
+            return .{ .number = 1 };
+        }
+    };
+    var library: @import("libtypst").Library = undefined;
+    const valid = [_][]const u8{
+        "math.sin(x)*math.cos(x)*math.cos(0.25)",
+        "math.sqrt(x)",
+        "math.abs(x-0.75)",
+        "math.log(x)",
+        "math.log10(x)",
+        "math.floor(x-0.5)",
+        "math.ceil(x-0.5)",
+        "math.round(x-0.5)",
+    };
+    const invalid = [_][]const u8{
+        "math.sqrt(0.95-x)",
+        "math.sqrt((x-0.4)*(x-0.6))",
+        "math.log(1.0-x)",
+        "math.log(0.5-x)",
+        "math.log10(1.0-x)",
+        "math.log10(0.5-x)",
+    };
+    for (valid ++ invalid, 0..) |term, i| {
+        var runtime = try l.Runtime.init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        const host = runtime.host();
+        var plain = host.vtable.*;
+        plain.allowsUnaryReduction = null;
+        var replaced = host.vtable.*;
+        replaced.callBuiltin = Override.call;
+        const text = try t.allocator.print("s:=0.0\nfor j in 1:17 do\n x:=j/17\n s=s+({s})\nend\nresult:=s\n", .{term});
+        defer t.allocator.free(text);
+        var diagnostic: ?compiler.Diagnostic = null;
+        var p = try compiler.compile(t.allocator, text, "unary.huak", .{}, &diagnostic);
+        defer p.deinit();
+        const code = p.functions[p.entry].code;
+        var calls: usize = 0;
+        for (code) |ins| if (ins.op == .call_builtin) {
+            calls += 1;
+        };
+        try t.expect(calls > 0);
+        var custom = try Machine.init(t.allocator, &p, .{ .ptr = host.ptr, .vtable = &replaced }, .{});
+        defer custom.deinit();
+        _ = try custom.execute(&.{});
+        try t.expectEqual(17.0, custom.getGlobal("s").?.number);
+        for ([_]u64{ 100, 1000 }) |limit| {
+            var a = try Machine.init(t.allocator, &p, host, .{ .instructions = limit });
+            defer a.deinit();
+            var b = try Machine.init(t.allocator, &p, .{ .ptr = host.ptr, .vtable = &plain }, .{ .instructions = limit });
+            defer b.deinit();
+            var fast: Calls = .{ .code = code };
+            var normal: Calls = .{ .code = code };
+            fast.attach(&a);
+            normal.attach(&b);
+            if (i < valid.len and limit == 1000) {
+                _ = try a.execute(&.{});
+                _ = try b.execute(&.{});
+                try t.expectEqual(16 * calls, fast.skipped);
+            } else {
+                try t.expectError(error.RuntimeFailed, a.execute(&.{}));
+                try t.expectError(error.RuntimeFailed, b.execute(&.{}));
+                try t.expectEqual(0, fast.skipped);
+                try t.expectEqualDeep(b.cursor, a.cursor);
+                try t.expectEqualDeep(b.failure.?.trace, a.failure.?.trace);
+                try t.expectEqualStrings(b.failure.?.text(), a.failure.?.text());
+            }
+            try t.expectEqual(0, normal.skipped);
+            try t.expectEqual(b.steps, a.steps);
+            const expected: u64 = @bitCast(b.getGlobal("s").?.number);
+            const actual: u64 = @bitCast(a.getGlobal("s").?.number);
+            try t.expectEqual(expected, actual);
+        }
+        if (i == 0) {
+            var outputs = try runtime.takeOutputs(&.{});
+            defer outputs.deinit();
+            var closed = try Machine.init(t.allocator, &p, host, .{});
+            defer closed.deinit();
+            try t.expectError(error.RuntimeFailed, closed.execute(&.{}));
+            try t.expectEqual(0.0, closed.getGlobal("s").?.number);
+        }
+    }
 }

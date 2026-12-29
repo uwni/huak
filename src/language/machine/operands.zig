@@ -63,5 +63,5 @@ inline fn assign(frame: View, function: *const bc.Function, dst: u32, mode: I.Mo
     frame.put(dst, if (mode.narrowsLocal(slot))
         try validation.bind(frame.machine, value, .number)
     else
-        try @call(.always_inline, validation.assign, .{ frame.machine, mode, value, slot }));
+        try validation.assign(frame.machine, mode, value, slot));
 }

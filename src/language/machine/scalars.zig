@@ -12,7 +12,7 @@ const I = bc.Instruction;
 const Value = bc.Value;
 const Error = Machine.Error;
 
-fn accepts(comptime input: I.Scalar, value: *const Value) bool {
+inline fn accepts(input: I.Scalar, value: *const Value) bool {
     return switch (input) {
         .int => value.* == .int,
         .number => value.* == .number,
@@ -41,10 +41,58 @@ pub const Power = struct {
     }
 };
 
+/// Registers and verified constants can be inspected without changing VM state.
+inline fn resident(frame: View, source: I.Source, index: u32) ?*const Value {
+    const end = switch (source) {
+        .constant => return if (index < frame.machine.program.constants.len) &frame.machine.program.constants[index] else null,
+        .register => frame.values.len,
+        .local => frame.locals,
+        else => return null,
+    };
+    if (index >= end or frame.status[index] != .value) return null;
+    return &frame.values[index];
+}
+
+/// Within a funded window, commit pure arithmetic as a single write.
+/// A failed check leaves all events for ordinary dispatch, including diagnostics.
+inline fn tryArithmetic(frame: View, function: *const bc.Function, ins: I) bool {
+    const tags = ins.mode.inputs() orelse return false;
+    switch (ins.op) {
+        .add, .subtract, .multiply, .divide => {},
+        else => return false,
+    }
+    const addr = ins.address;
+    const x = resident(frame, addr.left, ins.a) orelse return false;
+    const y = resident(frame, addr.right, ins.b) orelse return false;
+    const value = switch (ins.mode) {
+        .int => if (x.* == .int and y.* == .int)
+            numeric.arithmeticFinite(ins.op, null, x.int, y.int) catch return false
+        else
+            return false,
+        .float, .number, .float_number, .number_float => if (x.* == .number and y.* == .number)
+            numeric.arithmeticFinite(ins.op, null, x.number, y.number) catch return false
+        else
+            return false,
+        else => if (accepts(tags[0], x) and accepts(tags[1], y))
+            arithmetic(frame.machine, function, ins, bc.types.asQuantity(x.*) catch unreachable, bc.types.asQuantity(y.*) catch unreachable) catch return false
+        else
+            return false,
+    };
+    switch (addr.bind) {
+        .none => if (ins.dst < frame.locals or ins.dst >= frame.values.len) return false,
+        .tagged => if (ins.dst >= frame.locals or !(validation.exactPrimitive(frame.machine, &value, function.local_types[ins.dst], .finite) catch unreachable)) return false,
+        else => return false,
+    }
+    frame.machine.steps += addr.steps() - 1;
+    frame.put(ins.dst, value);
+    return true;
+}
+
 /// True only for a taken comparison branch. Its result has no frame slot.
 pub inline fn execute(frame: View, function: *const bc.Function, ins: I, power: *Power, last: bool) Error!bool {
     @setEvalBranchQuota(4000);
     const vm = frame.machine;
+    if (!last and vm.inputs == .finite and vm.program_state == .verified and tryArithmetic(frame, function, ins)) return false;
     const info = ins.op.info();
     const binary = info.inputs == .ab;
     // Direct leaf events precede the operation, including its register and
@@ -124,9 +172,14 @@ fn evaluate(vm: *Machine, function: *const bc.Function, ins: I, a: anytype, b: a
     }
     if (@TypeOf(a) != bc.types.units.Quantity and op == .power)
         return power.compute(vm, bc.types.scalarQuantity(a).value, bc.types.scalarQuantity(b).value);
+    return arithmetic(vm, function, ins, a, b) catch |err| failures.numericFailure(vm, err);
+}
+
+inline fn arithmetic(vm: *Machine, function: *const bc.Function, ins: I, a: anytype, b: anytype) !Value {
+    const op = ins.op;
     const known = if (@TypeOf(a) == bc.types.units.Quantity and vm.program_state == .verified) unit: {
         const plan = function.unitPlan(vm.cursor.instruction.ip) orelse break :unit null;
         break :unit plan.match(op, a, b);
     } else null;
-    return numeric.arithmeticFinite(op, known, a, b) catch |err| failures.numericFailure(vm, err);
+    return numeric.arithmeticFinite(op, known, a, b);
 }

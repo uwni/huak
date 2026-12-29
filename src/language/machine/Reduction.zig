@@ -22,6 +22,12 @@ const Node = union(enum) {
     unary: struct { op: bc.types.units.Unary, arg: u8 },
     binary: struct { op: bc.Op, lhs: u8, rhs: u8 },
 
+    noinline fn applyUnary(op: bc.types.units.Unary, input: Vector) ?Vector {
+        var args: [lanes]f64 = input;
+        for (&args) |*x| x.* = op.applyFinite(x.*) catch return null;
+        return args;
+    }
+
     fn value(node: Node, values: []const Vector, offset: usize) ?Vector {
         @setFloatMode(.strict);
         var v: Vector = undefined;
@@ -33,11 +39,7 @@ const Node = union(enum) {
             .load => |col| {
                 inline for (0..lanes) |i| v[i] = col.data[col.first +% col.step *% (offset + i)];
             },
-            .unary => |u| {
-                var args: [lanes]f64 = values[u.arg];
-                for (&args) |*x| x.* = u.op.applyFinite(x.*) catch return null;
-                return args;
-            },
+            .unary => |u| return applyUnary(u.op, values[u.arg]),
             .binary => |b| {
                 const x = values[b.lhs];
                 const y = values[b.rhs];
