@@ -68,9 +68,11 @@ pub const GlobalAccess = enum {
 pub const VTable = struct {
     globals: GlobalAccess = .direct,
     /// A pure query about the current callback and host state. For every
-    /// finite number and builtin.unary operation where applyFinite succeeds,
-    /// true promises the same rounded number, no error and no observable
-    /// effects from omitting the call before the last ordinary trip.
+    /// builtin.unary operation where applyFinite succeeds on a finite
+    /// number, true promises that ordinary argument adaptation (including
+    /// conversion to radians) and the call return the identical rounded
+    /// number without error. Omitting calls before the last ordinary trip
+    /// must have no observable effect.
     allowsUnaryReduction: ?*const fn (Host) bool = null,
     /// Arguments are borrowed until the first reentrant call. A host that
     /// invokes a script function must copy the values it still needs first.

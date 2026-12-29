@@ -90,11 +90,25 @@ test "real reductions respect replacement builtins, budget and domain errors" {
         }
     };
     var library: @import("libtypst").Library = undefined;
-    for ([_][]const u8{
+    const valid = [_][]const u8{
         "math.sin(x)*math.cos(x)*math.cos(0.25)",
+        "math.sqrt(x)",
+        "math.abs(x-0.75)",
+        "math.log(x)",
+        "math.log10(x)",
+        "math.floor(x-0.5)",
+        "math.ceil(x-0.5)",
+        "math.round(x-0.5)",
+    };
+    const invalid = [_][]const u8{
         "math.sqrt(0.95-x)",
         "math.sqrt((x-0.4)*(x-0.6))",
-    }, 0..) |term, i| {
+        "math.log(1.0-x)",
+        "math.log(0.5-x)",
+        "math.log10(1.0-x)",
+        "math.log10(0.5-x)",
+    };
+    for (valid ++ invalid, 0..) |term, i| {
         var runtime = try @import("../Runtime.zig").init(t.allocator, t.allocator, &library, .{});
         defer runtime.deinit();
         const host = runtime.host();
@@ -116,17 +130,20 @@ test "real reductions respect replacement builtins, budget and domain errors" {
             defer a.deinit();
             var b = try Machine.init(t.allocator, &p, .{ .ptr = host.ptr, .vtable = &plain }, .{ .instructions = limit });
             defer b.deinit();
-            if (i == 0 and limit == 1000) {
+            if (i < valid.len and limit == 1000) {
                 _ = try a.execute(&.{});
                 _ = try b.execute(&.{});
             } else {
                 try t.expectError(error.RuntimeFailed, a.execute(&.{}));
                 try t.expectError(error.RuntimeFailed, b.execute(&.{}));
                 try t.expectEqualDeep(b.cursor, a.cursor);
+                try t.expectEqualDeep(b.failure.?.trace, a.failure.?.trace);
                 try t.expectEqualStrings(b.failure.?.text(), a.failure.?.text());
             }
             try t.expectEqual(b.steps, a.steps);
-            try t.expectEqual(b.getGlobal("s").?.number, a.getGlobal("s").?.number);
+            const expected: u64 = @bitCast(b.getGlobal("s").?.number);
+            const actual: u64 = @bitCast(a.getGlobal("s").?.number);
+            try t.expectEqual(expected, actual);
         }
         if (i == 0) {
             var outputs = try runtime.takeOutputs(&.{});

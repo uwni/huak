@@ -57,14 +57,18 @@ const goals = std.EnumArray(Target, ?Goal).init(.{
 pub const target_count = std.enums.values(Target).len;
 
 /// Both unary calls in the frozen sum execute normally on the last trip.
-pub fn checkTrig(pcs: anytype, n: usize) !void {
+fn checkTrig(pcs: anytype, n: usize) !void {
+    const Id = @FieldType(@FieldType(l.bytecode.Export, "target"), "builtin");
+    const expected = [_]Id{ .sin, .cos };
     var calls: usize = 0;
     for (pcs) |row| {
         if (row.op != .call_builtin) continue;
-        if (row.work.dispatches != 1 or row.work.absorbed != n - 1) return error.MissingReductionOrTail;
+        if (calls == expected.len or row.a != @backingInt(expected[calls])) return error.UnexpectedBuiltin;
+        if (row.work.dispatches != 1 or row.work.instructions != 1 or row.work.absorbed != n - 1)
+            return error.MissingReductionOrTail;
         calls += 1;
     }
-    if (calls != 2) return error.MissingBuiltin;
+    if (calls != expected.len) return error.MissingBuiltin;
 }
 
 target: Target,
@@ -141,7 +145,7 @@ pub fn visit(self: *Loop, pc: usize, next: ?usize, work: Counts) !void {
 }
 
 /// Called only after the independent scalar and per-cell result checks.
-pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
+pub fn verify(self: Loop, n: usize, vm: *const l.Machine, pcs: anytype) !void {
     if (self.current.instructions + self.current.absorbed != 0) return error.IncompleteTrip;
     var capped: u64 = 0;
     var escaped: u64 = 0;
@@ -159,6 +163,7 @@ pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
     };
     if (normal == 0 or normal != self.normal.count or escaped != self.escaped.count or capped != self.capped.count)
         return error.WrongTripCount;
+    if (self.target == .trig) try checkTrig(pcs, n);
 }
 
 pub fn passed(self: Loop) bool {

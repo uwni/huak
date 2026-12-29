@@ -131,7 +131,7 @@ const Profile = struct {
             for (function.pcs) |row| total.add(row.work);
         }
         if (total.dispatches == 0 or total.vm_steps != vm.steps) return error.BadProfile;
-        if (self.loop) |loop| try loop.verify(n, vm);
+        if (self.loop) |loop| try loop.verify(n, vm, self.functions[self.program.entry].pcs);
         return total;
     }
 };
@@ -152,7 +152,6 @@ fn run(a: std.mem.Allocator, lib: *typst.Library, case: cases.Case, writer: *std
     _ = try vm.execute(&.{});
     const n = try case.verify(&vm);
     const total = try profile.finish(&vm, n);
-    if (std.mem.eql(u8, case.name, "trig")) try Loop.checkTrig(profile.functions[program.entry].pcs, n);
     const Sha256 = std.crypto.hash.sha2.Sha256;
     var digest: [Sha256.digest_length]u8 = undefined;
     Sha256.hash(case.source, &digest, .{});
