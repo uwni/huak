@@ -3,7 +3,7 @@
 import assertions.assert
 import geometry.point_at
 import object.{bounds, fill, outlines}
-import math.norm
+import math.{norm, sqrt}
 import transform.{apply, compose, inverse, matrix, scale, transformed, translate}
 import "../../nodegraph.huak" as ng
 import "../../nodegraph.huak".{Anchor, Node, Enclosure, Edge, absolute, grid, port}
@@ -61,6 +61,48 @@ n.position = grid(0, 0)
 g = ng.geometry([n])
 near((g.cells[0][0].width, g.cells[1][0].width), (90pt, 40pt))
 near(ng.anchor(g, "n"), (49pt, -27pt))
+
+// Two-point orientation participates in both cell dimensions. The first
+// column needs 100pt, leaving 24pt between the two transformed outlines.
+tall := Node(typ[], grid(0, 0), name: "tall", width: 10pt, height: 100pt,
+    orient: [absolute((0pt, 0pt)), absolute((0pt, 1pt))])
+other := Node(typ[], grid(1, 0), name: "other", width: 10pt, height: 100pt)
+pair := ng.geometry([tall, other])
+near(ng.anchor(pair, "other")-ng.anchor(pair, "tall"), (79pt, 0pt))
+pair = ng.geometry([tall], axes: [(0, 1), (1, 0)])
+near((pair.cells[0][0].width, pair.cells[1][0].width), (10pt, 100pt))
+
+// The orientation can depend on grid coordinates through forward references.
+tall.transform = scale(2, 1)
+tall.orient = [ng.named("lo"), ng.named("hi")]
+pair = ng.geometry([tall, ng.junction(grid(1, 0), name: "lo"), ng.junction(grid(1, 1), name: "hi")])
+near((pair.cells[0][0].width, pair.cells[1][0].width), (100pt, 20pt))
+
+// The 10pt trial diameter puts the center on the absolute endpoint.
+// At the fitted width the two points define a horizontal direction.
+aim := Node(typ[], grid(0, 0), name: "aim", width: 6pt, height: 8pt,
+    orient: [grid(0, 0), absolute((5pt, -5pt))])
+near(ng.anchor(ng.geometry([aim], cell_size: (0pt, 10pt)), "aim"), (3pt, -5pt))
+
+fn check_fit(layout:any, name:string)
+    extent := bounds(layout.by_name[name].outline)
+    assert(layout.cells[0][0].width >= extent[1].x-extent[0].x-1e-8pt)
+    assert(layout.cells[1][0].width >= extent[1].y-extent[0].y-1e-8pt)
+end
+pair = ng.geometry([aim])
+assert(norm(ng.anchor(pair, "aim")-(5pt, -5pt)) > 0pt)
+check_fit(pair, "aim")
+
+// Here the diagonal is set by the very cells being measured. Both
+// projections must equal the span at 45 degrees, even at zero spacing.
+span := 101pt/sqrt(2)
+for size in [(1pt, 100pt), (100pt, 1pt)] do
+    diagonal := Node(typ[], grid(0, 0), name: "diagonal", width: size.x, height: size.y, orient: [grid(0, 0), grid(1, 1)])
+    pair = ng.geometry([diagonal], spacing: (0pt, 0pt))
+    near((pair.cells[0][0].width, pair.cells[1][0].width), (span, span))
+    pair = ng.geometry([diagonal], spacing: (2pt, 15pt))
+    check_fit(pair, "diagonal")
+end
 
 // Repeating the same connection in local and world coordinates must give
 // the same defocused aim and intersection with the snapping outline.

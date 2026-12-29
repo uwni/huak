@@ -2,7 +2,7 @@
 // paint order; unknown names and dependency cycles are errors, never (0,0).
 import math.{abs, atan2, ceil, dot, floor, lerp, max, min, norm, sqrt, unit}
 import geometry.{intersections, offset, point_at, rectangle, sample_path}; import object.{bounds}
-import transform.{apply, compose, inverse, rotate, transformed, translate}
+import transform.{apply, compose, inverse, matrix, rotate, transformed, translate}
 import assertions.assert
 import "model.huak" as model
 import "shapes.huak" as shapes
@@ -101,31 +101,28 @@ fn local_outline(item:any, size:vec2) -> path
     custom ?? shapes.shape_outline(item.shape, (0pt, 0pt), size, item.corner_radius)
 end
 
-fn node_span(item:any, direction:vec2) -> length
-    size := node_size(item)
-    projection := compose(item.transform, rotate(-atan2(direction.y, direction.x)))
-    frame_box := bounds(transformed(rectangle(-size/2, size.x, size.y), projection))
-    shape_box := bounds(transformed(local_outline(item, size), projection))
-    assert(len(shape_box) == 2, "node outline must be nonempty")
-    max(frame_box[1].x, shape_box[1].x)-min(frame_box[0].x, shape_box[0].x)
+struct Occupant(position:vec2, span:vec2)
+    name:string = ""
+    diameter:length = 0pt
 end
 
-fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:vec2) -> list
-    points := []
-    for i in 0:len(items)-1 do
-        item:any := items[i]
-        if item.kind == "node" then
-            points += grid_points(item.position)
-            points += [p for o in item.orient for p in grid_points(o)]
-        end
-        if item.kind == "edge" then
-            e:model.Edge := item
-            points += grid_points(e.first)
-            points += grid_points(e.last)
-            points += [p for v in e.via for p in grid_points(v)]
-        end
-    end
-    if len(points) == 0 then points += (0, 0) end
+// Only grow the axis that overflowed. Each correction at least halves
+// the remaining distance to the rotation bound, even for grazing turns.
+fn fit_axis(previous:length, needed:length, diameter:length) -> length
+    if needed <= previous+1e-9pt then return previous end
+    max(needed, previous+(diameter-previous)/2)
+end
+
+fn spans(size:vec2, outline:path, placement:transform, projection:transform) -> vec2
+    local := compose(placement, translate(-apply(placement, (0pt, 0pt))))
+    frame := compose(local, projection)
+    a := bounds(transformed(rectangle(-size/2, size.x, size.y), frame))
+    b := bounds(transformed(outline, frame))
+    assert(len(b) == 2, "node outline must be nonempty")
+    (max(a[1].x, b[1].x)-min(a[0].x, b[0].x), max(a[1].y, b[1].y)-min(a[0].y, b[0].y))
+end
+
+fn axis_cells(points:list, occupants:list, axis:int, spacing:length, minimum:length) -> list
     low := int(floor(axis_value(points[0], axis)))
     high := int(ceil(axis_value(points[0], axis)))
     for i in 1:len(points)-1 do
@@ -134,23 +131,17 @@ fn axis_cells(items:list, axis:int, spacing:length, minimum:length, direction:ve
     end
     assert(high-low <= 4096, "elastic grid exceeds 4096 cells per axis")
     result := [AxisCell(index: index, center: 0pt, width: minimum) for index in low:high]
-    for item in items do
-        if item.kind == "node" then
-            n:model.Node := item
-            coordinate:any := n.position
-            if coordinate.kind == "grid" and not n.floating then
-                value := axis_value(coordinate.value, axis)
-                span := node_span(n, direction)
-                left := floor(value)
-                cell:AxisCell := result[int(left)-low]
-                if value == left then
-                    cell.width = max(cell.width, span)
-                else
-                    cell.width = max(cell.width, span*(ceil(value)-value))
-                    next:AxisCell := result[int(left)-low+1]
-                    next.width = max(next.width, span*(value-left))
-                end
-            end
+    for entry in occupants do
+        value := axis_value(entry.position, axis)
+        span := if axis == 0 then entry.span.x else entry.span.y end
+        left := floor(value)
+        cell:AxisCell := result[int(left)-low]
+        if value == left then
+            cell.width = max(cell.width, span)
+        else
+            cell.width = max(cell.width, span*(ceil(value)-value))
+            next:AxisCell := result[int(left)-low+1]
+            next.width = max(next.width, span*(value-left))
         end
     end
     cursor := 0pt
@@ -448,8 +439,69 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
     assert(len(axes) == 2, "axes requires two unit vectors")
     assert(abs(norm(axes[0])-1) < 1e-12 and abs(norm(axes[1])-1) < 1e-12 and abs(dot(axes[0], axes[1])) < 1e-12, "axes must be orthogonal unit vectors")
     assert(spacing.x >= 0pt and spacing.y >= 0pt and cell_size.x >= 0pt and cell_size.y >= 0pt, "grid spacing and cell size must be nonnegative")
-    cells := [axis_cells(items, 0, spacing.x, cell_size.x, axes[0]), axis_cells(items, 1, spacing.y, cell_size.y, axes[1])]
-    result := Geometry(cells: cells, axes: axes)
+    x:vec2 := axes[0]; y:vec2 := axes[1]
+    projection := matrix(x.x, y.x, x.y, y.y, 0pt, 0pt)
+    points := []
+    occupants := []
+    oriented := []
+    for item in items do
+        if item.kind == "node" then
+            n:model.Node := item
+            points += grid_points(n.position)
+            points += [p for o in n.orient for p in grid_points(o)]
+            if n.position.kind != "grid" or n.floating then continue end
+            size := node_size(n)
+            box := Occupant(n.position.value, spans(size, local_outline(n, size), n.transform, projection))
+            if len(n.orient) > 0 then
+                // A heading may depend on these very cells. Start with a
+                // rotation-independent bound, then fit the actual placement.
+                d := norm(box.span)
+                box.name = n.name
+                box.diameter = d
+                box.span = (d, d)
+                oriented += [box]
+            end
+            occupants += [box]
+        elseif item.kind == "edge" then
+            e:model.Edge := item
+            points += grid_points(e.first)
+            points += grid_points(e.last)
+            points += [p for v in e.via for p in grid_points(v)]
+        end
+    end
+    if len(points) == 0 then points += (0, 0) end
+    first := true
+    placed := Geometry()
+    while true do
+        cells := [axis_cells(points, occupants, 0, spacing.x, cell_size.x), axis_cells(points, occupants, 1, spacing.y, cell_size.y)]
+        placed = Geometry(cells: cells, axes: axes)
+        distinct := place_nodes(items, placed)
+        changed := false
+        for entry in oriented do
+            box:Occupant := entry
+            d := box.diameter
+            node:ResolvedNode := find(placed, box.name)
+            span := spans(node.size, node.local_outline, node.placement, projection)
+            if not first then
+                span = (fit_axis(box.span.x, span.x, d), fit_axis(box.span.y, span.y, d))
+            end
+            if box.span == span then continue end
+            box.span = span
+            changed = true
+        end
+        if not changed then
+            assert(distinct, "node orient endpoints must be distinct")
+            break
+        end
+        first = false
+    end
+    LayoutResult(geometry: placed, cells: placed.cells, axes:)
+end
+
+fn place_nodes(items:list, result:Geometry) -> bool
+    cells := result.cells
+    axes := result.axes
+    distinct := true
     pending := [item for item in items if item.kind != "edge"]
     while len(pending) > 0 do
         waiting := []
@@ -465,8 +517,11 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
                         p0 := resolve(orient[0], result, cells, axes)
                         p1 := resolve(orient[1], result, cells, axes)
                         dir := p1-p0
-                        assert(norm(dir) > 0pt, "node orient endpoints must be distinct")
-                        xform = compose(xform, rotate(atan2(dir.y, dir.x)))
+                        // Trial cells can coincide with an absolute endpoint.
+                        // Keep the base transform until the grid is fitted.
+                        if norm(dir) > 0pt then
+                            xform = compose(xform, rotate(atan2(dir.y, dir.x)))
+                        else distinct = false end
                     end
                     resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item), xform:, nodes: result)
                     result.objects += [resolved]
@@ -510,5 +565,5 @@ export fn nodes(items:list; spacing:vec2 = (24pt, 24pt), cell_size:vec2 = (0pt, 
         assert(len(waiting) < len(pending), "cyclic or unknown node coordinate/enclosure dependency")
         pending = waiting
     end
-    LayoutResult(geometry: result, cells: cells, axes: axes)
+    distinct
 end
