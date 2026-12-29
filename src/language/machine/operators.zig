@@ -55,21 +55,21 @@ pub fn negate(self: *Machine, value: Value) Error!Result {
     return .{ .local = result };
 }
 
-pub inline fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
-    if (left == .int and right == .int)
+pub inline fn arithmetic(self: *Machine, op: bytecode.Op, left: *const Value, right: *const Value) Error!Result {
+    if (left.* == .int and right.* == .int)
         return .{ .local = numeric.arithmeticFinite(op, null, left.int, right.int) catch |err| return failures.numericFailure(self, err) };
-    return arithmeticOther(self, op, left, right);
-}
-
-fn arithmeticOther(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
-    if (left == .handle or right == .handle) return nativeBinary(self, op, left, right);
-    if (op == .add and left == .string and right == .string) {
+    if (op == .add and left.* == .string and right.* == .string) {
         const len = std.math.add(usize, left.string.len, right.string.len) catch return error.OutOfMemory;
         const result = try self.arena.allocator().alloc(u8, len);
         @memcpy(result[0..left.string.len], left.string);
         @memcpy(result[left.string.len..], right.string);
         return .{ .local = .{ .string = result } };
     }
+    return arithmeticOther(self, op, left.*, right.*);
+}
+
+fn arithmeticOther(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
+    if (left == .handle or right == .handle) return nativeBinary(self, op, left, right);
     return .{ .local = numeric.arithmetic(op, left, right, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err) };
 }
 
@@ -326,11 +326,11 @@ test "arithmetic lists pairs and finite errors execute without a native library"
     try std.testing.expectEqualStrings("first", machine.getGlobal("first").?.string);
     const negative = try negate(&machine, .{ .int = 3 });
     try std.testing.expectEqual(-3, negative.local.int);
-    const sum = try arithmetic(&machine, .add, negative.local, .{ .int = 5 });
+    const sum = try arithmetic(&machine, .add, &negative.local, &.{ .int = 5 });
     try std.testing.expectEqual(2, sum.local.int);
-    const joined = try arithmetic(&machine, .add, .{ .string = "one" }, .{ .string = "two" });
+    const joined = try arithmetic(&machine, .add, &.{ .string = "one" }, &.{ .string = "two" });
     try std.testing.expectEqualStrings("onetwo", joined.local.string);
-    try std.testing.expectError(error.RuntimeFailed, arithmetic(&machine, .multiply, .{ .number = 1e308 }, .{ .number = 1e308 }));
+    try std.testing.expectError(error.RuntimeFailed, arithmetic(&machine, .multiply, &.{ .number = 1e308 }, &.{ .number = 1e308 }));
 }
 
 test "list equality terminates on cycles and native sequences become owned lists" {

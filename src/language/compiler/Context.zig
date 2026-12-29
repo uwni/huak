@@ -218,9 +218,8 @@ pub const Body = struct {
 
     pub fn install(self: Body, compiler: *Compiler, index: usize) void {
         const build = compiler.build;
-        build.functions.items[index].code = self.code;
         build.functions.items[index].local_types = self.local_types;
-        build.locations.items[index] = self.locations;
+        build.bodies.set(index, .{ .code = self.code, .locations = self.locations });
     }
 };
 

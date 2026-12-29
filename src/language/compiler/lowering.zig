@@ -24,9 +24,9 @@ pub const Build = struct {
     syntax_allocator: std.mem.Allocator,
     graph: *const ModuleGraph,
     functions: std.ArrayList(bc.Function) = .empty,
-    /// Writable source columns survive until the optimizer has finished
-    /// moving instructions. Both columns belong to the syntax arena.
-    locations: std.ArrayList([]bc.Location) = .empty,
+    /// Only the lowering owner may edit these columns. Function descriptors
+    /// borrow the surviving instructions once optimization has finished.
+    bodies: std.MultiArrayList(struct { code: []bc.Instruction, locations: []bc.Location }) = .empty,
     constants: std.ArrayList(Value) = .empty,
     records: std.ArrayList(bc.Record) = .empty,
     function_types: std.ArrayList(function_types.FunctionType) = .empty,

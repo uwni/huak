@@ -112,7 +112,7 @@ pub const Layout = struct {
         const positions = self.columns.items(.position);
         var frame_len = locals;
         var aliases: u32 = 0;
-        var first_call: usize = output.len;
+        var first_deferred: usize = output.len;
         for (code, uses, positions, 0..) |original, use, pc, ip| {
             if (use.definition != .materialize and I.Source.fromOp(original.op) != null) refs[original.dst] = original.a;
             if (use.definition == .absorbed) continue;
@@ -136,7 +136,7 @@ pub const Layout = struct {
             };
             frame_len = @max(frame_len, regs.writes.base + regs.writes.len);
             switch (ins.op) {
-                .call => first_call = @min(first_call, pc),
+                .call, .iterate_test, .iterate_advance => first_deferred = @min(first_deferred, pc),
                 .store_local => if (!self.starts()[start]) {
                     output[pc - 1].hints.follow = output[pc - 1].follower(ins.*);
                 },
@@ -145,17 +145,14 @@ pub const Layout = struct {
         }
         // Both iterator edges use the same binding PC. Calls surrender the
         // suffix only when restoring it costs at most one flag per argument.
-        for (output, 0..) |*ins, pc| {
+        for (output[first_deferred..], first_deferred..) |*ins, pc| {
             if (ins.mode == .dead) continue;
             switch (ins.op) {
                 .iterate_test => ins.hints.follow = ins.follower(output[pc + 1]),
                 .iterate_advance => ins.hints.follow = ins.follower(output[ins.a]),
+                .call => ins.address.transfer = frame_len - (ins.dst + 1) <= ins.b,
                 else => {},
             }
-        }
-        for (output[first_call..]) |*ins| {
-            if (ins.op == .call and ins.mode != .dead)
-                ins.address.transfer = frame_len - (ins.dst + 1) <= ins.b;
         }
         const units = try storage.dupe(UnitPlan, plans.items);
         errdefer storage.free(units);

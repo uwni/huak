@@ -271,12 +271,6 @@ pub const Program = struct {
 
 /// Marks the first instruction of every basic block: entry 0, jump targets,
 /// and instructions immediately following control-flow terminators.
-pub fn blockStarts(allocator: std.mem.Allocator, code: []const Instruction) std.mem.Allocator.Error![]bool {
-    const starts = try allocator.alloc(bool, code.len);
-    markStarts(bool, starts, code, true);
-    return starts;
-}
-
 pub fn markStarts(comptime T: type, starts: []T, code: []const Instruction, comptime mark: T) void {
     @memset(starts, std.mem.zeroes(T));
     if (code.len == 0) return;

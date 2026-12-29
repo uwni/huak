@@ -11,8 +11,8 @@ test "bytecode block layout agrees with boundaries for joins, back edges and unr
         .{ .op = .jump_if_false, .a = 1 }, .{ .op = .halt },
         .{ .op = .jump, .a = 50 },         .{ .op = .halt },
     };
-    const starts = try bc.blockStarts(t.allocator, &code);
-    defer t.allocator.free(starts);
+    var starts: [code.len]bool = undefined;
+    bc.markStarts(bool, &starts, &code, true);
     const boundaries = [_]usize{ 0, 1, 2, 4, 5, 7, 8, 9, 10 };
     inline for (.{ u16, usize }) |Index| {
         const Block = struct { start: Index, end: Index, visited: bool = false };

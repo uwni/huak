@@ -39,6 +39,22 @@ pub fn invoke(self: *Runtime, a: std.mem.Allocator, comptime id: builtin.Id, arg
 }
 
 pub const FormatError = std.mem.Allocator.Error || error{ ValueNestingTooDeep, ValueFormattingLimit, InvalidValue };
+const max_bytes = 8 * 1024 * 1024;
+
+/// These values occupy one span, either borrowed or held in a decimal buffer.
+const Decimal = [std.fmt.count("{d}", .{std.math.minInt(i64)})]u8;
+
+fn plain(value: Value, buffer: *Decimal) ?[]const u8 {
+    return switch (value) {
+        .unit => "()",
+        .none => "none",
+        .boolean => |x| if (x) "true" else "false",
+        .string => |x| x,
+        .int => |x| buffer[0..std.fmt.printInt(buffer, x, 10, .lower, .{})],
+        .object => "<object>",
+        else => null,
+    };
+}
 
 /// Only aggregate calls on the current recursion path have an identity.
 /// Siblings can share a node without forming a cycle.
@@ -60,11 +76,32 @@ const Ancestor = struct {
 /// Bound native work performed by one VM instruction. Lists may share nested
 /// values, so a small input graph can otherwise expand into unbounded output.
 pub fn formatValue(a: std.mem.Allocator, value: Value) FormatError![]const u8 {
+    var buffer: Decimal = undefined;
+    if (plain(value, &buffer)) |bytes| {
+        if (bytes.len > max_bytes) return error.ValueFormattingLimit;
+        return a.dupe(u8, bytes);
+    }
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(a);
     var remaining: usize = 100_000;
     try appendValue(a, &result, value, 0, &remaining, null);
     return result.toOwnedSlice(a);
+}
+
+test "standalone text uses exact storage and the same limits and decimal digits as nested values" {
+    const t = std.testing;
+    const min: Value = .{ .int = std.math.minInt(i64) };
+    const expected = "-9223372036854775808";
+    var bytes: [expected.len]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&bytes);
+    try t.expectEqualStrings(expected, try formatValue(fixed.allocator(), min));
+    const list = try formatValue(t.allocator, types.listView(&.{min}));
+    defer t.allocator.free(list);
+    try t.expectEqualStrings("[" ++ expected ++ "]", list);
+
+    const oversized = try t.allocator.alloc(u8, max_bytes + 1);
+    defer t.allocator.free(oversized);
+    try t.expectError(error.ValueFormattingLimit, formatValue(t.allocator, .{ .string = oversized }));
 }
 
 test "aggregate runtime formatting marks mixed cycles and preserves dictionary order" {
@@ -147,8 +184,7 @@ test "formatting distinguishes shared siblings and charges vector children at th
 }
 
 fn appendBytes(a: std.mem.Allocator, output: *std.ArrayList(u8), bytes: []const u8) FormatError!void {
-    const limit = 8 * 1024 * 1024;
-    if (bytes.len > limit - output.items.len) return error.ValueFormattingLimit;
+    if (bytes.len > max_bytes - output.items.len) return error.ValueFormattingLimit;
     try output.appendSlice(a, bytes);
 }
 
@@ -231,12 +267,8 @@ noinline fn appendLeaf(a: std.mem.Allocator, output: *std.ArrayList(u8), value: 
     var buffer: [4096]u8 = undefined;
     switch (value) {
         .list, .dict, .record, .vec2, .vec3 => unreachable,
-        .unit => try appendBytes(a, output, "()"),
-        .none => try appendBytes(a, output, "none"),
         .omitted => return error.InvalidValue,
-        .boolean => |x| try appendBytes(a, output, if (x) "true" else "false"),
-        .string => |x| try appendBytes(a, output, x),
-        .int => |x| try appendBytes(a, output, std.mem.print(&buffer, "{d}", .{x}) catch return error.ValueFormattingLimit),
+        .unit, .none, .boolean, .string, .int, .object => try appendBytes(a, output, plain(value, buffer[0..@sizeOf(Decimal)]).?),
         .number => |x| try appendBytes(a, output, std.mem.print(&buffer, "{d}", .{x}) catch return error.ValueFormattingLimit),
         .quantity => |x| {
             try appendBytes(a, output, std.mem.print(&buffer, "{d}", .{x.value}) catch return error.ValueFormattingLimit);
@@ -256,7 +288,6 @@ noinline fn appendLeaf(a: std.mem.Allocator, output: *std.ArrayList(u8), value: 
                 .bytecode, .native => |i| i,
             },
         } }) catch return error.ValueFormattingLimit),
-        .object => try appendBytes(a, output, "<object>"),
         .handle => |x| try appendBytes(a, output, std.mem.print(&buffer, "<{s}:{d}>", .{ x.kind.name(), x.index }) catch return error.ValueFormattingLimit),
     }
 }

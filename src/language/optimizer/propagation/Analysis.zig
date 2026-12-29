@@ -17,7 +17,11 @@ owners: []const propagation.Index,
 replacements: []?Value,
 pending: std.ArrayList(propagation.Index) = .empty,
 stack: std.ArrayList(propagation.Fact) = .empty,
+// Local slots precede the prefix of globals this function can write.
 current: []propagation.Fact,
+// Read-only trailing globals have no mutable facts. They still count
+// toward the original proof limits so the optimization decision is stable.
+untracked: usize,
 remaining: usize = propagation.limits.work,
 cells: usize = 0,
 invalid: bool = false,
@@ -60,9 +64,11 @@ fn unknownResult(self: *Analysis, instruction: bc.Instruction, result: propagati
 }
 
 fn forgetBindings(self: *Analysis) void {
-    for (self.bindings.global_types, self.current[0..self.bindings.global_types.len]) |kind, *fact|
+    const locals = self.bindings.local_types.len;
+    for (self.bindings.local_types, self.current[0..locals]) |kind, *fact|
         fact.* = .{ .may_handle = propagation.mayHandle(kind) };
-    for (self.bindings.local_types, self.current[self.bindings.global_types.len..]) |kind, *fact|
+    const globals = self.current[locals..];
+    for (self.bindings.global_types[0..globals.len], globals) |kind, *fact|
         fact.* = .{ .may_handle = propagation.mayHandle(kind) };
 }
 
@@ -98,10 +104,15 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             const value = self.constants[instruction.a];
             try self.push(propagation.Fact.literal(value));
         },
-        .load_global => try self.load(ip, instruction.a),
-        .store_global => self.store(instruction.a, self.bindings.global_types[instruction.a]),
-        .load_local => try self.load(ip, self.bindings.global_types.len + instruction.a),
-        .store_local => self.store(self.bindings.global_types.len + instruction.a, instruction.localType(self.bindings.local_types[instruction.a])),
+        .load_global => {
+            const slot = self.bindings.local_types.len + instruction.a;
+            if (slot < self.current.len) try self.load(ip, slot) else try self.push(.{
+                .may_handle = propagation.mayHandle(self.bindings.global_types[instruction.a]),
+            });
+        },
+        .store_global => self.store(self.bindings.local_types.len + instruction.a, self.bindings.global_types[instruction.a]),
+        .load_local => try self.load(ip, instruction.a),
+        .store_local => self.store(instruction.a, instruction.localType(self.bindings.local_types[instruction.a])),
         .pop => _ = self.pop(),
         .duplicate => {
             const fact = self.pop();
@@ -117,11 +128,11 @@ fn transfer(self: *Analysis, ip: usize) Allocator.Error!?bool {
             }
             const fixed = decl.fixed;
             self.stack.items.len -= instruction.b - fixed.len;
-            const locals = self.bindings.global_types.len;
-            self.current[locals + fixed.base + fixed.len] = .{ .may_handle = false };
+
+            self.current[fixed.base + fixed.len] = .{ .may_handle = false };
             for (0..fixed.len) |i| {
                 const dst = fixed.base + fixed.len - i - 1;
-                self.store(locals + dst, self.bindings.local_types[dst]);
+                self.store(dst, self.bindings.local_types[dst]);
             }
         },
         .finish_result => try self.push(propagation.preservedStore(self.bindings.declarations[instruction.a].kind, self.pop())),
@@ -217,7 +228,8 @@ fn merge(self: *Analysis, ip: usize) Allocator.Error!void {
 
 fn join(self: *Analysis, saved: *?[]propagation.Fact) Allocator.Error!bool {
     const count = self.current.len + self.stack.items.len;
-    if (!self.charge(count)) return false;
+    const width = count + self.untracked;
+    if (!self.charge(width)) return false;
     var changed = false;
     if (saved.*) |input| {
         if (input.len != count) {
@@ -227,12 +239,12 @@ fn join(self: *Analysis, saved: *?[]propagation.Fact) Allocator.Error!bool {
         for (input[0..self.current.len], self.current) |*fact, incoming| changed = propagation.join(fact, incoming) or changed;
         for (input[self.current.len..], self.stack.items) |*fact, incoming| changed = propagation.join(fact, incoming) or changed;
     } else {
-        if (count > propagation.limits.cells - self.cells) {
+        if (width > propagation.limits.cells - self.cells) {
             self.invalid = true;
             return false;
         }
         const input = try self.allocator.alloc(propagation.Fact, count);
-        self.cells += count;
+        self.cells += width;
         @memcpy(input[0..self.current.len], self.current);
         @memcpy(input[self.current.len..], self.stack.items);
         saved.* = input;
@@ -242,7 +254,7 @@ fn join(self: *Analysis, saved: *?[]propagation.Fact) Allocator.Error!bool {
 }
 
 fn visit(self: *Analysis, input: []const propagation.Fact, work: usize) Allocator.Error!bool {
-    if (!self.charge(input.len + work)) return false;
+    if (!self.charge(input.len + self.untracked + work)) return false;
     @memcpy(self.current, input[0..self.current.len]);
     try self.stack.resize(self.allocator, input.len - self.current.len);
     @memcpy(self.stack.items, input[self.current.len..]);
@@ -254,7 +266,7 @@ fn visit(self: *Analysis, input: []const propagation.Fact, work: usize) Allocato
 /// blocks. A changed header must update both the body and the exit.
 fn iterate(self: *Analysis, block: propagation.Block) Allocator.Error!void {
     const ins = self.code[block.end - 1];
-    const locals = self.bindings.global_types.len;
+
     const window = ins.iterator();
     const body = if (ins.op == .iterate_test) block.end else ins.a;
     if (ins.op == .iterate_test) {
@@ -262,7 +274,7 @@ fn iterate(self: *Analysis, block: propagation.Block) Allocator.Error!void {
         // Successful entry makes these slots private. Even literal
         // operands cannot justify replacing a later ordinary local read.
         for (0..window.len) |_| _ = self.pop();
-        @memset(self.current[locals + window.base ..][0..window.len], .{ .may_handle = false });
+        @memset(self.current[window.base..][0..window.len], .{ .may_handle = false });
     } else {
         if (!self.charge(Iteration.decision)) return;
         if (self.stack.items.len > propagation.limits.stack - Iteration.slots) {
@@ -274,7 +286,7 @@ fn iterate(self: *Analysis, block: propagation.Block) Allocator.Error!void {
         try self.merge(block.end);
         const loop = block.loop.?;
         if (!try self.join(&loop.commit) or !try self.visit(loop.commit.?, Iteration.commit)) return;
-        self.store(locals + window.base, self.bindings.local_types[window.base]);
+        self.store(window.base, self.bindings.local_types[window.base]);
     }
     if (self.invalid) return;
     if (block.loop) |loop| {

@@ -3,7 +3,7 @@ const std = @import("std");
 const bc = @import("../../bytecode.zig");
 const Value = bc.Value;
 const Instruction = bc.Instruction;
-const optimizer = @import("../../optimizer.zig");
+const optimize = @import("testing.zig").optimize;
 
 test "literal append elision combines one operation with both spans and nested construction" {
     for ([_]u32{ 0, 1, 3 }) |count| {
@@ -22,7 +22,7 @@ test "literal append elision combines one operation with both spans and nested c
         @memset(locations, .{});
         locations[code.items.len - 3].span = prepare_span;
         locations[code.items.len - 2].span = append_span;
-        const result = try optimizer.optimize(a, code.items, &pool, .{ .global_types = &.{.list}, .locations = locations });
+        const result = try optimize(a, code.items, &pool, .{ .global_types = &.{.list}, .locations = locations });
         try std.testing.expectEqual(code.items.len - 1, result.len);
         const append = result[result.len - 2];
         try std.testing.expectEqual(bc.Op.list_append_items, append.op);
@@ -36,7 +36,7 @@ test "literal append elision combines one operation with both spans and nested c
     var pool: std.ArrayList(Value) = .empty;
     try pool.append(arena.allocator(), .{ .int = 7 });
     const nested = [_]Instruction{ .{ .op = .load_global }, .{ .op = .constant }, .{ .op = .make_list, .a = 1 }, .{ .op = .make_list, .a = 1 }, .{ .op = .list_append }, .{ .op = .halt } };
-    const result = try optimizer.optimize(arena.allocator(), &nested, &pool, .{ .global_types = &.{.list} });
+    const result = try optimize(arena.allocator(), &nested, &pool, .{ .global_types = &.{.list} });
     try std.testing.expectEqual(bc.Op.make_list, result[2].op);
     try std.testing.expectEqual(bc.Op.list_append_items, result[3].op);
 }
@@ -50,7 +50,7 @@ test "literal append elision retains original code when both spans cannot be rep
         const code = [_]Instruction{ .{ .op = .load_global }, .{ .op = .make_list }, .{ .op = .list_append }, .{ .op = .halt } };
         var locations = [_]bc.Location{ .{}, .{ .span = rhs }, .{ .span = .{ .start = 1, .end = if (rhs.start == wide) rhs.end else 10 } }, .{} };
         const expected = locations;
-        try std.testing.expectEqualDeep(&code, try optimizer.optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{.list}, .locations = &locations }));
+        try std.testing.expectEqualDeep(&code, try optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{.list}, .locations = &locations }));
         try std.testing.expectEqualDeep(expected, locations);
     }
 }
@@ -65,7 +65,7 @@ test "literal append elision remaps forward branches and loop back edges" {
         .{ .op = .list_append },         .{ .op = .jump, .a = 0 },
         .{ .op = .halt },
     };
-    const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{ .list, .boolean } });
+    const result = try optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{ .list, .boolean } });
     try std.testing.expectEqual(@as(usize, code.len - 1), result.len);
     try std.testing.expectEqual(@as(u32, 5), result[1].a);
     try std.testing.expectEqual(bc.Op.list_append_items, result[3].op);
@@ -82,7 +82,7 @@ test "literal append elision does not cross an incoming branch to append" {
         .{ .op = .jump_if_false, .a = 5 }, .{ .op = .make_list, .a = 1 },   .{ .op = .list_append },
         .{ .op = .halt },
     };
-    const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{ .list, .any, .boolean } });
+    const result = try optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{ .list, .any, .boolean } });
     try std.testing.expectEqual(bc.Op.make_list, result[4].op);
     try std.testing.expectEqual(bc.Op.list_append, result[5].op);
 }
@@ -99,7 +99,7 @@ test "literal append elision does not fuse across different source modules" {
         .{ .module = 0, .span = .{ .start = 11, .end = 11 } },
     };
     const expected = locations;
-    try std.testing.expectEqualDeep(&code, try optimizer.optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{.list}, .locations = &locations }));
+    try std.testing.expectEqualDeep(&code, try optimize(arena.allocator(), &code, &pool, .{ .global_types = &.{.list}, .locations = &locations }));
     try std.testing.expectEqualDeep(expected, locations);
 }
 
@@ -146,7 +146,7 @@ test "multi-round propagation folding and dead-code pruning preserve exact modul
         .{ .module = 0, .span = .{ .start = 130, .end = 130 } },
     };
     const original = locations;
-    const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{
+    const result = try optimize(arena.allocator(), &code, &pool, .{
         .global_types = &.{ .boolean, .int, .int },
         .locations = &locations,
     });

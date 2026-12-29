@@ -130,7 +130,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                                     const left = try frame.borrow(ins.a);
                                     const right = try frame.borrow(ins.b);
                                     try frame.output(ins.dst, 1);
-                                    break :blk try operators.arithmetic(self, ins.op, left.*, right.*);
+                                    break :blk try operators.arithmetic(self, ins.op, left, right);
                                 },
                             };
                             switch (result) {

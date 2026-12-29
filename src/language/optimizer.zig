@@ -43,7 +43,15 @@ pub const PoolIndex = struct {
     }
 
     pub fn intern(self: *PoolIndex, pool_allocator: Allocator, pool: *std.ArrayList(Value), value: Value) Error!u32 {
-        const index = try internValue(self.allocator, pool_allocator, pool, &self.map, value);
+        // Ordinary literals are renumbered once by compactConstants.
+        // Only a new folded result needs a lookup during optimization.
+        try self.sync(pool.items);
+        const key = keyOf(value).?;
+        if (self.map.get(key)) |index| return index;
+        const index = std.math.cast(u32, pool.items.len) orelse return error.BytecodeCapacity;
+        try self.map.ensureUnusedCapacity(self.allocator, 1);
+        try pool.append(pool_allocator, value);
+        self.map.putAssumeCapacityNoClobber(key, index);
         self.indexed_count = pool.items.len;
         return index;
     }
@@ -66,103 +74,70 @@ pub const limits = struct {
     pub const rounds = 32;
 };
 
-fn internValue(map_allocator: Allocator, pool_allocator: Allocator, pool: *std.ArrayList(Value), map: *Intern, value: Value) Error!u32 {
-    const key = keyOf(value).?;
-    if (map.get(key)) |index| return index;
-    const index = std.math.cast(u32, pool.items.len) orelse return error.BytecodeCapacity;
-    // Reserve both allocations before changing the pool or its shared index.
-    try map.ensureUnusedCapacity(map_allocator, 1);
-    try pool.append(pool_allocator, value);
-    map.putAssumeCapacityNoClobber(key, index);
-    return index;
-}
-
-/// Propagation exposes constants to folding and reachability; pruning can in
-/// turn remove a conflicting incoming value. Repeat until the code stabilizes,
-/// within a bounded number of rounds. Only the final code belongs to allocator.
-pub fn optimize(allocator: Allocator, code: []const Instruction, constants: *std.ArrayList(Value), context: Context) Error![]const Instruction {
+/// Consume private lowering columns. Neither pass grows the instruction
+/// stream. The returned prefix and its locations still belong to the caller.
+/// Pruning can remove a conflicting incoming value, so repeat within bounds.
+pub fn optimizeInPlace(allocator: Allocator, code: []Instruction, constants: *std.ArrayList(Value), context: Context) Error![]Instruction {
     std.debug.assert(context.locations.len == 0 or context.locations.len == code.len);
     const backing = context.scratch_allocator orelse allocator;
     var local_index: PoolIndex = .init(backing);
     defer local_index.deinit();
     const pool_index = context.pool_index orelse &local_index;
     var current = code;
-    var owned: ?[]const Instruction = null;
-    defer if (owned) |previous| backing.free(previous);
     for (0..limits.rounds) |_| {
-        // Each pass owns its scratch arena. Return it to the backing
-        // allocator before the next pass and retain only the output code.
-        const propagated = try propagation.rewrite(backing, current, allocator, constants, .{
+        const propagated = try propagation.rewriteInPlace(backing, current, allocator, constants, .{
             .global_types = context.global_types,
             .local_types = context.local_types,
             .argument_bindings = context.argument_bindings,
             .declarations = context.bindings,
         });
-        defer if (propagated) |replacement| backing.free(replacement);
-        const rewritten = try folding.fold(backing, propagated orelse current, context.locations, context.bindings, allocator, constants, pool_index);
-        if (sameCode(current, rewritten)) {
-            backing.free(rewritten);
-            break;
-        }
-        if (owned) |previous| backing.free(previous);
-        owned = rewritten;
-        current = rewritten;
+        const len = try folding.fold(backing, current, context.locations, context.bindings, allocator, constants, pool_index);
+        if (!propagated and len == current.len) break;
+        current.len = len;
     }
-    return allocator.dupe(Instruction, current);
-}
-
-pub fn sameCode(left: []const Instruction, right: []const Instruction) bool {
-    if (left.len != right.len) return false;
-    for (left, right) |a, b| if (!std.meta.eql(a, b)) return false;
-    return true;
+    return current;
 }
 
 /// Finalize all linked functions together: intern immutable scalar/string
 /// values and remove unused constants. Lists and native handles retain their
 /// identities; floating keys preserve their exact bits, including signed zero.
-pub fn compactConstants(allocator: Allocator, functions: []bc.Function, constants: *std.ArrayList(Value)) Error!void {
+pub fn compactConstants(allocator: Allocator, columns: []const []Instruction, constants: *std.ArrayList(Value)) Error!void {
     var temporary: std.heap.ArenaAllocator = .init(allocator);
     defer temporary.deinit();
     const scratch = temporary.allocator();
     var used = try scratch.alloc(bool, constants.items.len);
     @memset(used, false);
-    for (functions) |function| for (function.code) |instruction| if (instruction.op.info().pool != .none) {
+    for (columns) |code| for (code) |instruction| if (instruction.op.info().pool != .none) {
         if (instruction.a >= constants.items.len) return;
         used[instruction.a] = true;
     };
-    var pool: std.ArrayList(Value) = .empty;
-    errdefer pool.deinit(allocator);
+    var count: usize = 0;
     var map: Intern = .{};
     const indices = try scratch.alloc(u32, constants.items.len);
-    for (constants.items, used, 0..) |value, keep, index| {
-        if (!keep) continue;
-        indices[index] = if (keyOf(value) != null)
-            try internValue(scratch, allocator, &pool, &map, value)
-        else blk: {
-            const new_index = std.math.cast(u32, pool.items.len) orelse return error.BytecodeCapacity;
-            try pool.append(allocator, value);
-            break :blk new_index;
-        };
+    for (constants.items, used, indices) |value, *keep, *index| {
+        if (!keep.*) continue;
+        if (keyOf(value)) |key| {
+            const entry = try map.getOrPut(scratch, key);
+            if (entry.found_existing) {
+                keep.* = false;
+                index.* = entry.value_ptr.*;
+                continue;
+            }
+            entry.value_ptr.* = std.math.cast(u32, count) orelse return error.BytecodeCapacity;
+        }
+        index.* = std.math.cast(u32, count) orelse return error.BytecodeCapacity;
+        count += 1;
     }
-    // Stage all rewritten slices before mutating the linked Program so an
-    // allocation failure cannot leave it referring to a half-compacted pool.
-    const replacements = try scratch.alloc(?[]Instruction, functions.len);
-    @memset(replacements, null);
-    errdefer for (replacements) |replacement| if (replacement) |code| allocator.free(code);
-    for (functions, replacements) |function, *replacement| {
-        for (function.code) |instruction| if (instruction.op.info().pool != .none and indices[instruction.a] != instruction.a) {
-            replacement.* = try allocator.dupe(Instruction, function.code);
-            break;
-        };
-        if (replacement.*) |code| for (code) |*instruction| if (instruction.op.info().pool != .none) {
-            instruction.a = indices[instruction.a];
-        };
-    }
-    for (functions, replacements) |*function, replacement| if (replacement) |code| {
-        function.code = code;
+    if (count == constants.items.len) return;
+    // All fallible work is complete. Each column is still private to
+    // lowering. A retained value moves only to an earlier pool position.
+    for (columns) |code| for (code) |*instruction| if (instruction.op.info().pool != .none) {
+        instruction.a = indices[instruction.a];
     };
-    constants.deinit(allocator);
-    constants.* = pool;
+    for (constants.items, used, 0..) |value, keep, i| {
+        if (keep) constants.items[indices[i]] = value;
+    }
+    constants.items.len = count;
 }
 
 test {

@@ -236,7 +236,7 @@ test "expression references keep the evaluated left operand across a rebind and 
         \\end
     ;
     const build = try lower(arena.allocator(), input);
-    const code = build.functions.items[1].code;
+    const code = build.bodies.items(.code)[1];
     // Receiver x stays in v0. The ordered window v1..v3 binds to two
     // fixed locals and one typed variadic list before the write to x.
     const operations = [_]bc.Op{
@@ -278,10 +278,10 @@ test "expression references on loop transfers discard only the unfinished operan
         \\end
     ;
     const build = try lower(arena.allocator(), input);
-    const code = build.functions.items[1].code;
+    const code = build.bodies.items(.code)[1];
     var exits: usize = 0;
     var returns: usize = 0;
-    for (code, build.locations.items[1], 0..) |ins, location, pc| {
+    for (code, build.bodies.items(.locations)[1], 0..) |ins, location, pc| {
         const text = input[location.span.start..location.span.end];
         if (ins.op == .jump and (std.mem.eql(u8, text, "continue") or std.mem.eql(u8, text, "break"))) {
             try equal(bc.Op.pop, code[pc - 1].op);
@@ -313,7 +313,7 @@ test "expression references decode both immediate modes inside a live aggregate"
     );
     var slices: usize = 0;
     var iterators: usize = 0;
-    for (build.functions.items[1].code) |ins| switch (ins.op) {
+    for (build.bodies.items(.code)[1]) |ins| switch (ins.op) {
         .slice => {
             const mode: bc.Instruction.SliceEndpoint = if (slices == 0) .explicit else .open;
             try equal(mode, ins.sliceEndpoint().?);
@@ -348,9 +348,10 @@ test "expression references in type queries leave no code, captures or argument 
     );
     const probe = build.functions.items[2];
     try equal(bc.Type.int, probe.result);
-    try equal(2, probe.code.len);
-    try equal(bc.Op.load_local, probe.code[0].op);
-    try equal(bc.Op.return_value, probe.code[1].op);
+    const code = build.bodies.items(.code)[2];
+    try equal(2, code.len);
+    try equal(bc.Op.load_local, code[0].op);
+    try equal(bc.Op.return_value, code[1].op);
     try equal(1, probe.local_types.len);
     try expect(build.constants.items.len == 0);
     try expect(build.argument_bindings.items.len == 0);

@@ -5,7 +5,6 @@ const Value = bc.Value;
 const Instruction = bc.Instruction;
 const Allocator = std.mem.Allocator;
 const immutable = @import("value.zig");
-const keyOf = immutable.keyOf;
 const scalarValid = immutable.scalarValid;
 const optimizer = @import("../optimizer.zig");
 
@@ -33,32 +32,29 @@ const Output = struct {
 
 /// Fold only immutable operations whose exact VM result is known. A failed
 /// operation remains in place so execution reports its original error/span.
-pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Location, bindings: []const bc.Binding, pool_allocator: Allocator, constants: *std.ArrayList(Value), pool_index: *optimizer.PoolIndex) optimizer.Error![]const Instruction {
-    if (code.len == 0) return allocator.dupe(Instruction, code);
+pub fn fold(allocator: Allocator, code: []Instruction, locations: []bc.Location, bindings: []const bc.Binding, pool_allocator: Allocator, constants: *std.ArrayList(Value), pool_index: *optimizer.PoolIndex) optimizer.Error!usize {
+    if (code.len == 0) return 0;
     // Malformed bytecode remains the VM's responsibility. Avoid changing its
     // error merely because this pass also serves low-level embedding callers.
     for (code) |instruction| {
         if ((instruction.op.info().flow.hasTarget() and instruction.a >= code.len) or
             (instruction.op == .constant and instruction.a >= constants.items.len) or
             (instruction.op.immediate() == .binding and instruction.a >= bindings.len))
-            return allocator.dupe(Instruction, code);
+            return code.len;
     }
-    var temporary: std.heap.ArenaAllocator = .init(allocator);
-    defer temporary.deinit();
-    const scratch = temporary.allocator();
-    try pool_index.sync(constants.items);
-    const boundary = try bc.blockStarts(scratch, code);
-    const buffer = try scratch.alloc(Instruction, code.len);
-    var rewritten: Output = .{ .items = buffer[0..0], .locations = locations };
-    const old_to_new = try scratch.alloc(usize, code.len + 1);
+    var columns = try std.MultiArrayList(struct { boundary: bool, position: usize }).initCapacity(allocator, code.len + 1);
+    defer columns.deinit(allocator);
+    columns.len = code.len + 1;
+    const boundary = columns.items(.boundary)[0..code.len];
+    bc.markStarts(bool, boundary, code, true);
+    var rewritten: Output = .{ .items = code[0..0], .locations = locations };
+    const old_to_new = columns.items(.position);
     var block_start: usize = 0;
-    for (code, 0..) |original, index| {
+    for (code, 0..) |instruction, index| {
         if (boundary[index]) block_start = rewritten.items.len;
         old_to_new[index] = rewritten.items.len;
-        var instruction = original;
         const origin = rewritten.location(index);
         if (instruction.op == .constant) {
-            if (keyOf(constants.items[instruction.a])) |key| instruction.a = pool_index.map.get(key).?;
             rewritten.append(instruction, origin);
             continue;
         }
@@ -71,7 +67,7 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                     // Both spans share their end. A block boundary excludes
                     // incoming jumps to append, so only one operation remains.
                     rewritten.drop(1);
-                    rewritten.append(.{ .op = .list_append_items, .dst = original.dst, .a = previous.a, .b = start }, origin);
+                    rewritten.append(.{ .op = .list_append_items, .dst = instruction.dst, .a = previous.a, .b = start }, origin);
                     continue;
                 }
             }
@@ -89,12 +85,12 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
                 continue;
             }
             if (instruction.op == .duplicate) {
-                rewritten.append(.{ .op = .constant, .dst = std.math.add(u32, original.dst, 1) catch return error.BytecodeCapacity, .a = previous.a }, origin);
+                rewritten.append(.{ .op = .constant, .dst = std.math.add(u32, instruction.dst, 1) catch return error.BytecodeCapacity, .a = previous.a }, origin);
                 continue;
             }
             if (instruction.op == .jump_if_false and value == .boolean) {
                 rewritten.drop(1);
-                if (!value.boolean) rewritten.append(.{ .op = .jump, .dst = original.dst, .a = original.a }, origin);
+                if (!value.boolean) rewritten.append(.{ .op = .jump, .dst = instruction.dst, .a = instruction.a }, origin);
                 continue;
             }
             const pair = instruction.op.info().inputs == .ab;
@@ -106,24 +102,27 @@ pub fn fold(allocator: Allocator, code: []const Instruction, locations: []bc.Loc
             } else immutable.unaryValidated(instruction.op, value);
             const constant = try pool_index.intern(pool_allocator, constants, result orelse break :fold);
             rewritten.drop(if (pair) 2 else 1);
-            rewritten.append(.{ .op = .constant, .dst = original.dst, .a = constant }, origin);
+            rewritten.append(.{ .op = .constant, .dst = instruction.dst, .a = constant }, origin);
             continue;
         }
         if (instruction.op == .jump and instruction.a == index + 1) continue;
         rewritten.append(instruction, origin);
     }
     old_to_new[code.len] = rewritten.items.len;
-    for (rewritten.items) |*instruction| if (instruction.op.info().flow.hasTarget()) {
+    if (rewritten.items.len != code.len) for (rewritten.items) |*instruction| if (instruction.op.info().flow.hasTarget()) {
         instruction.a = std.math.cast(u32, old_to_new[instruction.a]) orelse return error.BytecodeCapacity;
     };
     // The contracted graph no longer needs the input block markers or
     // target map. Reuse both for reachability and the final renumbering.
-    return removeUnreachable(allocator, rewritten.items, locations, boundary[0..rewritten.items.len], old_to_new);
+    return removeUnreachable(rewritten.items, locations, boundary[0..rewritten.items.len], old_to_new);
 }
 
-fn removeUnreachable(allocator: Allocator, code: []const Instruction, locations: []bc.Location, reachable: []bool, positions: []usize) optimizer.Error![]const Instruction {
-    if (code.len == 0) return allocator.dupe(Instruction, code);
+fn removeUnreachable(code: []Instruction, locations: []bc.Location, reachable: []bool, positions: []usize) optimizer.Error!usize {
+    if (code.len == 0) return 0;
+    if (code.len > std.math.maxInt(u32)) return error.BytecodeCapacity;
     @memset(reachable, false);
+    var visited: usize = 0;
+    var fallthrough_jump = false;
     // Entry plus at most one branch target per visited instruction.
     var pending = std.ArrayList(usize).initBuffer(positions);
     pending.appendAssumeCapacity(0);
@@ -131,12 +130,15 @@ fn removeUnreachable(allocator: Allocator, code: []const Instruction, locations:
         var current = start;
         while (current < code.len and !reachable[current]) : (current += 1) {
             reachable[current] = true;
+            visited += 1;
             const instruction = code[current];
             const flow = instruction.op.info().flow;
+            if (flow == .jump and instruction.a == current + 1) fallthrough_jump = true;
             if (flow.hasTarget()) pending.appendAssumeCapacity(instruction.a);
             if (flow == .jump or flow == .stop) break;
         }
     }
+    if (visited == code.len and !fallthrough_jump) return visited;
     // A jump into the next surviving instruction has the same effect as
     // fallthrough. Back edges and self-jumps remain budgeted instructions.
     var next: usize = code.len;
@@ -150,18 +152,17 @@ fn removeUnreachable(allocator: Allocator, code: []const Instruction, locations:
     }
     var count: usize = 0;
     for (reachable, 0..) |keep, index| {
-        positions[index] = std.math.cast(u32, count) orelse return error.BytecodeCapacity;
+        positions[index] = count;
         if (keep) count += 1;
     }
-    positions[code.len] = std.math.cast(u32, count) orelse return error.BytecodeCapacity;
-    const result = try allocator.alloc(Instruction, count);
+    positions[code.len] = count;
     var destination: usize = 0;
     for (code, reachable, 0..) |instruction, keep, index| {
         if (!keep) continue;
-        result[destination] = instruction;
+        code[destination] = instruction;
         if (locations.len != 0) locations[destination] = locations[index];
-        if (instruction.op.info().flow.hasTarget()) result[destination].a = @intCast(positions[instruction.a]);
+        if (instruction.op.info().flow.hasTarget()) code[destination].a = @intCast(positions[instruction.a]);
         destination += 1;
     }
-    return result;
+    return count;
 }

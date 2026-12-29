@@ -90,11 +90,13 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
         const graph = try parseModules(memory, parser.allocator(), input, name, options, diagnostic);
         break :lowered try lowerGraph(&graph, memory, syntax);
     };
+    const codes = build.bodies.items(.code);
+    const origins = build.bodies.items(.locations);
     if (options.optimize) {
-        {
-            var pool_index = optimizer.PoolIndex.init(allocator);
-            defer pool_index.deinit();
-            for (build.functions.items, build.locations.items) |*function, locations| function.code = try optimizer.optimize(syntax, function.code, &build.constants, .{
+        var pool_index = optimizer.PoolIndex.init(allocator);
+        defer pool_index.deinit();
+        for (build.functions.items, codes, origins) |function, *code, locations| {
+            code.* = try optimizer.optimizeInPlace(syntax, code.*, &build.constants, .{
                 .locations = locations,
                 .global_types = build.types.items,
                 .local_types = function.local_types,
@@ -104,8 +106,9 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
                 .pool_index = &pool_index,
             });
         }
-        try optimizer.compactConstants(syntax, build.functions.items, &build.constants);
     }
+    if (options.optimize) try optimizer.compactConstants(allocator, codes, &build.constants);
+    for (build.functions.items, codes) |*function, code| function.code = code;
     // Finish every arena allocation before copying its owner into Program.
     // A later allocation can grow the arena and make an earlier owner copy
     // omit the newly allocated block during deinit.
@@ -153,7 +156,7 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     // Functions are assigned serially. Reuse one 1 KiB work buffer
     // (64 layout rows) across them and spill larger columns to the caller.
     var buffer: [1024]u8 align(@alignOf(u32)) = undefined;
-    for (functions, build.locations.items, 0..) |*function, locations, index| {
+    for (functions, origins, 0..) |*function, locations, index| {
         var work: std.heap.BufferFirstAllocator = .init(&buffer, allocator);
         const layout = try bc.registers.Layout.init(function, work.allocator());
         defer layout.deinit(work.allocator());

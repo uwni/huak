@@ -16,13 +16,13 @@ pub const Key = struct {
 };
 pub const KeyContext = struct {
     pub fn hash(_: @This(), key: Key) u64 {
-        var result = std.hash.Wyhash.init(@backingInt(key.tag));
-        result.update(std.mem.asBytes(&key.a));
-        result.update(std.mem.asBytes(&key.b));
-        if (key.tag == .vec3) result.update(std.mem.asBytes(&key.c));
-        result.update(std.mem.asBytes(&key.dimension));
-        result.update(key.bytes);
-        return result.final();
+        const seed: u64 = @backingInt(key.tag);
+        const digest = std.hash.Wyhash.hash;
+        return switch (key.tag) {
+            .string => digest(seed, key.bytes),
+            .unit, .none, .boolean, .number, .int => digest(seed, std.mem.asBytes(&key.a)),
+            .quantity, .vec2, .vec3 => digest(digest(seed, std.mem.asBytes(&key.dimension)), std.mem.asBytes(&[3]u64{ key.a, key.b, key.c })),
+        };
     }
     pub fn eql(_: @This(), a: Key, b: Key) bool {
         return a.tag == b.tag and a.a == b.a and a.b == b.b and a.c == b.c and a.dimension.eql(b.dimension) and std.mem.eql(u8, a.bytes, b.bytes);

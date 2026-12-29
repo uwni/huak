@@ -23,7 +23,12 @@ const adapters = table: {
     @setEvalBranchQuota(20_000);
     var result: [builtin.signatures.len]Adapter = @splat(general);
     for (builtin.signatures, &result) |s, *adapter| {
-        if (s.variadic != null or s.minimum != s.args.len or s.args.len == 0 or !s.result.isScalar()) continue;
+        if (s.variadic != null or s.minimum != s.args.len or s.args.len == 0) continue;
+        if (s.args.len == 1 and s.args[0].is(.any)) {
+            adapter.* = unaryAny;
+            continue;
+        }
+        if (!s.result.isScalar()) continue;
         for (s.args) |kind| {
             if (!kind.isScalar()) break;
         } else adapter.* = scalar(s.args, s.result);
@@ -69,6 +74,12 @@ const max_fixed = size: {
     for (builtin.signatures) |s| size = @max(size, s.args.len);
     break :size size;
 };
+
+/// An unconstrained argument needs validation but never a conversion buffer.
+fn unaryAny(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    try validation.checkInput(self, args[0]);
+    return invoke(self, id, args, builtin.signature(id).result);
+}
 
 fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
     return adapt(self, id, args, .operands);

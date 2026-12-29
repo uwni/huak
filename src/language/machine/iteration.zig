@@ -200,13 +200,19 @@ pub fn remainingCount(frame: View, ins: bc.Instruction) ?usize {
 /// Only an in-range current can reach this operation. The next candidate
 /// needs one bound check. Integer overflow and a floating infinity both
 /// overshoot a finite stop in the direction of the step.
-pub fn next(vm: *Machine, kind: Status, state: *const [3]Value) Error!?Value {
+pub inline fn next(vm: *Machine, kind: Status, state: *const [3]Value) Error!?Value {
     switch (kind) {
         inline .int_up, .int_down => |tag| {
             const sum = @addWithOverflow(state[0].int, state[2].int);
             if (sum[1] != 0 or beyond(tag == .int_up, sum[0], state[1].int)) return null;
             return .{ .int = sum[0] };
         },
+        else => return nextOther(vm, kind, state),
+    }
+}
+
+fn nextOther(vm: *Machine, kind: Status, state: *const [3]Value) Error!?Value {
+    switch (kind) {
         inline .number_up, .number_down => |tag| {
             const x = try increment(vm, tag == .number_up, state[0].number, state[1].number, state[2].number) orelse return null;
             return .{ .number = x };

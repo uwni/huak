@@ -296,9 +296,9 @@ pub fn addFunction(self: *Compiler, function: bc.Function) !u32 {
     const build = self.build;
     const index = try self.narrow(build.functions.items.len, function.span);
     try build.functions.ensureUnusedCapacity(build.syntax_allocator, 1);
-    try build.locations.ensureUnusedCapacity(build.syntax_allocator, 1);
+    try build.bodies.ensureUnusedCapacity(build.syntax_allocator, 1);
     build.functions.appendAssumeCapacity(function);
-    build.locations.appendAssumeCapacity(&.{});
+    build.bodies.appendAssumeCapacity(.{ .code = &.{}, .locations = &.{} });
     return index;
 }
 
