@@ -33,7 +33,7 @@ test "a complete arithmetic expression runs without creating a frame" {
             vm.registers.put(call.dst, .{ .number = x });
             vm.registers.put(call.dst + 1, .{ .number = 2 });
             const args = vm.registers.values.items[call.dst..][0..2];
-            try plan.direct(&vm, call, args, call.dst, entry.frame_len);
+            try t.expect(try plan.direct(&vm, call, args, call.dst, entry.frame_len));
             try t.expectEqual(1, vm.frames.items.len);
             try t.expectEqual(i * f.firstStep(f.code.len), vm.steps);
             try t.expectEqual((x - 2) * (x + 2) + 0.5, vm.registers.values.items[call.dst].number);
@@ -104,6 +104,28 @@ test "inline eligibility rejects bad registers, mismatched modes and invalid fra
     var p = try testing.registerProgram(&functions, &.{.{ .number = 3 }}, &.{"result"}, &.{.number});
     defer p.deinit();
     try compare(&p, .{}, &.{});
+    // The instruction following a completed leaf can be a task entry.
+    {
+        const Hook = struct {
+            count: usize = 0,
+
+            fn dispatch(ptr: ?*anyopaque, vm: *Machine, region: *const bc.TaskRegion) Machine.Error!bool {
+                const self: *@This() = @ptrCast(@alignCast(ptr.?));
+                const pc = vm.cursor.instruction;
+                if (pc.function != region.function or pc.ip != region.start or vm.steps != 4) return error.RuntimeFailed;
+                self.count += 1;
+                return false;
+            }
+        };
+        p.task_regions = &.{.{ .function = 0, .start = 2, .end = 3, .tasks = &.{} }};
+        defer p.task_regions = &.{};
+        var hook: Hook = .{};
+        var vm = try Machine.init(t.allocator, &p, .{ .tasks = .{ .ptr = &hook, .vtable = &.{ .dispatch = Hook.dispatch } } }, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(1, hook.count);
+        try t.expectEqual(9.0, vm.getGlobal("result").?.number);
+    }
     functions[0].code = entry[0..2];
     try compare(&p, .{}, &.{});
     functions[0].code = &entry;

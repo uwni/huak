@@ -1,5 +1,4 @@
-//! A frame-local dispatch loop. Calls, returns and re-entry only retain
-//! indices. Source positions refer to the charged PC, not the resume PC.
+//! Only indices survive re-entry. Diagnostics use the charged PC.
 const numeric = @import("../numeric.zig");
 const bytecode = @import("../bytecode.zig");
 const Value = bytecode.Value;
@@ -39,9 +38,8 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
             self.frames.items[index].ip = ip;
         };
         if (ip < code.len) self.cursor = .{ .instruction = .{ .function = id, .ip = ip } };
-        // Only a transfer of control can skip a task entry. A dynamic
-        // charge ends the budget proof but keeps the scheduling boundary.
-        // No view survives possible re-entry.
+        // Control transfers reconsider task entries. Dynamic charges
+        // only end the budget window.
         region: while (true) {
             if (boundary) |task| {
                 if (ip < task.start or ip > task.end) return self.fail("invalid task region", .{});
@@ -199,7 +197,11 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                             const args = try frame.inputs(ins.dst, count);
                             self.frames.items[index].ip = ip;
                             if (ins.op == .call) {
-                                try leaf.direct(self, ins, args, destination, base + function.frame_len);
+                                if (try leaf.direct(self, ins, args, destination, base + function.frame_len) and ip < stop_ip) {
+                                    // The leaf kept this frame but spent part of its budget.
+                                    self.cursor.instruction.function = id;
+                                    continue :block;
+                                }
                             } else {
                                 const value = if (ins.op == .call_builtin)
                                     try builtin_calls.direct(self, ins.a, args)
@@ -270,8 +272,7 @@ pub fn run(self: *Machine, stop: ?*const bytecode.Task) Error!Value {
                         .typst, .typst_module, .typst_metrics => {
                             try frame.output(ins.dst, 1);
                             self.frames.items[index].ip = ip;
-                            // A batch owns complete assignments. A task's terminal
-                            // store must instead return a value for deferred publication.
+                            // Tasks defer publication of their final store.
                             const batch_scope = if (boundary == null) function else null;
                             // Keep batch scratch off the native stack of ordinary invocations.
                             @call(.never_inline, typst_requests.execute, .{ self, ins, index, batch_scope, ip - 1, frame }) catch |err| {
@@ -301,8 +302,7 @@ inline fn target(self: *Machine, code: []const bytecode.Instruction, to: u32) Er
     return to;
 }
 
-/// Keep both writes and both PCs. A stale hint or a task boundary simply
-/// returns control to the normal dispatch of the successor.
+/// Preserve both PCs and writes. Stale hints fall through to dispatch.
 inline fn follow(frame: View, function: *const bytecode.Function, ins: bytecode.Instruction, ip: *usize, within_limit: bool) Error!void {
     const code = function.code;
     if (ip.* >= code.len) return;

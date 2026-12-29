@@ -21,7 +21,8 @@ count: u8 = undefined,
 operations: [max_body]Operation = undefined,
 values: [slots]f64 = undefined,
 
-pub fn direct(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, dst: usize, end: usize) Machine.Error!void {
+/// True when the entire call completed without leaving the caller's frame.
+pub fn direct(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, dst: usize, end: usize) Machine.Error!bool {
     if (self.target != ins.a) {
         self.target = ins.a;
         self.cost = self.expand(vm, ins.a) orelse 0;
@@ -40,11 +41,12 @@ pub fn direct(self: *InlineCall, vm: *Machine, ins: I, args: []const bc.Value, d
             vm.cursor = .{ .instruction = .{ .function = ins.a, .ip = vm.program.functions[ins.a].code.len - 1 } };
             if (ins.address.transfer) vm.registers.restore(dst + 1, end);
             vm.registers.put(dst, .{ .number = result });
-            return;
+            return true;
         }
     }
     const destination: Machine.Return = if (ins.address.transfer) .{ .transfer = end } else .{ .register = dst };
     try calls.enter(vm, ins.a, .{ .window = .{ .base = dst, .count = args.len } }, destination);
+    return false;
 }
 
 /// Only exact float payloads can bypass binding and result conversion.
