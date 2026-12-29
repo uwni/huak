@@ -196,19 +196,19 @@ test "typed instructions and tagged equivalents fail at the same event for every
         var reference = program;
         reference.functions = &.{entry};
         try t.expectEqual(0, reference.entry);
-        for (0..entry.code.len * 2 + 1) |limit| {
+        // Exercise a fully funded window before the interruptible prefixes.
+        for (0..entry.code.len * 2 + 2) |i| {
+            const limit: u64 = if (i == 0) std.math.maxInt(u64) else i - 1;
             var fast = try Machine.init(t.allocator, &program, .{}, .{ .instructions = limit });
             defer fast.deinit();
             var generic = try Machine.init(t.allocator, &reference, .{}, .{ .instructions = limit });
             defer generic.deinit();
             try t.expectError(error.RuntimeFailed, fast.execute(&.{}));
             try t.expectError(error.RuntimeFailed, generic.execute(&.{}));
-            try t.expectEqual(generic.steps, fast.steps);
-            try t.expectEqualDeep(generic.failure.?.trace, fast.failure.?.trace);
-            try t.expectEqualStrings(generic.failure.?.text(), fast.failure.?.text());
-            try t.expectEqualDeep(generic.initialized, fast.initialized);
-            try t.expectEqualDeep(generic.globals, fast.globals);
-            if (std.mem.eql(u8, fast.failure.?.text(), case.message)) break;
+            try testing.expectSameEntryFailure(&generic, &fast);
+            if (i == 0) {
+                try t.expectEqualStrings(case.message, fast.failure.?.text());
+            } else if (std.mem.eql(u8, fast.failure.?.text(), case.message)) break;
         } else return error.MissingArithmeticFailure;
     };
 }

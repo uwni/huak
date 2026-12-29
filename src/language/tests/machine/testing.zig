@@ -83,6 +83,23 @@ pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
     return result;
 }
 
+/// Compare the observable state of two failed, single-frame scripts. Each
+/// layout owns its temporaries, so only named locals and globals correspond.
+pub fn expectSameEntryFailure(expected: *const Machine, actual: *const Machine) !void {
+    const t = std.testing;
+    try t.expectEqual(expected.steps, actual.steps);
+    try t.expectEqualDeep(expected.failure.?.trace, actual.failure.?.trace);
+    try t.expectEqualStrings(expected.failure.?.text(), actual.failure.?.text());
+    try t.expectEqualDeep(expected.initialized, actual.initialized);
+    try t.expectEqualDeep(expected.globals, actual.globals);
+    const locals = expected.program.functions[expected.program.entry].local_types.len;
+    for (0..locals) |i| {
+        const status = expected.registers.status.items[i];
+        try t.expectEqual(status, actual.registers.status.items[i]);
+        if (status == .value) try t.expectEqualDeep(expected.registers.values.items[i], actual.registers.values.items[i]);
+    }
+}
+
 /// Explicit registers for malformed code and control-flow probes.
 pub fn registerProgram(functions: []const bytecode.Function, constants: []const Value, names: []const []const u8, global_types: []const Type) !bytecode.Program {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
