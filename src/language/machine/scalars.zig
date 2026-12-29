@@ -62,6 +62,11 @@ inline fn tryArithmetic(frame: View, function: *const bc.Function, ins: I) bool 
         else => return false,
     }
     const addr = ins.address;
+    switch (addr.bind) {
+        .none => if (ins.dst < frame.locals or ins.dst >= frame.values.len) return false,
+        .tagged => if (ins.dst >= frame.locals) return false,
+        else => return false,
+    }
     const x = resident(frame, addr.left, ins.a) orelse return false;
     const y = resident(frame, addr.right, ins.b) orelse return false;
     const value = switch (ins.mode) {
@@ -78,11 +83,9 @@ inline fn tryArithmetic(frame: View, function: *const bc.Function, ins: I) bool 
         else
             return false,
     };
-    switch (addr.bind) {
-        .none => if (ins.dst < frame.locals or ins.dst >= frame.values.len) return false,
-        .tagged => if (ins.dst >= frame.locals or !(validation.exactPrimitive(frame.machine, &value, function.local_types[ins.dst], .finite) catch unreachable)) return false,
-        else => return false,
-    }
+    if (addr.bind == .tagged and
+        !(validation.exactPrimitive(frame.machine, &value, function.local_types[ins.dst], .finite) catch unreachable))
+        return false;
     frame.machine.steps += addr.steps() - 1;
     frame.put(ins.dst, value);
     return true;
