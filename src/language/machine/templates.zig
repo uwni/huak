@@ -17,9 +17,9 @@ const testProgram = testing.testProgram;
 /// storage. Native graphs retain sharing within one returned value.
 pub fn materialize(self: *Machine, value: Value) Error!Value {
     if (!isTemplate(value)) return value;
-    // Source descriptors remain external/immutable. Validate their entire
-    // graph before any clone receives the execution's trusted owner.
-    try validation.checkFiniteExternal(self, value);
+    // A closed execution checks each template at its load or host entry.
+    // Borrowed projections and a direct host writer lack that proof.
+    if (self.inputs != .finite) try validation.checkFiniteExternal(self, value);
     return materializeValidated(self, value);
 }
 
@@ -27,29 +27,34 @@ pub fn materialize(self: *Machine, value: Value) Error!Value {
 /// Read-only `.view` lists are cloned into execution storage; freshly built
 /// ownerless `List.Owned` nodes (allocated on `self.arena`) are claimed in place.
 pub fn materializeValidated(self: *Machine, value: Value) Error!Value {
+    if (value == .list) return materializeList(self, value.list, .bind);
     if (!isTemplate(value)) return value;
-    if (value == .list) {
-        const items = value.list;
-        const may_nest = if (items.storage()) |stored| stored.mayContainTemplate() else true;
-        var nested = false;
-        if (may_nest) {
-            for (0..items.len()) |i| if (isTemplate(items.get(i))) {
-                nested = true;
-                break;
-            };
-        }
-        if (!nested) switch (value.list) {
-            .view, .template => {
-                const copy = try lists.allocateList(self, items);
-                copy.list.owned.owner = self.identity;
-                return copy;
-            },
-            .owned => |storage| {
-                storage.owner = self.identity;
-                return value;
-            },
-        };
+    return materializeRoot(self, value);
+}
+
+fn hasTemplateChildren(list: types.List) bool {
+    if (list.storage()) |stored| if (!stored.mayContainTemplate()) return false;
+    for (0..list.len()) |i| if (isTemplate(list.get(i))) return true;
+    return false;
+}
+
+/// A validated view with no template children needs just one fresh node,
+/// even for copy(). A nested graph may refer back to its materialized root,
+/// so a shallow copy must keep that root separate.
+pub fn materializeList(self: *Machine, list: types.List, mode: enum { bind, copy }) Error!Value {
+    var value: Value = .{ .list = list };
+    if (isTemplate(value)) {
+        if (hasTemplateChildren(list)) {
+            value = try materializeRoot(self, value);
+        } else if (list == .owned) list.owned.owner = self.identity;
     }
+    if (mode == .bind and value.list == .owned) return value;
+    const result = try lists.allocateList(self, value.list);
+    result.list.owned.owner = self.identity;
+    return result;
+}
+
+fn materializeRoot(self: *Machine, value: Value) Error!Value {
     var seen: std.AutoHashMapUnmanaged(SequenceKey, Value) = .empty;
     defer seen.deinit(self.gpa);
     const result = try materializeGraph(self, value, &seen, 0);
@@ -88,7 +93,7 @@ pub const SequenceKey = struct {
     }
 };
 
-fn isTemplate(value: Value) bool {
+pub fn isTemplate(value: Value) bool {
     return switch (value) {
         .list => |list| switch (list) {
             .view, .template => true,
@@ -124,17 +129,15 @@ pub fn materializeGraph(self: *Machine, value: Value, seen: *std.AutoHashMapUnma
             return result;
         },
         .dict => |dict| {
-            const result = try self.arena.allocator().create(types.Dict);
-            result.* = .{};
+            const result = try aggregates.allocateDict(self, dict.entries.count());
             const output: Value = .{ .dict = result };
             try seen.put(self.gpa, key, output);
             for (dict.entries.keys(), dict.entries.values()) |name, item| {
-                try result.entries.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, name), try materializeGraph(self, item, seen, depth + 1));
+                result.entries.putAssumeCapacityNoClobber(try self.arena.allocator().dupe(u8, name), try materializeGraph(self, item, seen, depth + 1));
             }
             return output;
         },
         .record => |record_value| {
-            _ = try aggregates.recordDescriptor(self, record_value);
             const result = try self.arena.allocator().create(types.Record);
             result.* = .{ .kind = record_value.kind, .fields = try self.arena.allocator().alloc(Value, record_value.fields.len) };
             const output: Value = .{ .record = result };

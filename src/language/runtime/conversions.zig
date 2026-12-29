@@ -32,10 +32,6 @@ pub fn store(self: *Runtime, comptime T: type, list: *std.ArrayList(T), value: T
     return handle(kind, index);
 }
 
-pub fn color(self: *Runtime, value: Value) !DisplayList.Color {
-    return self.colors.items[try checkedIndex(value, .color, self.colors.items.len)];
-}
-
 pub fn penValue(self: *Runtime, value: Value) !DisplayList.Pen {
     return self.pens.items[try checkedIndex(value, .pen, self.pens.items.len)].*;
 }
@@ -47,7 +43,7 @@ fn gradientValue(self: *Runtime, value: Value) !*const DisplayList.Gradient {
 /// A color or a gradient, as what paints a fill or a stroke.
 pub fn paint(self: *Runtime, value: Value) !DisplayList.Paint {
     if (value == .handle and value.handle.kind == .gradient) return .{ .gradient = try gradientValue(self, value) };
-    return .{ .color = try color(self, value) };
+    return .{ .color = try self.color(value) };
 }
 
 /// The value of a paint: its color, or its gradient.
@@ -126,14 +122,6 @@ pub fn checkedIndex(v: Value, kind: types.Builtin, count: usize) !usize {
     return v.handle.index;
 }
 
-pub fn numeric(v: Value) !f64 {
-    return switch (v) {
-        .int => |x| @floatFromInt(x),
-        .number => |x| x,
-        else => error.TypeMismatch,
-    };
-}
-
 pub fn number(v: f64) !Value {
     if (!std.math.isFinite(v)) return error.NonFinite;
     return .{ .number = v };
@@ -144,8 +132,9 @@ pub fn lengthResult(v: f64) !Value {
     return .{ .quantity = units.fromPoints(v) };
 }
 
-pub fn lengthPoints(v: Value) !f64 {
-    return if (v == .quantity) units.toPoints(v.quantity) else numeric(v);
+pub fn lengthPoints(input: Value) !f64 {
+    const v = input.canonicalScalar();
+    return if (v == .quantity) units.toPoints(v.quantity) else types.asNumber(v);
 }
 
 /// Native points for a list of lengths, in one allocation owned by the caller.
@@ -156,13 +145,14 @@ pub fn lengths(allocator: std.mem.Allocator, values: types.List) ![]f64 {
     return result;
 }
 
-pub fn angular(v: Value) !f64 {
+pub fn angular(input: Value) !f64 {
+    const v = input.canonicalScalar();
     if (v == .quantity) {
         if (!v.quantity.dimension.eql(.rotation)) return error.DimensionMismatch;
         _ = try v.quantity.checked();
         return v.quantity.value;
     }
-    return numeric(v);
+    return types.asNumber(v);
 }
 
 pub fn vector(v: Value) !types.Vec2 {
@@ -200,7 +190,17 @@ test "native geometry converts physical lengths while vector arithmetic retains 
     var runtime = try Runtime.init(a, a, &unused_library, .{});
     defer runtime.deinit();
     const cm: Value = .{ .quantity = try units.applyUnit(1, .cm) };
-    const centre = try numeric_ops.makeVec2(cm, .{ .int = 0 });
+    const scalar: Value = .{ .quantity = .{ .value = 2.5 } };
+    try std.testing.expectEqual(@as(f64, 2.5), try lengthPoints(scalar));
+    try std.testing.expectEqual(@as(f64, 2.5), try angular(scalar));
+    try std.testing.expectError(error.DimensionMismatch, angular(cm));
+    try std.testing.expectError(error.DimensionMismatch, lengthPoints(.{ .quantity = try units.applyUnit(1, .rad) }));
+    const area: Value = .{ .quantity = .{ .value = 2, .dimension = .{ .length = 2 } } };
+    try std.testing.expectError(error.DimensionMismatch, lengthPoints(area));
+    try std.testing.expectError(error.DimensionMismatch, angular(area));
+    try std.testing.expectEqual(2, (try builtin_calls.invoke(&runtime, a, .floor, &.{scalar})).number);
+    try std.testing.expectError(error.TypeMismatch, builtin_calls.invoke(&runtime, a, .floor, &.{cm}));
+    const centre = try numeric_ops.makeVector(2, .{ cm, .{ .int = 0 } }, .unchecked);
     const canvas = try builtin_calls.invoke(&runtime, a, .picture, &.{ cm, cm });
     try std.testing.expectApproxEqAbs(@as(f64, 720.0 / 25.4), (try testOwner(canvas).scene.settings(canvas.object.index)).size.?.x, 1e-12);
     const curve = try builtin_calls.invoke(&runtime, a, .circle, &.{ centre, cm });
@@ -224,13 +224,25 @@ test "native geometry converts physical lengths while vector arithmetic retains 
     try std.testing.expectError(error.DimensionMismatch, builtin_calls.invoke(&runtime, a, .rotate, &.{cm}));
 }
 
+test "runtime color lookup checks the registry and the handle kind" {
+    const a = std.testing.allocator;
+    var unused_library: typst.Library = undefined;
+    var runtime = try Runtime.init(a, a, &unused_library, .{});
+    defer runtime.deinit();
+    const black = try paintResult(&runtime, .{ .color = .black });
+    try std.testing.expectEqual(DisplayList.Color.black, try runtime.color(black));
+    try std.testing.expectError(error.TypeMismatch, runtime.color(handle(.pen, black.handle.index)));
+    try std.testing.expectError(error.TypeMismatch, runtime.color(handle(.color, runtime.colors.items.len)));
+    try std.testing.expectError(error.TypeMismatch, runtime.color(.unit));
+}
+
 test "aggregate runtime sparse optional builtin slots retain host defaults" {
     const a = std.testing.allocator;
     var unused_library: typst.Library = undefined;
     var runtime = try Runtime.init(a, a, &unused_library, .{});
     defer runtime.deinit();
     const red = try builtin_calls.invoke(&runtime, a, .rgb, &.{ .{ .int = 1 }, .{ .int = 0 }, .{ .int = 0 }, .omitted });
-    try std.testing.expectEqual(@as(f64, 1), (try color(&runtime, red)).a);
+    try std.testing.expectEqual(@as(f64, 1), (try runtime.color(red)).a);
     const default_pen = try penValue(&runtime, try builtin_calls.invoke(&runtime, a, .pen, &.{red}));
     const brush = try penValue(&runtime, try builtin_calls.invoke(&runtime, a, .pen, &.{ red, .omitted, .omitted, .{ .string = "round" }, .omitted, .omitted, .omitted, .omitted }));
     try std.testing.expectEqual(default_pen.width, brush.width);

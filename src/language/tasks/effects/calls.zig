@@ -32,7 +32,7 @@ pub fn call(self: *Analysis, state: *State, instruction_: bc.Instruction, compti
             try self.push(state, result);
         },
         .call_value, .bind_function => {
-            const effect = instruction_.stackEffect();
+            const effect = instruction_.arity() orelse return self.invalid();
             if (effect.consumed > state.stack.items.len) return self.invalid();
             const values = state.stack.items[state.stack.items.len - effect.consumed ..];
             const function = values[0];
@@ -67,11 +67,7 @@ fn userCall(self: *Analysis, index: u32, arguments: []const Value) Allocator.Err
             break;
         }
     };
-    _ = self.mergeSummary(summary);
-    for (function.default_functions[@min(arguments.len, function.default_functions.len)..]) |default|
-        if (default) |callee| {
-            _ = self.mergeCall(callee);
-        };
+    self.mergeCall(index, arguments.len, summary);
     var result = Value.ordinary(function.result);
     result.fresh_owner = summary.fresh_owner;
     self.saw_user_call = true;

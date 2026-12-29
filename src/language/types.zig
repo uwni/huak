@@ -8,6 +8,22 @@ pub const Builtin = kind.Builtin;
 pub const NonOptional = kind.NonOptional;
 pub const Type = kind.Type;
 
+/// A supplied argument addresses a fixed parameter or a variadic element.
+/// Only native signatures use an omitted marker. A bytecode default fills
+/// its slot with a real value before the function body starts.
+pub const ParameterSlot = struct {
+    kind: Type,
+    allows_omitted: bool,
+
+    pub fn resolve(fixed: []const Type, variadic: ?Type, native_minimum: ?usize, index: usize) ?ParameterSlot {
+        const expected = if (index < fixed.len) fixed[index] else variadic orelse return null;
+        return .{
+            .kind = expected,
+            .allows_omitted = if (native_minimum) |required| index >= required else false,
+        };
+    }
+};
+
 pub const Vec2 = struct {
     x: f64,
     y: f64,
@@ -105,8 +121,16 @@ pub const Function = union(enum) {
         };
     }
 };
-/// Stable VM ownership identity. The byte gives each allocation a distinct address.
-pub const Ownership = struct { marker: u8 = 0 };
+/// Preloaded nodes remain writable by the preparing VM. Only nodes
+/// created after entry carry the current execution's validation proof.
+pub const Ownership = struct {
+    prepared: ?*const Ownership = null,
+
+    pub fn owns(self: *const Ownership, owner: ?*const Ownership) bool {
+        const id = owner orelse return false;
+        return id == self or id == self.prepared;
+    }
+};
 /// One list value. Read-only views borrow slices of Values; read-only
 /// templates hold immutable columnar storage; mutable storage has a stable
 /// execution owner and is shared by reference when the value is copied.
@@ -209,19 +233,42 @@ pub const Value = union(enum) {
         return null;
     }
 
-    pub fn isTypstPassable(self: Value) bool {
-        return switch (self) {
-            .int, .boolean => true,
-            .number => |numeric_value| std.math.isFinite(numeric_value),
-            .string => |string| std.unicode.utf8ValidateSlice(string),
-            .quantity => |quantity| blk: {
-                if (!quantity.dimension.eql(.distance)) break :blk false;
-                _ = units.toPoints(quantity) catch break :blk false;
-                break :blk true;
+    /// The native layout boundary accepts lengths in points and both
+    /// runtime representations of a dimensionless float.
+    pub const TypstInput = union(enum) {
+        int: i64,
+        number: f64,
+        points: f64,
+        boolean: bool,
+        string: []const u8,
+        color: usize,
+        module: usize,
+    };
+
+    /// Adapters interpreting a scalar use the same representation as
+    /// arithmetic results. The caller keeps its original tag and payload.
+    pub fn canonicalScalar(self: Value) Value {
+        return if (self == .quantity) fromQuantity(self.quantity) else self;
+    }
+
+    pub fn typstInput(self: Value) ?TypstInput {
+        return switch (self.canonicalScalar()) {
+            .int => |n| .{ .int = n },
+            .boolean => |b| .{ .boolean = b },
+            .number => |n| if (std.math.isFinite(n)) .{ .number = n } else null,
+            .quantity => |q| .{ .points = units.toPoints(q) catch return null },
+            .string => |s| if (std.unicode.utf8ValidateSlice(s)) .{ .string = s } else null,
+            .handle => |h| switch (h.kind) {
+                .color => .{ .color = h.index },
+                .typst_module => .{ .module = h.index },
+                else => null,
             },
-            .handle => |handle| handle.kind == .color or handle.kind == .typst_module,
-            else => false,
+            else => null,
         };
+    }
+
+    pub fn isTypstPassable(self: Value) bool {
+        return self.typstInput() != null;
     }
 
     pub fn valueType(self: Value) Type {
@@ -287,12 +334,27 @@ pub fn ownedList(arena: std.mem.Allocator, comptime tag: ?std.meta.Tag(Value), i
 pub fn fromQuantity(quantity: units.Quantity) Value {
     return if (quantity.dimension.eql(.scalar)) .{ .number = quantity.value } else .{ .quantity = quantity };
 }
+/// A native consumer needs the magnitude. The original tag is observable
+/// through script operators and callbacks and must survive in its slot.
+pub fn asNumber(value: Value) error{TypeMismatch}!f64 {
+    const q = try asQuantity(value);
+    if (!q.dimension.eql(.scalar)) return error.TypeMismatch;
+    return q.value;
+}
+
 pub fn asQuantity(value: Value) error{TypeMismatch}!units.Quantity {
     return switch (value) {
-        .int => |v| .{ .value = @floatFromInt(v) },
-        .number => |v| .{ .value = v },
-        .quantity => |v| v,
+        inline .int, .number, .quantity => |v| scalarQuantity(v),
         else => error.TypeMismatch,
+    };
+}
+
+pub fn scalarQuantity(x: anytype) units.Quantity {
+    return switch (@TypeOf(x)) {
+        i64 => .{ .value = @floatFromInt(x) },
+        f64 => .{ .value = x },
+        units.Quantity => x,
+        else => @compileError("expected a scalar"),
     };
 }
 

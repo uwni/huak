@@ -322,7 +322,7 @@ fn parsePointValue(raw: Value, comptime dimension: units.Dimension) !geometry.Po
 
 fn parseColorValue(raw: Value, runtime: ?*Runtime) !DisplayList.Color {
     const rt = runtime orelse return error.TypeMismatch;
-    const c = try conversions.color(rt, raw);
+    const c = try rt.color(raw);
     if (!c.valid()) return error.InvalidColor;
     return c;
 }
@@ -363,7 +363,7 @@ fn parseKeys(allocator: std.mem.Allocator, comptime T: type, input: types.List, 
 }
 
 fn finiteNumeric(value: Value) !f64 {
-    const result = try conversions.numeric(value);
+    const result = try types.asNumber(value);
     if (!std.math.isFinite(result)) return error.NonFinite;
     return result;
 }
@@ -374,7 +374,7 @@ fn parseScalarValue(value: Value, comptime dimension: units.Dimension) !f64 {
     else if (dimension.eql(.rotation))
         try conversions.angular(value)
     else
-        try conversions.numeric(value);
+        try types.asNumber(value);
     if (!std.math.isFinite(result)) return error.NonFinite;
     return result;
 }

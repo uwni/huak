@@ -8,6 +8,37 @@ const Diagnostic = source.Diagnostic;
 const compilation = @import("../../compiler.zig");
 const compile = compilation.compile;
 
+test "compact loops retain the logical propagation bound and final store budget" {
+    const t = std.testing;
+    const Machine = @import("../../Machine.zig");
+    // There are four joins per loop and one initial state. Each state
+    // has four bindings per loop plus two globals. Three of the joins
+    // also carry a value. These sizes straddle the proof-cell limit.
+    for ([_]usize{ 127, 128 }) |count| {
+        var input: std.ArrayList(u8) = .empty;
+        defer input.deinit(t.allocator);
+        try input.appendSlice(t.allocator, "acc:=2\n");
+        for (0..count) |_| try input.appendSlice(t.allocator, "for i in 1:0 do end\n");
+        try input.appendSlice(t.allocator, "out:=acc+1");
+        const cells = (4 * count + 1) * (4 * count + 2) + 3 * count;
+        const folds = cells <= @import("../../optimizer/propagation.zig").limits.cells;
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator, input.items, "proof-budget.huak", .{ .optimize = true }, &diagnostic);
+        defer program.deinit();
+        const prefix = 13 * count + 4;
+        var limited = try Machine.init(t.allocator, &program, .{}, .{ .instructions = prefix });
+        defer limited.deinit();
+        try t.expectError(error.RuntimeFailed, limited.execute(&.{}));
+        try t.expectEqual(prefix, limited.steps);
+        try t.expectEqual(folds, limited.getGlobal("out") != null);
+        var full = try Machine.init(t.allocator, &program, .{}, .{});
+        defer full.deinit();
+        _ = try full.execute(&.{});
+        try t.expectEqual(if (folds) prefix + 1 else prefix + 3, full.steps);
+        try t.expectEqual(3, full.getGlobal("out").?.int);
+    }
+}
+
 test "constant propagation combines folding branch pruning and persistent globals" {
     const input =
         \\BASE:=2*3

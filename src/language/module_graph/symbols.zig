@@ -20,7 +20,7 @@ pub fn symbol(self: *ModuleGraph, unit: *ModuleGraph.Unit, id: Parser.ScopeId, n
 }
 
 pub fn checkOrdinary(self: *ModuleGraph, unit: *ModuleGraph.Unit, id: Parser.ScopeId, name: []const u8, span: source.Span) !void {
-    for (unit.headers.scopes[id].ordinary_names) |ordinary| if (std.mem.eql(u8, name, ordinary.name))
+    if (unit.headers.scopes[id].ordinary_names.contains(name))
         return self.fail(unit, span, "name '{s}' conflicts with an imported binding in the same scope", .{name});
 }
 

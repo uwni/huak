@@ -70,7 +70,7 @@ pub fn Binding(comptime Resolver: type) type {
                     if (mixed.args.len < 1 + @as(usize, @intFromBool(mixed.leading))) return self.fail(mixed.operator.span, "missing mixfix arguments", .{});
                     if (mixed.leading) try self.flatten(mixed.args[0], depth + 1);
                     const group = try self.resolver.operatorGroup(mixed);
-                    if (group >= self.table.groups.items.len) return self.fail(mixed.operator.span, "invalid precedence group", .{});
+                    if (group >= self.table.groups().len) return self.fail(mixed.operator.span, "invalid precedence group", .{});
                     try self.append(.{ .operator = .{ .group = group, .span = mixed.operator.span, .kind = .{ .custom_mixfix = mixed } } });
                     try self.flatten(mixed.args[mixed.args.len - 1], depth + 1);
                 },
@@ -120,15 +120,15 @@ pub fn Binding(comptime Resolver: type) type {
                             switch (try self.table.compare(top.group, incoming.group)) {
                                 .higher => try self.reduce(),
                                 .lower => break,
-                                .unrelated => return self.fail(incoming.span, "precedence groups '{s}' and '{s}' are unrelated; add parentheses", .{ self.table.groups.items[top.group].name, self.table.groups.items[incoming.group].name }),
+                                .unrelated => return self.fail(incoming.span, "precedence groups '{s}' and '{s}' are unrelated; add parentheses", .{ self.table.groups()[top.group].name, self.table.groups()[incoming.group].name }),
                                 .same => {
                                     // Prefix operands include operators of equal
                                     // binding strength, matching existing unary rules.
                                     if (top.isPrefix()) break;
-                                    switch (self.table.groups.items[top.group].associativity) {
+                                    switch (self.table.groups()[top.group].associativity) {
                                         .left => try self.reduce(),
                                         .right => break,
-                                        .none => return self.fail(incoming.span, "precedence group '{s}' is nonassociative; add parentheses", .{self.table.groups.items[top.group].name}),
+                                        .none => return self.fail(incoming.span, "precedence group '{s}' is nonassociative; add parentheses", .{self.table.groups()[top.group].name}),
                                     }
                                 },
                             }

@@ -9,6 +9,7 @@ const immutable = @import("../../optimizer/value.zig");
 const keyOf = immutable.keyOf;
 const scalarValid = immutable.scalarValid;
 const optimizer = @import("../../optimizer.zig");
+const optimize = @import("testing.zig").optimize;
 
 test "constant pool compaction merges exact values and preserves signed zero and identities" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -17,40 +18,69 @@ test "constant pool compaction merges exact values and preserves signed zero and
     var pool: std.ArrayList(Value) = .empty;
     const template = types.listView(&.{.{ .int = 1 }});
     try pool.appendSlice(a, &.{ .{ .int = 42 }, .{ .int = 42 }, .{ .number = 0 }, .{ .number = -0.0 }, .{ .string = "field" }, .{ .string = "field" }, template, template, .{ .int = 999 } });
-    const code = [_]Instruction{
+    var code = [_]Instruction{
         .{ .op = .constant, .a = 0 }, .{ .op = .constant, .a = 1 }, .{ .op = .constant, .a = 2 }, .{ .op = .constant, .a = 3 },
         .{ .op = .field, .a = 4 },    .{ .op = .typst, .a = 5 },    .{ .op = .constant, .a = 6 }, .{ .op = .constant, .a = 7 },
         .{ .op = .halt },
     };
-    var functions = [_]bc.Function{.{ .name = "test", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }};
-    try optimizer.compactConstants(a, &functions, &pool);
+    try optimizer.compactConstants(a, &.{&code}, &pool);
     try std.testing.expectEqual(@as(usize, 6), pool.items.len);
-    const rewritten = functions[0].code;
-    try std.testing.expectEqual(rewritten[0].a, rewritten[1].a);
-    try std.testing.expect(rewritten[2].a != rewritten[3].a);
-    try std.testing.expectEqual(rewritten[4].a, rewritten[5].a);
-    try std.testing.expect(rewritten[6].a != rewritten[7].a);
+    try std.testing.expectEqual(code[0].a, code[1].a);
+    try std.testing.expect(code[2].a != code[3].a);
+    try std.testing.expectEqual(code[4].a, code[5].a);
+    try std.testing.expect(code[6].a != code[7].a);
 }
 
 fn allocationCase(allocator: Allocator) !void {
     var pool: std.ArrayList(Value) = .empty;
     defer pool.deinit(allocator);
     try pool.appendSlice(allocator, &.{ .{ .int = 2 }, .{ .int = 3 }, .{ .boolean = true } });
-    const input = [_]Instruction{
+    var input = [_]Instruction{
         .{ .op = .constant, .a = 2 }, .{ .op = .jump_if_false, .a = 7 },
         .{ .op = .constant },         .{ .op = .constant, .a = 1 },
         .{ .op = .add },              .{ .op = .store_global },
         .{ .op = .jump, .a = 7 },     .{ .op = .halt },
     };
-    const output = try optimizer.optimize(allocator, &input, &pool, .{});
-    defer allocator.free(output);
-    var functions = [_]bc.Function{.{ .name = "test", .code = output, .parameters = &.{}, .result = .unit, .local_types = &.{} }};
-    try optimizer.compactConstants(allocator, &functions, &pool);
-    if (functions[0].code.ptr != output.ptr) allocator.free(functions[0].code);
+    const output = try optimizer.optimizeInPlace(allocator, &input, &pool, .{});
+    try optimizer.compactConstants(allocator, &.{output}, &pool);
 }
 
 test "all optimizer and pool-compaction allocation failures release temporary storage" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationCase, .{});
+}
+
+fn sharedCompaction(allocator: Allocator) !void {
+    const t = std.testing;
+    var pool: std.ArrayList(Value) = .empty;
+    defer pool.deinit(allocator);
+    var first = "field".*;
+    var second = "field".*;
+    const values = [_]Value{
+        .{ .string = "field" }, .{ .int = 7 }, .{ .string = &first }, .{ .string = &second }, .{ .int = 8 },
+    };
+    try pool.appendSlice(allocator, &values);
+    const left = [_]Instruction{ .{ .op = .field, .a = 3 }, .{ .op = .constant, .a = 4 } };
+    const right = [_]Instruction{ .{ .op = .set_field, .a = 2 }, .{ .op = .constant, .a = 1 } };
+    var a = left;
+    var b = right;
+    optimizer.compactConstants(allocator, &.{ &a, &b }, &pool) catch |err| {
+        try t.expectEqualDeep(&values, pool.items);
+        try t.expectEqualDeep(left, a);
+        try t.expectEqualDeep(right, b);
+        return err;
+    };
+    try t.expectEqual(3, pool.items.len);
+    try t.expectEqual(7, pool.items[0].int);
+    try t.expect(pool.items[1].string.ptr == &first);
+    try t.expectEqual(8, pool.items[2].int);
+    try t.expectEqual(1, a[0].a);
+    try t.expectEqual(1, b[0].a);
+    try t.expectEqual(2, a[1].a);
+    try t.expectEqual(0, b[1].a);
+}
+
+test "compaction keeps the first live spelling and publishes all functions together" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, sharedCompaction, .{});
 }
 
 test "pool compaction remaps field writes and never interns mutable aggregate or omitted constants" {
@@ -66,21 +96,19 @@ test "pool compaction remaps field writes and never interns mutable aggregate or
         .{ .dict = &dictionary }, .{ .dict = &dictionary }, .{ .record = &record },
         .{ .record = &record },   .omitted,                 .omitted,
     });
-    const code = [_]Instruction{
+    var code = [_]Instruction{
         .{ .op = .field, .a = 1, .b = 1 }, .{ .op = .set_field, .a = 2, .b = 1 },
         .{ .op = .constant, .a = 3 },      .{ .op = .constant, .a = 4 },
         .{ .op = .constant, .a = 5 },      .{ .op = .constant, .a = 6 },
         .{ .op = .constant, .a = 7 },      .{ .op = .constant, .a = 8 },
         .{ .op = .halt },
     };
-    var functions = [_]bc.Function{.{ .name = "test", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} }};
-    try optimizer.compactConstants(a, &functions, &pool);
+    try optimizer.compactConstants(a, &.{&code}, &pool);
     try std.testing.expectEqual(@as(usize, 7), pool.items.len);
-    const rewritten = functions[0].code;
-    try std.testing.expectEqual(@as(u32, 0), rewritten[1].a);
-    try std.testing.expectEqual(rewritten[0].a, rewritten[1].a);
-    try std.testing.expectEqual(@as(u32, 1), rewritten[1].b);
-    for ([_]usize{ 2, 4, 6 }) |index| try std.testing.expect(rewritten[index].a != rewritten[index + 1].a);
+    try std.testing.expectEqual(@as(u32, 0), code[1].a);
+    try std.testing.expectEqual(code[0].a, code[1].a);
+    try std.testing.expectEqual(@as(u32, 1), code[1].b);
+    for ([_]usize{ 2, 4, 6 }) |index| try std.testing.expect(code[index].a != code[index + 1].a);
     try std.testing.expect(keyOf(.{ .dict = &dictionary }) == null);
     try std.testing.expect(keyOf(.{ .record = &record }) == null);
     try std.testing.expect(!scalarValid(.omitted));
@@ -111,11 +139,11 @@ test "shared pool index preserves standalone folding through append growth and p
         &.{ .{ .op = .constant, .a = 999 }, .{ .op = .halt } },
     };
     for (cases, 0..) |code, round| {
-        const standalone = try optimizer.optimize(t.allocator, code, &expected, .{ .global_types = &.{.int} });
+        const standalone = try optimize(t.allocator, code, &expected, .{ .global_types = &.{.int} });
         defer t.allocator.free(standalone);
-        const shared = try optimizer.optimize(t.allocator, code, &actual, .{ .global_types = &.{.int}, .pool_index = &index });
+        const shared = try optimize(t.allocator, code, &actual, .{ .global_types = &.{.int}, .pool_index = &index });
         defer t.allocator.free(shared);
-        try t.expect(optimizer.sameCode(standalone, shared));
+        try t.expectEqualDeep(standalone, shared);
         try t.expectEqualDeep(expected.items, actual.items);
         // Force append/reallocation independently of the optimizer. Duplicate
         // values must keep their earliest index across function boundaries.
@@ -141,7 +169,7 @@ fn sharedAllocationCase(allocator: Allocator) !void {
         .{ .op = .halt },
     };
     for (0..3) |_| {
-        const output = try optimizer.optimize(allocator, &code, &constants, .{ .global_types = &.{.int}, .pool_index = &index });
+        const output = try optimize(allocator, &code, &constants, .{ .global_types = &.{.int}, .pool_index = &index });
         defer allocator.free(output);
         try std.testing.expectEqual(@as(i64, 5), constants.items[output[0].a].int);
         try constants.append(allocator, .{ .int = 5 });

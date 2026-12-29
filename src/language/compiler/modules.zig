@@ -45,7 +45,7 @@ pub fn moduleInitializer(self: *const Compiler, expression: *ast.Expr) ?u32 {
 
 pub fn defaultNamespace(self: *const Compiler, context: *Context, name: []const u8, span: Span) ?builtin.Namespace {
     const native = builtin.Namespace.parse(name) orelse return null;
-    return if (self.environment.unit.resolverAt(span.start).readable(self.environment.unit.scopeAt(span.start), name) == null and context.resolve(name, span) == null) native else null;
+    return if (self.environment.unit.resolverAt(span.start).readable(self.environment.unit.scopeAt(span.start), name) == null and context.inserted(name, span, null) == null) native else null;
 }
 
 fn prelude(self: *const Compiler, name: []const u8) ?builtin.Signature {
@@ -171,7 +171,7 @@ pub fn exportNameAt(self: *Compiler, name: []const u8, span: Span, name_span: Sp
             forms[index] = copies;
         } else if (imported_function) |item| forms[index] = item.mixfix[index];
     };
-    try self.export_names.put(self.allocator, name, {});
+    try self.export_names.put(self.build.syntax_allocator, name, {});
     try self.exports.append(self.allocator, .{ .name = name, .target = target, .span = span, .mixfix = forms });
 }
 
@@ -183,7 +183,7 @@ fn copyMixfix(self: *Compiler, form: ast.MixfixForm) !bc.MixfixForm {
 
 pub fn qualifiedTarget(self: *Compiler, name: ast.OperatorName) !CallableTarget {
     const previous = self.environment;
-    self.environment = self.build.environments[name.module.?];
+    self.environment = &self.build.environments[name.module.?];
     defer self.environment = previous;
     const namespace = name.namespace.?;
     const unit = self.environment.unit;

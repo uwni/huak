@@ -39,7 +39,7 @@ pub fn addPlayground(
         .os_tag = .wasi,
         .cpu_features_add = std.Target.wasm.featureSet(&.{.exception_handling}),
     });
-    const modules = engineModules(b, target, .ReleaseSmall, false);
+    const modules = engineModules(b, target, .ReleaseSmall, .private);
     @import("../apps/playground/space_build.zig").link(b, modules.huak.module);
 
     const app = b.addExecutable(.{

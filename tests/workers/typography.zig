@@ -8,6 +8,45 @@ const l = huak.language;
 const pdf_text = @import("../support/pdf.zig");
 const harness = @import("harness.zig");
 
+fn expectSamePictures(serial: *l.OutputBatch, parallel: *l.OutputBatch) !void {
+    try t.expectEqual(serial.len(), parallel.len());
+    for (0..serial.len()) |index| {
+        var expected = try harness.render(serial, index, .svg);
+        defer expected.deinit();
+        var actual = try harness.render(parallel, index, .svg);
+        defer actual.deinit();
+        try t.expectEqualSlices(u8, expected.bytes(), actual.bytes());
+    }
+}
+
+test "dynamic show modules keep metrics in isolated worker tasks" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    var program = try harness.compile(&library,
+        \\import paint.{label, picture}
+        \\small := typ.module[#let style(body) = { set text(size: 10pt); body }]
+        \\fn figure(theme: any) -> picture
+        \\ typ.show theme.style
+        \\ m := typ.metrics
+        \\ p := picture(200,100)
+        \\ object.append(p, object.label(typ[Worker Ω], (5,40)))
+        \\ return p
+        \\end
+        \\first := figure(small)
+        \\second := figure(small)
+    , true);
+    defer program.deinit();
+    try t.expectEqual(1, program.task_regions.len);
+    const names: []const []const u8 = &.{ "first", "second" };
+    var serial = try harness.evaluate(&library, &program, 1, names);
+    defer serial.outputs.deinit();
+    var parallel = try harness.evaluate(&library, &program, 4, names);
+    defer parallel.outputs.deinit();
+    try t.expectEqual(2, parallel.stats.tasks);
+    try t.expectEqual(serial.steps, parallel.steps);
+    try expectSamePictures(&serial.outputs, &parallel.outputs);
+}
+
 test "typ.show module changes delimit task snapshots and shared Program runs stay isolated" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
@@ -36,13 +75,7 @@ test "typ.show module changes delimit task snapshots and shared Program runs sta
         var parallel = try harness.evaluate(&library, &program, 4, names);
         defer parallel.outputs.deinit();
         try t.expect(parallel.stats.tasks >= 4);
-        for (0..names.len) |index| {
-            var expected = try harness.render(&serial.outputs, index, .svg);
-            defer expected.deinit();
-            var actual = try harness.render(&parallel.outputs, index, .svg);
-            defer actual.deinit();
-            try t.expectEqualSlices(u8, expected.bytes(), actual.bytes());
-        }
+        try expectSamePictures(&serial.outputs, &parallel.outputs);
     }
 }
 

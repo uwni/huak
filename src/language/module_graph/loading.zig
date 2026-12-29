@@ -28,7 +28,7 @@ pub fn load(self: *ModuleGraph, resolved: ModuleGraph.ResolvedSource, depth: usi
     const text = try self.allocator.dupe(u8, resolved.source);
     const format = if (depth != 0 and native == null) FileFormat.fromPath(name) else null;
     const headers: Parser.Headers = if (format != null) .{
-        .scopes = &.{.{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 0 }, .ordinary_names = &.{} }},
+        .scopes = &.{.{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 0 } }},
         .imports = &.{},
         .operators = &.{},
     } else Parser.scanHeaders(self.syntax, text, self.options, self.diagnostic) catch |err| {

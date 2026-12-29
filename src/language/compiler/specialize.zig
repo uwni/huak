@@ -7,16 +7,16 @@ const source = @import("../source.zig");
 const bc = @import("../bytecode.zig");
 const function_types = @import("../function_types.zig");
 const Type = bc.Type;
-const Value = bc.Value;
 const Span = source.Span;
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 const symbols = @import("symbols.zig");
+const declarations = @import("declarations.zig");
 const statements = @import("statements.zig");
 const expressions = @import("expressions.zig");
-const evaluation = @import("evaluation.zig");
+const defaults = @import("template_defaults.zig");
+const Pool = @import("Pool.zig");
 const typst = @import("typst.zig");
-const DefaultReferences = evaluation.DefaultReferences;
 const definitelyReturns = statements.definitelyReturns;
 
 pub const max_instantiation_depth = 64;
@@ -25,58 +25,115 @@ pub const max_specializations_per_template = 256;
 pub const Specialization = struct {
     /// Concrete type per parameter slot (fixed slots, plus variadic element type if variadic).
     key: []const Type,
-    function: u32,
-    result: ?Type = null,
-    compiling: bool = false,
+    template: u32,
+    descriptor: bc.Function,
+    availability: symbols.Availability = .{},
+    signature: enum { resolving, inferring, resolved } = .resolving,
+    index: ?u32 = null,
+    body: ?Context.Body = null,
+    pool: Pool = .{},
+
+    /// A type query and a discarded default can both require full inference.
+    /// Only a real caller takes ownership of the code. Reserve the index
+    /// before following captured edges, including references back to us.
+    pub fn publish(self: *Specialization, compiler: *Compiler) anyerror!u32 {
+        if (self.index) |index| return index;
+        std.debug.assert(self.signature == .resolved);
+        const template = &compiler.build.templates.items[self.template];
+        const previous = compiler.enter(&compiler.build.environments[template.module]);
+        defer compiler.environment = previous;
+        var function = self.descriptor;
+        function.parameters = try compiler.allocator.dupe(Type, function.parameters);
+        function.parameter_names = try compiler.allocator.dupe([]const u8, function.parameter_names);
+        function.defaults = &.{};
+        function.default_functions = &.{};
+        const index = try compiler.addFunction(function);
+        self.index = index;
+        try defaults.publish(compiler, template, self.descriptor, index);
+        try compiler.pending_bodies.append(compiler.build.syntax_allocator, .{ .function = index, .source = .{ .instance = self } });
+        return index;
+    }
+
+    pub fn install(self: *Specialization, compiler: *Compiler) !void {
+        const index = self.index.?;
+        if (self.body) |body| {
+            try self.pool.publish(compiler, body.code, body.locations);
+            body.install(compiler, index);
+        } else {
+            // A declared result survives a postponed default. Its body
+            // follows the ordinary declared-function path on publication.
+            const template = compiler.build.templates.items[self.template];
+            try declarations.compileBody(compiler, index, template.statement, null);
+        }
+    }
 };
 
 pub const Template = struct {
     module: u32,
     statement: *ast.Stmt,
-    specializations: std.ArrayList(Specialization) = .empty,
+    parameters: ?*const @import("template_calls.zig").TemplateParams = null,
+    resolving_parameters: bool = false,
+    defaults: defaults.Defaults = .pending,
+    default_availability: symbols.Availability = .{},
+    specializations: std.ArrayList(*Specialization) = .empty,
 };
 
-pub const Instantiated = struct {
-    function: u32,
-    result: Type,
-};
-
-/// Evaluate the static type of `expr` in `context` without emitting bytecode
-/// or mutating shared pools / module state. Nested instantiations or on-demand
-/// compilations triggered inside `expr` run with `type_only = false` and retain
-/// their emitted pools intact.
+/// Evaluate the static type of `expr` without emitting bytecode. A nested
+/// specialization can finish inference here and wait for a real caller.
 pub fn evalTypeOf(self: *Compiler, context: ?*Context, expr: *ast.Expr) anyerror!Type {
+    var query: symbols.Inference = .{};
+    query.begin(self);
+    defer query.end(self, .signature);
     var scratch = Context.init(self, false, false, .any);
     scratch.type_only = true;
     scratch.block_depth = 1;
     if (context) |ctx| {
         scratch.expansion = ctx.expansion;
-        scratch.locals = try ctx.locals.clone(self.build.syntax_allocator);
-        try scratch.local_types.appendSlice(self.build.syntax_allocator, ctx.local_types.items);
-        scratch.type_env.restore(try ctx.type_env.snapshot(self.build.syntax_allocator));
+        scratch.uses = ctx.uses;
+        scratch.shared_locals = @min(ctx.shared_locals, ctx.local_types.items.len);
+        scratch.demand = ctx.demand;
+        const memory = scratch.localAllocator();
+        scratch.locals = try ctx.locals.clone(memory);
+        try scratch.local_types.appendSlice(memory, ctx.local_types.items);
+        scratch.type_env = ctx.type_env.borrow();
+        scratch.local_limits = ctx.local_limits;
     }
-    var decls: symbols.Declarations = .{ .compiler = self, .context = &scratch };
+    var decls: symbols.Declarations = .init(self, &scratch);
     try ast_walk.walk(&decls, .{ .expression = expr });
-    return expressions.compileExpression(self, &scratch, expr);
+    const value = try expressions.compileExpression(self, &scratch, expr);
+    try typst.checkShows(&scratch, context);
+    try query.availability.asSignature().check(self);
+    return value.kind;
 }
 
-/// Compile a synthesized parameter/field default expression into `function_index`.
-pub fn compileDefaultFunction(
+/// A declared result allows references to globals still being inferred.
+/// An unannotated default must establish its own type from known operands.
+pub fn compileDefaultBody(
     self: *Compiler,
     expression: *ast.Expr,
-    kind: Type,
-    function_index: u32,
+    kind: ?Type,
     span: Span,
-) anyerror!void {
-    var context = Context.init(self, false, false, kind);
-    var decls: symbols.Declarations = .{ .compiler = self, .context = &context };
+    pool: ?*Pool,
+) anyerror!struct { body: Context.Body, kind: Type, refinement: Context.Ref.Constraint } {
+    var inference: symbols.Inference = .{};
+    inference.begin(self);
+    defer inference.end(self, if (kind == null) .signature else .independent);
+    var context = Context.init(self, false, false, kind orelse .any);
+    context.pending = pool;
+    inference.candidate = kind != null and pool != null;
+    context.default_state = if (kind == null) .inferred else if (inference.candidate) .candidate else .none;
+    var decls: symbols.Declarations = .init(self, &context);
     try ast_walk.walk(&decls, .{ .expression = expression });
     const actual = try expressions.compileExpressionWithExpected(self, &context, expression, kind);
-    try self.require(kind, actual, expression.span);
-    try typst.checkTypstReads(self, &context);
-    _ = try context.emit(.return_value, 0, 0, span);
-    const out_index = function_index - self.function_base;
-    try context.finish(&self.output.items[out_index], &self.output_locations.items[out_index]);
+    if (kind) |expected| try self.requireValue(expected, actual, expression.span);
+    try typst.checkShows(&context, null);
+    if (context.default_state == .deferred) return error.DeferredDefault;
+    if (inference.availability.missing(self)) |dep| {
+        if (kind == null) return dep.unknown(self);
+        return error.DeferredDefault;
+    }
+    _ = try context.effect(.{ .op = .return_value }, actual.window(), span);
+    return .{ .body = context.finish(), .kind = actual.kind, .refinement = actual.refinement };
 }
 
 /// Compile a function body into `context` (whose parameter locals are already
@@ -85,62 +142,44 @@ pub fn compileFunctionBody(
     self: *Compiler,
     context: *Context,
     statement: *ast.Stmt,
-    result_annotation: ?ast.Annotation,
     known_result: ?Type,
 ) anyerror!Type {
     const function = statement.value.function;
     try symbols.collectLocals(self, context, function.body);
 
-    const inferring = result_annotation != null and result_annotation.?.value == .inferred;
-    const expected: Type = if (inferring) .any else (known_result orelse Type.unit);
-    context.infer_result = inferring;
+    const inferring = known_result == null;
+    const expected = known_result orelse Type.any;
+    context.result_inference = if (inferring) self.dependency.? else null;
     context.inferred_result = null;
     context.result = expected;
 
-    if (!inferring and expected.is(.unit)) {
-        try statements.compileStatements(self, context, function.body);
-        try typst.checkTypstReads(self, context);
-        if (!definitelyReturns(function.body)) {
-            try context.constant(.unit, statement.span);
-            _ = try context.emit(.return_value, 0, 0, statement.span);
-        }
-        return Type.unit;
-    }
-
-    if (definitelyReturns(function.body)) {
-        try statements.compileStatements(self, context, function.body);
-        try typst.checkTypstReads(self, context);
-        return if (inferring) context.inferred_result.? else expected;
-    }
-
-    if (function.body.len != 0 and statements.isValueStatement(function.body[function.body.len - 1])) {
-        const last = function.body[function.body.len - 1];
-        try statements.compileStatements(self, context, function.body[0 .. function.body.len - 1]);
+    const body = function.body;
+    const returns = definitelyReturns(body);
+    const tail = !returns and (inferring or !expected.is(.unit)) and
+        body.len > 0 and statements.isValueStatement(body[body.len - 1]);
+    var result = expected;
+    if (tail) {
+        const last = body[body.len - 1];
+        try statements.compileStatements(self, context, body[0 .. body.len - 1]);
         context.block_depth += 1;
-        const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, if (inferring) null else expected);
-        context.block_depth -= 1;
-        const final_type = if (inferring)
-            joinResult(self.build.function_types.items, context.inferred_result, actual)
-        else blk: {
-            try self.require(expected, actual, last.span);
-            break :blk expected;
-        };
-        _ = try context.emit(.return_value, 0, 0, last.span);
-        try typst.checkTypstReads(self, context);
-        return final_type;
+        defer context.block_depth -= 1;
+        const actual = try expressions.compileExpressionWithExpected(self, context, last.value.expression, known_result);
+        if (inferring) {
+            result = joinResult(self.build.function_types.items, context.inferred_result, actual.kind);
+        } else try self.requireValue(expected, actual, last.span);
+        _ = try context.effect(.{ .op = .return_value }, actual.window(), last.span);
+    } else {
+        try statements.compileStatements(self, context, body);
+        if (inferring) result = context.inferred_result orelse Type.unit;
     }
-
-    try statements.compileStatements(self, context, function.body);
-    try typst.checkTypstReads(self, context);
-    if (inferring) {
-        if (context.inferred_result) |returned| if (!returned.is(.unit)) {
-            return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(returned) });
-        };
-        try context.constant(.unit, statement.span);
-        _ = try context.emit(.return_value, 0, 0, statement.span);
-        return Type.unit;
+    try typst.checkShows(context, null);
+    if (!tail and !returns) {
+        if (!result.is(.unit))
+            return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(result) });
+        const unit = try context.constant(.unit, statement.span);
+        _ = try context.effect(.{ .op = .return_value }, unit.window(), statement.span);
     }
-    return self.fail(statement.span, "function '{s}' may finish without returning {f}", .{ function.name, self.fmtType(expected) });
+    return result;
 }
 
 pub fn joinResult(table: []const function_types.FunctionType, previous: ?Type, actual: Type) Type {
@@ -149,160 +188,109 @@ pub fn joinResult(table: []const function_types.FunctionType, previous: ?Type, a
 
 /// Instantiate (or reuse cached specialization of) template `template_id` for
 /// the concrete slot types `slot_types` (fixed slots + variadic element type).
-pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, call_span: Span) anyerror!Instantiated {
+pub fn instantiate(self: *Compiler, template_id: u32, slot_types: []const Type, call_span: Span) anyerror!*Specialization {
     const template = &self.build.templates.items[template_id];
     const statement = template.statement;
     const function = statement.value.function;
 
     for (template.specializations.items) |spec| {
         if (!sameKey(spec.key, slot_types)) continue;
-        if (spec.compiling) {
-            if (spec.result) |known| return .{ .function = spec.function, .result = known };
-            return self.fail(call_span, "recursive function '{s}' with inferred return type '_' requires an explicit return type", .{function.name});
-        }
-        return .{ .function = spec.function, .result = spec.result.? };
+        try template.default_availability.reuse(self);
+        try spec.availability.reuse(self);
+        return switch (spec.signature) {
+            .resolved => spec,
+            .inferring => declarations.recursiveInference(self, call_span, function.name),
+            .resolving => (@import("TypeQuery.zig").Cycle{
+                .span = call_span,
+                .kind = if (template.defaults == .resolving) .defaults else .signature,
+                .name = function.name,
+            }).raise(self),
+        };
     }
 
-    if (self.instantiation_depth >= max_instantiation_depth)
-        return self.fail(call_span, "polymorphic instantiation depth exceeds {d} for '{s}'", .{ max_instantiation_depth, function.name });
     if (template.specializations.items.len >= max_specializations_per_template)
         return self.fail(call_span, "too many polymorphic instantiations ({d}) of '{s}'", .{ max_specializations_per_template, function.name });
 
-    const memory = self.allocator;
     const syntax = self.build.syntax_allocator;
-    const key = try syntax.dupe(Type, slot_types);
-    const fn_index = try self.narrow(self.output.items.len + self.function_base, call_span);
-
-    const parameters = try memory.alloc(Type, function.params.len);
-    const parameter_names = try memory.alloc([]const u8, function.params.len);
-    var variadic: ?Type = null;
-    for (0..function.params.len) |slot| {
-        const param = ast.parameterAtSlot(function.params, slot);
-        parameter_names[slot] = param.name;
-        if (param.variadic) {
-            parameters[slot] = .list;
-            variadic = key[slot];
-        } else {
-            parameters[slot] = key[slot];
-        }
+    const info = template.parameters.?;
+    const layout = info.layout;
+    var parameters = slot_types;
+    var parameter_names = info.names;
+    if (layout.rest) |rest| {
+        const types = try syntax.dupe(Type, slot_types);
+        types[layout.fixed()] = .list;
+        parameters = types;
+        const names = try syntax.alloc([]const u8, function.params.len);
+        @memcpy(names[0..layout.fixed()], info.names);
+        names[layout.fixed()] = function.params[rest].name;
+        parameter_names = names;
     }
 
-    try self.output.append(syntax, .{
+    // Slot types and the descriptor live in syntax. The stable address
+    // survives nested instantiations and growth of either lookup table.
+    const instance = try syntax.create(Specialization);
+    instance.* = .{ .template = template_id, .key = slot_types, .descriptor = .{
         .module = template.module,
         .name = function.name,
         .code = &.{},
         .parameters = parameters,
         .parameter_names = parameter_names,
-        .positional_count = ast.positionalCount(function.params),
-        .variadic = variadic,
+        .positional_count = layout.positional,
+        .variadic = info.declared_variadic,
         .result = .unit,
         .local_types = &.{},
         .span = statement.span,
-    });
-    try self.output_locations.append(syntax, &.{});
+    } };
+    const position = template.specializations.items.len;
+    try template.specializations.append(syntax, instance);
+    // No caller can have captured an incomplete signature. A typed
+    // default blocked on a later store leaves no such cache entry.
+    errdefer if (instance.signature != .resolved) {
+        _ = template.specializations.orderedRemove(position);
+    };
 
-    const spec_index = template.specializations.items.len;
-    try template.specializations.append(syntax, .{
-        .key = key,
-        .function = fn_index,
-        .result = null,
-        .compiling = true,
-    });
+    if (self.instantiation_depth >= max_instantiation_depth)
+        return self.fail(call_span, "polymorphic instantiation depth exceeds {d} for '{s}'", .{ max_instantiation_depth, function.name });
 
-    const saved_env = self.environment;
-    self.environment = self.build.environments[template.module];
+    const saved_env = self.enter(&self.build.environments[template.module]);
+    const visibility = self.visibility;
+    self.visibility = .script;
     self.instantiation_depth += 1;
+    const depth = self.expression_depth;
+    self.expression_depth = 0;
     defer {
+        self.expression_depth = depth;
         self.environment = saved_env;
+        self.visibility = visibility;
         self.instantiation_depth -= 1;
     }
 
-    const resolved_defaults = try resolveSpecializationDefaults(self, template.module, function, parameters);
-    const out_index = fn_index - self.function_base;
-    self.output.items[out_index].defaults = resolved_defaults.defaults;
-    self.output.items[out_index].default_functions = resolved_defaults.default_functions;
+    try defaults.describe(self, template, &instance.descriptor, call_span);
 
     // Declare parameter locals before resolving `-> type(expr)` so parameters are in scope.
+    var inference: symbols.Inference = .{};
+    inference.begin(self);
+    defer inference.end(self, .dependent);
     var context = Context.init(self, false, true, .unit);
-    for (0..function.params.len) |slot| {
-        const param = ast.parameterAtSlot(function.params, slot);
-        try symbols.declareLocal(self, &context, param.name, parameters[slot], false, param.span);
-    }
+    context.pending = &instance.pool;
+    try declarations.declareParameters(self, &context, template.parameters.?.layout, instance.descriptor.parameters);
 
     const known_result: ?Type = if (function.result) |ann| switch (ann.value) {
         .inferred => null,
         else => try self.typeOfInContext(&context, ann),
     } else Type.unit;
-    if (known_result) |res| {
-        self.build.templates.items[template_id].specializations.items[spec_index].result = res;
-        self.output.items[out_index].result = res;
-    }
-
-    const final_result = try compileFunctionBody(self, &context, statement, function.result, known_result);
-    self.output.items[out_index].result = final_result;
-    try context.finish(&self.output.items[out_index], &self.output_locations.items[out_index]);
-    self.build.templates.items[template_id].specializations.items[spec_index].result = final_result;
-    self.build.templates.items[template_id].specializations.items[spec_index].compiling = false;
-    return .{ .function = fn_index, .result = final_result };
-}
-
-fn resolveSpecializationDefaults(
-    self: *Compiler,
-    module: u32,
-    function: @FieldType(@FieldType(ast.Stmt, "value"), "function"),
-    parameters: []const Type,
-) !struct { defaults: []?Value, default_functions: []?u32 } {
-    const memory = self.allocator;
-    const syntax = self.build.syntax_allocator;
-    var defaults: []?Value = &.{};
-    var default_functions: []?u32 = &.{};
-    for (function.params) |param| if (param.default != null) {
-        defaults = try memory.alloc(?Value, function.params.len);
-        @memset(defaults, null);
-        break;
-    };
-    if (defaults.len == 0) return .{ .defaults = defaults, .default_functions = default_functions };
-
-    for (function.params, 0..) |param, ast_index| {
-        const expression = param.default orelse continue;
-        const slot = ast.parameterSlot(function.params, ast_index);
-        const expected_slot = parameters[slot];
-        var references: DefaultReferences = .{ .compiler = self, .parameters = function.params };
-        try ast_walk.walk(&references, .{ .expression = expression });
-        if (!references.dynamic) {
-            const value = try evaluation.constantValue(self, expression, function.params);
-            if (param.annotation == null and !function_types.acceptsType(self.build.function_types.items, expected_slot, value.valueType(), true)) {
-                // Caller explicitly supplied a different type for this unannotated
-                // parameter; omit the default from this specialization.
-                continue;
-            }
-            try self.require(expected_slot, value.valueType(), expression.span);
-            defaults[slot] = value;
-        } else {
-            if (param.annotation == null) {
-                const default_type = try evalTypeOf(self, null, expression);
-                if (!function_types.acceptsType(self.build.function_types.items, expected_slot, default_type, true)) continue;
-            }
-            if (default_functions.len == 0) {
-                default_functions = try memory.alloc(?u32, function.params.len);
-                @memset(default_functions, null);
-            }
-            const def_index = try self.narrow(self.output.items.len + self.function_base, param.span);
-            default_functions[slot] = def_index;
-            try self.output.append(syntax, .{
-                .module = module,
-                .name = try memory.print("<{s}.{s} default>", .{ function.name, param.name }),
-                .code = &.{},
-                .parameters = &.{},
-                .result = expected_slot,
-                .local_types = &.{},
-                .span = param.span,
-            });
-            try self.output_locations.append(syntax, &.{});
-            try compileDefaultFunction(self, expression, expected_slot, def_index, param.span);
-        }
-    }
-    return .{ .defaults = defaults, .default_functions = default_functions };
+    if (known_result) |res| instance.descriptor.result = res;
+    // Explicit contracts are complete before lowering their bodies. Only
+    // an inferred result inherits the body's lexical dependencies.
+    const contract = inference.availability;
+    instance.availability = contract;
+    instance.signature = if (known_result != null) .resolved else .inferring;
+    instance.descriptor.result = try compileFunctionBody(self, &context, statement, known_result);
+    if (known_result != null) inference.availability = contract;
+    instance.availability = inference.availability;
+    instance.body = context.finish();
+    instance.signature = .resolved;
+    return instance;
 }
 
 fn sameKey(a: []const Type, b: []const Type) bool {

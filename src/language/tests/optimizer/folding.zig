@@ -9,7 +9,7 @@ const Allocator = std.mem.Allocator;
 const immutable = @import("../../optimizer/value.zig");
 const KeyContext = immutable.KeyContext;
 const keyOf = immutable.keyOf;
-const optimizer = @import("../../optimizer.zig");
+const optimize = @import("testing.zig").optimize;
 
 const TestResult = union(enum) { value: Value, failure: bc.source.Diagnostic };
 
@@ -27,6 +27,7 @@ fn runTest(code: []const Instruction, locations: []const bc.Location, constants:
         .readonly_globals = &.{false},
     };
     defer program.deinit();
+    try @import("../machine/testing.zig").assign(&program, program.functions, std.testing.allocator);
     var machine = try Machine.init(std.testing.allocator, &program, host, execution_limits);
     defer machine.deinit();
     _ = machine.execute(&.{}) catch |err| {
@@ -66,6 +67,11 @@ test "constant folding keeps exact integers floats booleans and error behavior" 
         .{ .left = .{ .int = std.math.minInt(i64) }, .right = .{ .int = -1 }, .op = .remainder, .folds = true },
         .{ .left = .{ .int = 1 }, .right = .{ .int = 0 }, .op = .divide, .folds = false },
         .{ .left = .{ .number = 1e308 }, .right = .{ .number = 2 }, .op = .multiply, .folds = false },
+        .{ .left = .{ .number = std.math.nan(f64) }, .right = .{ .int = 0 }, .op = .equal, .folds = false },
+        .{ .left = .{ .int = 1 }, .right = .{ .number = std.math.inf(f64) }, .op = .less, .folds = false },
+        .{ .left = .{ .number = std.math.inf(f64) }, .right = .{ .int = 1 }, .op = .make_vec2, .folds = false },
+        .{ .left = .{ .vec2 = .{ .x = 1e308, .y = 1 } }, .right = .{ .int = 2 }, .op = .multiply, .folds = false },
+        .{ .left = .{ .int = 0 }, .right = .{ .quantity = units.fromPoints(2) }, .op = .make_vec2, .folds = true },
         .{ .left = .{ .number = -1 }, .right = .{ .number = 0.5 }, .op = .power, .folds = false },
     };
     for (cases) |case| {
@@ -88,7 +94,7 @@ test "constant folding keeps exact integers floats booleans and error behavior" 
             .{},
         };
         var locations = prior;
-        const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{ .locations = &locations });
+        const result = try optimize(arena.allocator(), &code, &pool, .{ .locations = &locations });
         try std.testing.expectEqual(@as(usize, if (case.folds) 3 else 5), result.len);
         try compareLocated(&code, &prior, result, locations[0..result.len], pool.items);
         if (case.folds) try std.testing.expectEqualDeep(prior[2], locations[0]);
@@ -121,7 +127,7 @@ test "quantity folding preserves dimensions errors and constant identities" {
         };
         const prior = [_]bc.Location{ .{}, .{}, .{ .span = .{ .start = 3, .end = 7 } }, .{}, .{} };
         var locations = prior;
-        const optimized = try optimizer.optimize(arena.allocator(), &code, &pool, .{ .locations = &locations });
+        const optimized = try optimize(arena.allocator(), &code, &pool, .{ .locations = &locations });
         try std.testing.expectEqual(@as(usize, if (case.folds) 3 else 5), optimized.len);
         try compareLocated(&code, &prior, optimized, locations[0..optimized.len], pool.items);
     }
@@ -162,7 +168,7 @@ test "static branch pruning retains host effects only on reachable paths" {
         .{ .op = .store_global, .a = 0 },
         .{ .op = .halt },
     };
-    const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{});
+    const result = try optimize(arena.allocator(), &code, &pool, .{});
     try std.testing.expect(result.len < code.len);
     var before: Log = .{};
     var after: Log = .{};
@@ -179,19 +185,44 @@ test "jump targets form barriers and optimized back edges retain instruction lim
     var pool: std.ArrayList(Value) = .empty;
     try pool.append(arena.allocator(), .{ .int = 1 });
     // The jump enters at the second constant. Folding across that entry would
-    // turn a runtime stack error into a successful computation.
+    // turn a missing input into a successful computation.
     const incoming = [_]Instruction{
         .{ .op = .jump, .a = 2 }, .{ .op = .constant },     .{ .op = .constant },
         .{ .op = .add },          .{ .op = .store_global }, .{ .op = .halt },
     };
     const prior = [_]bc.Location{ .{}, .{}, .{}, .{ .span = .{ .start = 8, .end = 9 } }, .{}, .{} };
     var locations = prior;
-    const reachable = try optimizer.optimize(arena.allocator(), &incoming, &pool, .{ .locations = &locations });
-    try compareLocated(&incoming, &prior, reachable, locations[0..reachable.len], pool.items);
+    const reachable = try optimize(arena.allocator(), &incoming, &pool, .{ .locations = &locations });
+    for ([_][]const Instruction{ &incoming, reachable }, [_][]const bc.Location{ &prior, locations[0..reachable.len] }) |invalid, origins| {
+        // Both expression flows must still be unassemblable. With explicit
+        // register operands the missing input must fail at the same add.
+        try std.testing.expectError(error.InvalidBytecode, runTest(invalid, origins, pool.items, .{}, .{}));
+        const code = try arena.allocator().dupe(Instruction, invalid);
+        for (code, 0..) |*ins, ip| {
+            ins.mode = .tagged;
+            if (ins.op == .constant and ip + 1 < code.len and code[ip + 1].op == .add) ins.dst = 1;
+            if (ins.op == .add) ins.b = 1;
+        }
+        var program = try @import("../machine/testing.zig").registerProgram(&.{.{
+            .name = "jump target",
+            .frame_len = 2,
+            .code = code,
+            .locations = .{ .wide = origins },
+            .parameters = &.{},
+            .result = .unit,
+            .local_types = &.{},
+        }}, pool.items, &.{"result"}, &.{.any});
+        defer program.deinit();
+        var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try std.testing.expectEqualStrings("register is used before initialization", vm.failure.?.text());
+        try std.testing.expectEqualDeep(prior[3].span, vm.failure.?.diagnostic.span);
+    }
     const loop = [_]Instruction{
         .{ .op = .constant }, .{ .op = .pop }, .{ .op = .jump, .a = 0 },
     };
-    const optimized = try optimizer.optimize(arena.allocator(), &loop, &pool, .{});
+    const optimized = try optimize(arena.allocator(), &loop, &pool, .{});
     try std.testing.expectEqual(@as(usize, 1), optimized.len);
     try std.testing.expectEqual(bc.Op.jump, optimized[0].op);
     const stopped = try runTest(optimized, &.{}, pool.items, .{ .instructions = 10 }, .{});
@@ -205,11 +236,11 @@ test "unary errors and invalid constants remain runtime checks" {
     var pool: std.ArrayList(Value) = .empty;
     try pool.appendSlice(arena.allocator(), &.{ .{ .int = std.math.minInt(i64) }, .{ .number = std.math.inf(f64) }, .{ .boolean = false } });
     const overflow = [_]Instruction{ .{ .op = .constant }, .{ .op = .negate }, .{ .op = .store_global }, .{ .op = .halt } };
-    try expectSame(&overflow, try optimizer.optimize(arena.allocator(), &overflow, &pool, .{}), pool.items);
+    try expectSame(&overflow, try optimize(arena.allocator(), &overflow, &pool, .{}), pool.items);
     const nonfinite = [_]Instruction{ .{ .op = .constant, .a = 1 }, .{ .op = .pop }, .{ .op = .halt } };
-    try expectSame(&nonfinite, try optimizer.optimize(arena.allocator(), &nonfinite, &pool, .{}), pool.items);
+    try expectSame(&nonfinite, try optimize(arena.allocator(), &nonfinite, &pool, .{}), pool.items);
     const invalid = [_]Instruction{ .{ .op = .constant, .a = 2 }, .{ .op = .negate }, .{ .op = .pop }, .{ .op = .halt } };
-    try expectSame(&invalid, try optimizer.optimize(arena.allocator(), &invalid, &pool, .{}), pool.items);
+    try expectSame(&invalid, try optimize(arena.allocator(), &invalid, &pool, .{}), pool.items);
 }
 
 test "short circuit branch patterns and forward jump chains preserve boolean values" {
@@ -230,7 +261,7 @@ test "short circuit branch patterns and forward jump chains preserve boolean val
             try code.append(a, .{ .op = .jump, .a = @intCast(jump + 1) });
             try code.append(a, .{ .op = .jump, .a = @intCast(jump + 2) });
             try code.appendSlice(a, &.{ .{ .op = .store_global }, .{ .op = .halt } });
-            try expectSame(code.items, try optimizer.optimize(a, code.items, &pool, .{}), pool.items);
+            try expectSame(code.items, try optimize(a, code.items, &pool, .{}), pool.items);
         }
     }
 }
@@ -248,7 +279,7 @@ test "deterministic finite expression samples execute identically after folding"
             .{ .op = .constant, .a = 2 }, .{ .op = .multiply },         .{ .op = .negate },
             .{ .op = .store_global },     .{ .op = .halt },
         };
-        const result = try optimizer.optimize(arena.allocator(), &code, &pool, .{});
+        const result = try optimize(arena.allocator(), &code, &pool, .{});
         try std.testing.expectEqual(@as(usize, 3), result.len);
         try expectSame(&code, result, pool.items);
     }
@@ -268,9 +299,29 @@ test "pruning exposes another folding round before pipeline convergence" {
         .{ .op = .store_global },
         .{ .op = .halt },
     };
-    const output = try optimizer.optimize(arena.allocator(), &input, &pool, .{ .global_types = &.{.any} });
+    const output = try optimize(arena.allocator(), &input, &pool, .{ .global_types = &.{.any} });
     try expectSame(&input, output, pool.items);
     for (output) |instruction| if (instruction.op == .add or instruction.op == .jump) return error.UnstableOptimizationPipeline;
-    const again = try optimizer.optimize(arena.allocator(), output, &pool, .{ .global_types = &.{.any} });
-    try std.testing.expect(optimizer.sameCode(output, again));
+    const again = try optimize(arena.allocator(), output, &pool, .{ .global_types = &.{.any} });
+    try std.testing.expectEqualDeep(output, again);
+}
+
+test "a duplicated literal keeps its original slot for both writes without indexing the pool" {
+    const t = std.testing;
+    var pool = try @import("testing.zig").pool(t.allocator, &.{ .{ .int = 5 }, .{ .int = 5 } });
+    defer pool.deinit(t.allocator);
+    var index = @import("../../optimizer.zig").PoolIndex.init(t.allocator);
+    defer index.deinit();
+    const code = [_]Instruction{
+        .{ .op = .constant, .a = 1 },       .{ .op = .duplicate },
+        .{ .op = .store_global, .dst = 1 }, .{ .op = .store_global, .a = 1 },
+        .{ .op = .halt },
+    };
+    const result = try optimize(t.allocator, &code, &pool, .{ .global_types = &.{ .int, .int }, .pool_index = &index });
+    defer t.allocator.free(result);
+    var expected = code;
+    expected[1] = .{ .op = .constant, .dst = 1, .a = 1 };
+    try t.expectEqualDeep(expected[0..], result);
+    try t.expectEqual(2, pool.items.len);
+    try t.expectEqual(0, index.indexed_count);
 }

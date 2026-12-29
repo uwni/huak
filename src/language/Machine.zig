@@ -4,11 +4,8 @@ const std = @import("std");
 
 const bytecode = @import("bytecode.zig");
 const types = @import("types.zig");
-const source = @import("source.zig");
 const Value = types.Value;
-const Span = source.Span;
 pub const Host = @import("machine/Host.zig");
-pub const valuesEqual = @import("machine/operators.zig").valuesEqual;
 const function_calls = @import("machine/function_calls.zig");
 const interpreter = @import("machine/interpreter.zig");
 const validation = @import("machine/validation.zig");
@@ -53,28 +50,29 @@ pub const Limits = struct {
     call_depth: usize = 1024,
 };
 pub const Override = struct { name: []const u8, value: []const u8 };
-pub const TraceEntry = struct { function: []const u8, span: Span, module: u32 = 0 };
-pub const RuntimeDiagnostic = struct {
-    diagnostic: source.Diagnostic,
-    native_message: []const u8 = "",
-    trace: []const TraceEntry = &.{},
-
-    pub fn text(self: *const RuntimeDiagnostic) []const u8 {
-        return self.diagnostic.text();
-    }
-};
+pub const TraceEntry = failures.TraceEntry;
+pub const RuntimeDiagnostic = failures.RuntimeDiagnostic;
 pub const Error = error{ RuntimeFailed, OutOfMemory };
-const Frame = struct { module_init: ?u32 = null, function: u32, ip: usize = 0, local_base: usize, stack_base: usize, call_site: Cursor };
+/// A transferred frame starts at the result register. Its continuation
+/// saves the original end of the caller instead of a result index.
+pub const Return = union(enum) { external, register: usize, transfer: usize, module_init: u32, default };
+const Frame = struct {
+    function: u32,
+    /// While suspended for a call, this points immediately past its PC.
+    ip: usize = 0,
+    base: usize,
+    destination: Return,
+};
 
 /// Keep the address of the charged instruction, independent of the next
 /// address in the frame (jumps, returns and batching can all change it).
-const Cursor = union(enum) {
+pub const Cursor = union(enum) {
     initial,
     parameter: *const bytecode.Parameter,
     instruction: Address,
     literal: Address,
 
-    const Address = struct { function: u32, ip: usize };
+    const Address = struct { function: u32, ip: usize, offset: u32 = 0 };
 
     pub fn location(self: Cursor, program: *const bytecode.Program) bytecode.Location {
         return switch (self) {
@@ -82,7 +80,7 @@ const Cursor = union(enum) {
             .parameter => |parameter| .{ .module = parameter.module, .span = parameter.span },
             .instruction, .literal => |address| blk: {
                 const function = &program.functions[address.function];
-                var result = function.location(address.ip);
+                var result = function.eventLocation(address.ip, address.offset);
                 if (self == .literal) result.span.start = function.code[address.ip].b;
                 break :blk result;
             },
@@ -95,28 +93,39 @@ const Cursor = union(enum) {
 /// Keep Program and Host alive until deinit; diagnostic borrows this Machine.
 const Machine = @This();
 
-gpa: std.mem.Allocator,
-arena: @import("ValueArena.zig"),
-program: *const bytecode.Program,
-host: Host,
+const profile_vm = @import("build_options").profile_vm;
+pub const InstructionProbe = @import("machine/InstructionProbe.zig");
+
+// Dispatch updates the site and paid prefix together. Align the hot
+// prefix once per machine so its placement within a cache line is
+// independent of the caller's stack. Individual frames stay compact.
+cursor: Cursor align(std.atomic.cache_line) = .initial,
+steps: u64 = 0,
 limits: Limits,
+program: *const bytecode.Program,
 globals: []Value,
 initialized: []bool,
-module_states: []u8,
-cursor: Cursor = .initial,
-stack: std.ArrayList(Value) = .empty,
-locals: std.ArrayList(Value) = .empty,
-local_initialized: std.ArrayList(bool) = .empty,
+registers: @import("machine/RegisterFile.zig") = .{},
 frames: std.ArrayList(Frame) = .empty,
-/// Stable identity survives moves of Machine itself. Collection nodes and
-/// their buffers belong to this execution's arena.
+
+gpa: std.mem.Allocator,
+arena: @import("ValueArena.zig"),
+host: Host,
+module_states: []u8,
+pending: std.ArrayList(function_calls.Pending) = .empty,
+/// The arena owns both the preparation and execution identities.
 identity: *const types.Ownership,
+/// The first error ends execution. A diagnostic can be absent or only
+/// partly captured if the allocator failed.
+failure_cause: ?Error = null,
 failure: ?RuntimeDiagnostic = null,
-steps: u64 = 0,
+instruction_probe: if (profile_vm) ?InstructionProbe else void = if (profile_vm) null else {},
 /// Frames retained by a suspended coordinating execution. They count
 /// towards the same limit and keep diagnostic limits in user units.
 outer_call_depth: usize = 0,
 started: bool = false,
+program_state: validation.ProgramState = .unchecked,
+inputs: validation.Inputs = .internal,
 parameters_prepared: bool = false,
 /// Execution-local, reproducible stream; never shared with isolated tasks.
 random: std.Random.Xoshiro256 = .init(0),
@@ -136,10 +145,9 @@ pub fn init(gpa: std.mem.Allocator, program: *const bytecode.Program, host: Host
 }
 
 pub fn deinit(self: *Machine) void {
+    self.pending.deinit(self.gpa);
     self.frames.deinit(self.gpa);
-    self.local_initialized.deinit(self.gpa);
-    self.locals.deinit(self.gpa);
-    self.stack.deinit(self.gpa);
+    self.registers.deinit(self.gpa);
     self.arena.deinit();
     self.* = undefined;
 }
@@ -156,18 +164,33 @@ pub fn getGlobalAt(self: *const Machine, index: usize) ?Value {
     return self.globals[index];
 }
 
-pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
-    if (self.failure != null) return error.RuntimeFailed;
+/// A script failure ends this execution, even if a synchronous host
+/// catches the callback error and attempts to resume or call again.
+pub inline fn checkFailure(self: *const Machine) Error!void {
+    if (self.failure_cause) |cause| return cause;
+}
+
+/// Structural comparison performed by a host consumes the same execution
+/// budget as bytecode and can fail while traversing a borrowed graph.
+pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
+    try self.checkFailure();
+    return @import("machine/operators.zig").valuesEqualExternal(self, left, right) catch |err| failures.record(self, err);
+}
+
+fn beginExecution(self: *Machine) Error!void {
+    try self.checkFailure();
     if (self.started) return self.fail("an execution cannot be reused; create a new Machine", .{});
     self.started = true;
-    if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
-        return self.fail("invalid bytecode global metadata", .{});
+}
+
+pub fn execute(self: *Machine, overrides: []const Override) Error!Value {
+    try self.beginExecution();
+    const preloaded = self.parameters_prepared or std.mem.findScalar(bool, self.initialized, true) != null;
     if (!self.parameters_prepared) {
         try self.prepareParameters(overrides);
     } else if (overrides.len != 0) return self.fail("parameters have already been prepared", .{});
     if (self.module_states.len != 0) self.module_states[0] = 1;
-    try function_calls.enter(self, self.program.entry, 0);
-    return self.run(null);
+    return self.runEntry(null, preloaded) catch |err| failures.record(self, err);
 }
 
 /// Copy metadata while its owner is suspended. Proven read-only task
@@ -177,80 +200,145 @@ pub fn inherit(self: *Machine, parent: *const Machine) Error!void {
     @memcpy(self.globals, parent.globals);
     @memcpy(self.initialized, parent.initialized);
     @memcpy(self.module_states, parent.module_states);
+    self.program_state = parent.program_state;
     self.parameters_prepared = true;
 }
 
-/// Evaluate one planned RHS using the existing bytecode and interpreter.
-/// The following global store belongs to the coordinating execution.
+/// Execute the RHS and charge and validate its final store in source order.
+/// Only the coordinator publishes the checked value to other tasks.
 pub fn executeTask(self: *Machine, task: bytecode.Task) Error!Value {
-    if (self.started or task.function >= self.program.functions.len) return error.RuntimeFailed;
-    const code = self.program.functions[task.function].code;
-    if (task.start >= task.end or task.end >= code.len or code[task.end].op != .store_global)
-        return error.RuntimeFailed;
-    self.started = true;
+    try self.beginExecution();
+    if (!task.valid(self.program)) return self.fail("invalid bytecode task", .{});
+    try validation.checkProgram(self);
     self.cursor = .{ .instruction = .{ .function = task.function, .ip = task.start } };
-    try function_calls.enter(self, task.function, 0);
-    self.frames.items[0].ip = task.start;
-    return self.run(task.end);
+    return self.runEntry(&task, true) catch |err| failures.record(self, err);
+}
+
+fn runEntry(self: *Machine, task: ?*const bytecode.Task, preloaded: bool) Error!Value {
+    const function = if (task) |region| region.function else self.program.entry;
+    try function_calls.enter(self, function, .empty, .external);
+    if (task) |region| self.frames.items[0].ip = region.start;
+    // Fresh parameters have just crossed the validation boundary. The host
+    // can replace any slot before execute when it prepared values separately.
+    self.inputs = if (preloaded) try .entry(self) else .finite;
+    defer self.inputs = .internal;
+    return self.runFrames(task);
 }
 
 /// Keep a worker failure independently of its temporary arena. The worker's
 /// base frame replaces the current frame; enclosing imports/calls remain.
 pub fn copyTaskFailure(self: *Machine, child: *const Machine) Error!void {
-    const detail = child.failure orelse return;
-    var copy = detail;
-    copy.native_message = try self.arena.allocator().dupe(u8, detail.native_message);
-    const ancestors = self.frames.items.len -| 1;
-    const trace = try self.arena.allocator().alloc(TraceEntry, detail.trace.len + ancestors);
-    @memcpy(trace[0..detail.trace.len], detail.trace);
-    for (0..ancestors) |index| {
-        const frame = self.frames.items[ancestors - 1 - index];
-        const call = self.frames.items[ancestors - index].call_site.location(self.program);
-        trace[detail.trace.len + index] = .{
-            .function = self.program.functions[frame.function].name,
-            .module = call.module,
-            .span = call.span,
-        };
+    try self.checkFailure();
+    if (child.failure) |*detail| {
+        self.failure = failures.copyTaskDiagnostic(self, detail) catch |err| return failures.record(self, err);
     }
-    copy.trace = trace;
-    self.failure = copy;
+    self.failure_cause = child.failure_cause;
 }
 
 /// Scheduling/ownership failures are reported on the coordinating thread.
 pub fn taskFailure(self: *Machine, cause: anyerror) Error {
-    if (cause == error.OutOfMemory) return error.OutOfMemory;
+    if (cause == error.OutOfMemory) return failures.record(self, error.OutOfMemory);
     return self.fail("parallel construction failed: {s}", .{@errorName(cause)});
 }
 
-pub fn run(self: *Machine, task_end: ?usize) Error!Value {
-    return interpreter.runUntil(self, task_end, 0);
+pub fn run(self: *Machine, task: ?*const bytecode.Task) Error!Value {
+    try self.checkFailure();
+    return self.runFrames(task) catch |err| failures.record(self, err);
 }
+
+fn runFrames(self: *Machine, task: ?*const bytecode.Task) Error!Value {
+    // Tasks and native callbacks may enter without preparing parameters.
+    try validation.checkProgram(self);
+    const raw = self.inputs == .internal;
+    if (raw) self.inputs = .external;
+    defer if (raw) {
+        self.inputs = .internal;
+    };
+    return interpreter.run(self, task);
+}
+
+pub fn native(self: *Machine) Host {
+    self.host.vtable.globals.expose(self);
+    return self.host;
+}
+
+/// Borrow the function and optional final argument for one synchronous
+/// sampling operation. The host must not mutate either graph during the
+/// borrow. Script writes go through the ordinary VM validation paths.
+pub const Callback = struct {
+    machine: *Machine,
+    function: Value,
+    context: ?Value,
+
+    pub fn init(machine: *Machine, function: Value, context: ?Value) Error!Callback {
+        try machine.checkFailure();
+        try validate(machine, function);
+        if (context) |value| try validate(machine, value);
+        return .{ .machine = machine, .function = function, .context = context };
+    }
+
+    /// A parametric mapping shares its context with the parameter function.
+    pub fn withFunction(self: Callback, function: Value) Error!Callback {
+        try self.machine.checkFailure();
+        try validate(self.machine, function);
+        return .{ .machine = self.machine, .function = function, .context = self.context };
+    }
+
+    pub fn invoke(self: Callback, args: []const Value) Error!Value {
+        try self.machine.checkFailure();
+        for (args) |value| try validate(self.machine, value);
+        return self.machine.invokeChecked(self.function, args, self.context) catch |err| failures.record(self.machine, err);
+    }
+
+    fn validate(machine: *Machine, value: Value) Error!void {
+        return validation.checkFiniteExternal(machine, value) catch |err| failures.record(machine, err);
+    }
+};
 
 /// Synchronous native-to-script callback; shares globals, limits and trace.
 pub fn invokeFunction(self: *Machine, function: Value, args: []const Value) Error!Value {
+    return (try Callback.init(self, function, null)).invoke(args);
+}
+
+fn invokeChecked(self: *Machine, function: Value, args: []const Value, context: ?Value) Error!Value {
     const depth = self.frames.items.len;
-    const stack = self.stack.items.len;
-    const locals = self.locals.items.len;
+    const pending = self.pending.items.len;
+    const base = self.registers.values.items.len;
     const cursor = self.cursor;
+    // Host operators and field readers can enter here while the dispatch
+    // loop still holds its local PC. Pin their call site through re-entry
+    // just as for a bytecode call, then restore the original continuation.
+    const saved_ip = if (depth != 0) self.frames.items[depth - 1].ip else 0;
+    if (depth != 0 and cursor == .instruction) self.frames.items[depth - 1].ip = cursor.instruction.ip + 1;
     defer {
         self.frames.items.len = depth;
-        self.stack.items.len = stack;
-        self.locals.items.len = locals;
-        self.local_initialized.items.len = locals;
+        if (depth != 0) self.frames.items[depth - 1].ip = saved_ip;
+        self.pending.items.len = pending;
+        self.registers.release(base);
         self.cursor = cursor;
     }
-    for (args) |arg| try self.push(arg);
-    try function_calls.callValue(self, function, args.len);
-    return if (self.frames.items.len == depth) self.pop() else interpreter.runUntil(self, null, depth);
+    // A host may pass part of the borrowed argument window straight back.
+    // Copy before reserving any frame, even if a default makes the first call.
+    // Mapping and projection callbacks take at most two arguments.
+    var small: [2]Value = undefined;
+    const count = args.len + @as(usize, @intFromBool(context != null));
+    const copy = if (count <= small.len) small[0..count] else try self.gpa.alloc(Value, count);
+    defer if (count > small.len) self.gpa.free(copy);
+    @memcpy(copy[0..args.len], args);
+    if (context) |value| copy[args.len] = value;
+    return try function_calls.callValue(self, function, .{ .external = copy }, .external) orelse self.runFrames(null);
 }
 
 /// Validate/parse CLI values before the native host is constructed. Calling
 /// execute(&.{}) subsequently reuses these values without parsing twice.
 pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void {
-    if (self.failure != null) return error.RuntimeFailed;
+    try self.checkFailure();
+    return self.readParameters(overrides) catch |err| failures.record(self, err);
+}
+
+fn readParameters(self: *Machine, overrides: []const Override) Error!void {
     if (self.parameters_prepared) return self.fail("parameters have already been prepared", .{});
-    if (self.program.global_names.len != self.globals.len or self.program.readonly_globals.len != self.globals.len)
-        return self.fail("invalid bytecode global metadata", .{});
+    try validation.checkProgram(self);
     for (overrides, 0..) |override, index| {
         for (overrides[0..index]) |earlier| if (std.mem.eql(u8, earlier.name, override.name)) return self.fail("parameter '{s}' was supplied twice", .{override.name});
         var found = false;
@@ -268,47 +356,46 @@ pub fn prepareParameters(self: *Machine, overrides: []const Override) Error!void
             supplied = override.value;
             break;
         };
-        const value = if (supplied) |text| try validation.parseParameter(self, parameter.*, text) else parameter.default orelse return self.fail("required parameter '{s}' is missing", .{parameter.name});
-        try validation.checkFiniteExternal(self, value);
-        self.globals[parameter.global] = try validation.coerce(self, value, parameter.kind);
+        self.globals[parameter.global] = try validation.parameterValue(self, parameter.*, supplied);
         self.initialized[parameter.global] = true;
     }
     self.parameters_prepared = true;
     self.cursor = .initial;
 }
 
-pub fn tick(self: *Machine) Error!void {
-    if (self.steps >= self.limits.instructions) return self.fail("instruction limit ({d}) exceeded", .{self.limits.instructions});
-    self.steps += 1;
+pub inline fn remaining(self: *const Machine) u64 {
+    return self.limits.instructions -| self.steps;
 }
 
-pub fn push(self: *Machine, value: Value) Error!void {
-    try self.stack.append(self.gpa, value);
-}
-pub fn pop(self: *Machine) Error!Value {
-    const base = if (self.frames.items.len == 0) 0 else self.frames.items[self.frames.items.len - 1].stack_base;
-    if (self.stack.items.len <= base) return self.fail("invalid bytecode operand stack underflow", .{});
-    return self.stack.pop().?;
-}
-pub fn peek(self: *Machine) Error!Value {
-    const value = try self.pop();
-    try self.push(value);
-    return value;
-}
-pub fn arguments(self: *Machine, count: usize) Error![]Value {
-    const base = if (self.frames.items.len == 0) 0 else self.frames.items[self.frames.items.len - 1].stack_base;
-    if (count > self.stack.items.len - base) return self.fail("invalid bytecode argument stack underflow", .{});
-    return self.stack.items[self.stack.items.len - count ..];
+pub inline fn selectInstruction(self: *Machine, ip: usize) void {
+    self.cursor.instruction.ip = ip;
+    self.cursor.instruction.offset = 0;
 }
 
-pub fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
-    if (self.failure != null) return error.RuntimeFailed;
-    const location = self.cursor.location(self.program);
-    self.failure = .{ .diagnostic = .{ .span = location.span } };
-    const failure = &self.failure.?;
-    failure.diagnostic.writeMessage(format, args);
-    failures.captureTrace(self, failure, location.module) catch return error.OutOfMemory;
-    return error.RuntimeFailed;
+/// Report the prefix before this fetch, including a zero-cost completion.
+pub inline fn observeInstruction(self: *Machine, kind: InstructionProbe.Kind, before: u64) void {
+    const address = self.cursor.instruction;
+    InstructionProbe.observe(self, address.function, address.ip, kind, before);
+}
+
+/// Logical work within a single PC. Group only steps with no intervening
+/// effect, failure or change of source location. Keep the paid prefix.
+pub inline fn charge(self: *Machine, count: u64) Error!void {
+    if (count == 1) {
+        if (self.steps >= self.limits.instructions) return self.exhausted();
+    } else if (count > self.remaining()) {
+        self.steps += self.remaining();
+        return self.exhausted();
+    }
+    self.steps += count;
+}
+
+pub noinline fn exhausted(self: *Machine) Error {
+    return self.fail("instruction limit ({d}) exceeded", .{self.limits.instructions});
+}
+
+pub inline fn fail(self: *Machine, comptime format: []const u8, args: anytype) Error {
+    return failures.report(self, "", format, args);
 }
 
 test {
@@ -316,14 +403,26 @@ test {
     _ = @import("machine/templates.zig");
     _ = @import("machine/operators.zig");
     _ = @import("tests/machine/equality.zig");
+    _ = @import("tests/machine/numeric_inputs.zig");
     _ = @import("machine/iteration.zig");
     _ = @import("tests/machine/aggregates.zig");
+    _ = @import("tests/machine/collections.zig");
     _ = @import("tests/machine/validation.zig");
+    _ = @import("tests/machine/callbacks.zig");
     _ = @import("tests/machine/function_calls.zig");
+    _ = @import("tests/machine/transfer.zig");
+    _ = @import("tests/machine/fusion.zig");
+    _ = @import("tests/machine/addressing.zig");
     _ = @import("tests/machine/interpreter.zig");
+    _ = @import("tests/machine/registers.zig");
+    _ = @import("tests/machine/scalars.zig");
     _ = @import("tests/machine/parameters.zig");
     _ = @import("tests/machine/failures.zig");
+    _ = @import("tests/machine/budget.zig");
+    _ = @import("tests/machine/blocks.zig");
+    _ = @import("tests/machine/scheduling.zig");
     _ = @import("tests/machine/ranges.zig");
+    _ = @import("tests/machine/iteration.zig");
     _ = @import("tests/machine/slices.zig");
     _ = @import("tests/machine/list_append.zig");
     _ = @import("tests/machine/literal_append.zig");

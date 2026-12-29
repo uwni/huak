@@ -153,7 +153,7 @@ test "parameters reject unknown duplicate missing and invalid values before exec
         try std.testing.expectEqual(@as(u64, 0), machine.steps);
         try std.testing.expect(machine.failure != null);
     }
-    program.functions = &.{.{ .name = "script", .code = &.{ ins(.constant, 0), ins(.store_global, 0), ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} }};
+    try testing.assign(&program, &.{.{ .name = "script", .code = &.{ ins(.constant, 0), ins(.store_global, 0), ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, std.testing.allocator);
     program.constants = &.{.{ .int = 3 }};
     var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer machine.deinit();
@@ -223,4 +223,123 @@ test "string parameters validate UTF-8 before native host initialization" {
     defer valid.deinit();
     try valid.prepareParameters(&.{.{ .name = "title", .value = "中文 Ω" }});
     try std.testing.expectEqualStrings("中文 Ω", valid.getGlobal("title").?.string);
+}
+
+test "fresh parameters are checked once and separately prepared values can change" {
+    const t = std.testing;
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ ins(.load_global, 0), ins(.store_global, 1), ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{ "input", "copy" }, &.{ .number, .number });
+    defer program.deinit();
+    program.parameters = &.{.{ .name = "input", .kind = .number, .default = .{ .number = 2.0 }, .global = 0, .span = .{ .start = 0, .end = 5 } }};
+    program.readonly_globals = &.{ true, false };
+    for ([_]bool{ false, true }) |prepared| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        if (prepared) {
+            try vm.prepareParameters(&.{});
+            vm.globals[0] = .{ .number = std.math.nan(f64) };
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            try t.expectEqual(2, vm.steps);
+            try t.expect(vm.getGlobal("copy") == null);
+        } else {
+            _ = try vm.execute(&.{});
+            try t.expectEqual(2.0, vm.getGlobal("copy").?.number);
+        }
+    }
+}
+
+test "malformed declarations and native arities fail only at a charged call" {
+    const t = std.testing;
+    const sqrt = @backingInt(@import("../../builtin.zig").Id.sqrt);
+    for ([_]bool{ false, true }) |native| {
+        const code = [_]I{
+            ins(.load_global, 0),                                                                  ins(.jump_if_false, 6), ins(.constant, 0), ins(.constant, 0),
+            .{ .op = if (native) .call_builtin else .call, .a = if (native) sqrt else 1, .b = 2 }, ins(.pop, 0),           ins(.halt, 0),
+        };
+        var program = try testProgram(&.{
+            .{ .name = "script", .code = &code, .parameters = &.{}, .result = .unit, .local_types = &.{} },
+            .{
+                .name = "f",
+                .code = &.{ ins(.load_local, 0), ins(.return_value, 0) },
+                .parameters = &.{ .int, .int },
+                .defaults = if (native) &.{} else &.{ .{ .int = 1 }, null },
+                .local_types = &.{ .int, .int },
+                .result = .int,
+            },
+        }, &.{.{ .int = 7 }}, &.{"enabled"}, &.{.boolean});
+        defer program.deinit();
+        for ([_]bool{ false, true }) |enabled| {
+            var vm = try Machine.init(t.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            vm.initialized[0] = true;
+            vm.globals[0] = .{ .boolean = enabled };
+            if (enabled) {
+                try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try t.expectEqual(5, vm.steps);
+                try t.expectEqual(4, vm.cursor.instruction.ip);
+                try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), if (native) "invalid argument count" else "invalid default parameter order"));
+            } else _ = try vm.execute(&.{});
+            try t.expectEqual(.check_on_use, vm.program_state);
+        }
+    }
+}
+
+test "validated bytecode does not certify callback arity" {
+    const t = std.testing;
+    const input = "fn f(x:int)->int; x; end; result:=f(2)";
+    var diagnostic: ?source.Diagnostic = null;
+    var program = try @import("../../compiler.zig").compile(t.allocator, input, "arity.huak", .{}, &diagnostic);
+    defer program.deinit();
+    for ([_]types.Function{ .{ .bytecode = 1 }, .{ .native = @backingInt(@import("../../builtin.zig").Id.sqrt) } }) |function| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(.verified, vm.program_state);
+        try t.expectError(error.RuntimeFailed, vm.invokeFunction(.{ .function = function }, &.{}));
+        try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "invalid argument count"));
+    }
+}
+
+test "symbolic execution checks defaults and constants at the first evaluation" {
+    const t = std.testing;
+    const compiler = @import("../../compiler.zig");
+    const script =
+        \\param enabled:bool=false
+        \\fn pred(x:float; q:float=0.0)->bool z:=1.25; true end
+        \\if enabled then expr.solve(pred,0,1) end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?compiler.Diagnostic = null;
+        var program = try compiler.compile(t.allocator, script, "solve.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const functions = try t.allocator.dupe(bytecode.Function, program.functions);
+        defer t.allocator.free(functions);
+        const constants = try t.allocator.dupe(Value, program.constants);
+        defer t.allocator.free(constants);
+        program.functions = functions;
+        program.constants = constants;
+        const pred = for (functions) |*f| {
+            if (std.mem.eql(u8, f.name, "pred")) break f;
+        } else return error.MissingFunction;
+        const original = pred.defaults;
+        const slot = for (constants) |*item| {
+            if (item.* == .number and item.number == 1.25) break item;
+        } else return error.MissingConstant;
+        const nan = std.math.nan(f64);
+        for ([_]Value{ .{ .number = nan }, .{ .quantity = .{ .value = nan } } }) |bad| {
+            const defaults = [_]?Value{ null, bad };
+            for ([_]bool{ false, true }) |parameter| {
+                pred.defaults = if (parameter) &defaults else original;
+                slot.* = if (parameter) .{ .number = 1.25 } else bad;
+                for ([_]bool{ false, true }) |read| {
+                    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+                    defer vm.deinit();
+                    if (read) {
+                        try t.expectError(error.RuntimeFailed, vm.execute(&.{.{ .name = "enabled", .value = "true" }}));
+                        try t.expect(std.mem.find(u8, vm.failure.?.text(), "non-finite") != null);
+                    } else _ = try vm.execute(&.{});
+                    try t.expect(vm.program_state == .check_on_use);
+                }
+            }
+        }
+    }
 }

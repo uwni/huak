@@ -3,7 +3,6 @@ const t = std.testing;
 const withVm = @import("../symbolic/test_vm.zig").withVm;
 const Machine = @import("../../Machine.zig");
 const Runtime = @import("../../Runtime.zig");
-const conversions = @import("../../runtime/conversions.zig");
 const expr = @import("drawing").expr;
 const Color = @import("drawing").style.Color;
 const ColorFunction = @import("../../color/function.zig").ColorFunction;
@@ -15,6 +14,98 @@ const Graph = @import("../../color/graph.zig").ColorGraph;
 
 fn Formula(comptime dim: usize) type {
     return Program(analysis.Formula(dim, .scalar));
+}
+
+fn expansion(_: void, rt: *Runtime, vm: *Machine) !void {
+    var scratch = std.heap.ArenaAllocator.init(t.allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    var ip: usize = 0;
+    const f = vm.getGlobal("paint").?;
+    const expected = try rt.color(try vm.invokeFunction(f, &.{ .{ .number = 0.25 }, .{ .number = 0.5 } }));
+    const unit = expr.partition.Interval{ .low = 0, .high = 1 };
+    const line = try ColorFunction(1).bind(a, rt, vm, vm.getGlobal("slice").?.function, unit, &ip);
+    try t.expectEqual(expected, try line.sample(0.5));
+    const plane = try ColorFunction(2).bind(a, rt, vm, f.function, .{ unit, unit }, &ip);
+    try t.expectEqual(expected, try plane.sample(.{ 0.25, 0.5 }));
+    const formula = try Formula(2).bind(a, rt, vm, f.function, &ip);
+    try t.expectEqual(2, formula.plan.checks.len);
+
+    const Colors = @import("../../color/expressions.zig").Colors(analysis.Formula(2, .conditional));
+    const extra = try Colors.init(a, a, rt, vm, f.function);
+    var engine = (try Colors.Interpreter.bind(a, vm.program, vm.module_states, f.function, .color, .{}, extra)).?;
+    // One reorder and three stores share the pack location. The result is free.
+    const budget = engine.function.firstStep(engine.function.code.len) + 4 - 1;
+    engine.budget.remaining = budget - 1;
+    try t.expectError(error.ExpressionLimit, Colors.Interpreter.Blocks.analyze(t.failing_allocator, &engine, &ip));
+    engine.budget.remaining = budget;
+    const plan = try Colors.Interpreter.Blocks.analyze(a, &engine, &ip);
+    try t.expectEqual(0, engine.budget.remaining);
+    try t.expectEqual(2, plan.operations.len);
+    for (plan.operations) |op| try t.expectEqual(.bind_parameters, engine.function.logicalEvent(op.ip).?.op);
+
+    const bad = vm.getGlobal("bad").?;
+    try t.expectError(error.Unsupported, Formula(2).bind(a, rt, vm, bad.function, &ip));
+    try t.expectEqual(.bind_parameters, vm.program.functions[bad.function.target().bytecode].logicalEvent(ip).?.op);
+    try t.expectError(error.RuntimeFailed, vm.invokeFunction(bad, &.{ .{ .number = 0 }, .{ .number = 0 } }));
+}
+
+test "symbolic expansion binds color lists and observes fixed parameters once" {
+    const script =
+        \\expand_block ramp(u:float,v:float,colors:color...)->color
+        \\    ...
+        \\    color.sample(colors,u*v)
+        \\end
+        \\fn draw(x:float,y:float)->color
+        \\    ramp(x,y,color.rgb(1,0,0),color.rgb(0,0,1)) do end
+        \\end
+        \\expand_block pass(colors:color...)->color; ...; end
+        \\fn wrong(x:float,y:float;c:any=1)->color
+        \\    pass(c) do color.rgb(x,y,0) end
+        \\end
+        \\paint:=draw
+        \\slice:=draw.with(0.25)
+        \\bad:=wrong
+    ;
+    for ([_]bool{ false, true }) |optimize| try withVm(script, optimize, {}, expansion);
+}
+
+fn largePack(_: void, rt: *Runtime, vm: *Machine) !void {
+    const Colors = @import("../../color/expressions.zig").Colors(analysis.Formula(2, .conditional));
+    const Engine = Colors.Interpreter;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f = vm.getGlobal("paint").?.function;
+    var function = vm.program.functions[f.target().bytecode];
+    const code = try a.alloc(@import("../../bytecode.zig").Instruction, Engine.max_work);
+    const n = code.len - function.code.len - 2;
+    @memset(code[0..n], .{ .op = .load_local, .a = 0 });
+    code[n] = .{ .op = .make_list, .a = @intCast(n) };
+    code[n + 1] = .{ .op = .pop };
+    @memcpy(code[n + 2 ..], function.code);
+    function.code = code;
+    var ip: usize = 0;
+    const extra = try Colors.init(a, a, rt, vm, f);
+    var engine = (try Engine.bind(a, vm.program, vm.module_states, f, .color, .{}, extra)).?;
+    engine.function = &function;
+    const plan = try Engine.Blocks.analyze(a, &engine, &ip);
+    try t.expectEqual(n, plan.operations.len);
+    try t.expectEqual(0, engine.budget.remaining);
+
+    // A malformed count must not reserve memory for a nonexistent window.
+    var buffer: [8192]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+    code[n].a = std.math.maxInt(u32);
+    function.code = code[n..];
+    const temp = fixed.allocator();
+    var malformed = (try Engine.bind(temp, vm.program, vm.module_states, f, .color, .{}, extra)).?;
+    malformed.function = &function;
+    try t.expectError(error.Unsupported, Engine.Blocks.analyze(temp, &malformed, &ip));
+}
+
+test "symbolic pack limits include both legal and malformed list windows" {
+    try withVm("fn draw(x:float,y:float)->color; color.rgb(0,0,0); end; paint:=draw", false, {}, largePack);
 }
 
 const source =
@@ -86,7 +177,7 @@ const Frozen = struct {
         self.slice = try Formula(1).bind(self.arena, rt, vm, vm.getGlobal("slice").?.function, &ip);
         for (samples, &self.expected) |x, *row| {
             for (samples, row) |y, *v| {
-                v.* = try conversions.color(rt, try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
+                v.* = try rt.color(try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
             }
         }
     }
@@ -129,7 +220,7 @@ fn checkErrors(_: void, rt: *Runtime, vm: *Machine) !void {
     var ip: usize = 0;
     const guard = vm.getGlobal("guard").?.function;
     try t.expectError(error.Unsupported, Formula(2).bind(arena.allocator(), rt, vm, guard, &ip));
-    try t.expectEqual(.less, vm.program.functions[guard.target().bytecode].code[ip].op);
+    try t.expectEqual(.less, vm.program.functions[guard.target().bytecode].logicalEvent(ip).?.op);
     const f = try Formula(2).bind(arena.allocator(), rt, vm, vm.getGlobal("eager").?.function, &ip);
     var work: usize = 1024;
     var pass = Graph(2).Values.init(t.allocator, f.graph, &work);
@@ -189,21 +280,21 @@ const Decision = struct {
 
     fn prepare(self: *Decision, rt: *Runtime, vm: *Machine) !void {
         const f = vm.getGlobal("field_color").?;
-        const code = vm.program.functions[f.function.target().bytecode].code;
+        const function = &vm.program.functions[f.function.target().bytecode];
         var ip: usize = 0;
         self.bound = try Field.bind(self.arena, rt, vm, f.function, .{ .{ .low = -1, .high = 1 }, .{ .low = 0, .high = 1 } }, &ip);
         const plan = self.bound.source.program.plan;
         try t.expect(plan.inputs.predicates.len != 0);
         try t.expectEqual(2, plan.inputs.targets.len);
-        for (code, 0..) |ins, i| {
+        for (function.code, 0..) |ins, i| {
             if (ins.op == .divide) {
-                self.failure = i;
+                self.failure = function.firstStep(i) + ins.address.operationOffset();
                 break;
             }
         } else return error.MissingDivision;
         for (grid, &self.expected) |x, *row| {
             for (grid, row) |y, *v| {
-                v.* = try conversions.color(rt, try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
+                v.* = try rt.color(try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } }));
             }
         }
     }
@@ -286,13 +377,13 @@ fn checkTables(_: void, rt: *Runtime, vm: *Machine) !void {
     defer pass.deinit();
     try pass.start(.{ 0.25, 0.75 });
     try t.expectError(error.InvalidStyle, blocks.plan.run(&pass, values, &ip));
-    const failed = vm.program.functions[f.function.target().bytecode].code[ip];
+    const failed = vm.program.functions[f.function.target().bytecode].logicalEvent(ip).?;
     try t.expect(failed.op == .call_value or failed.op == .call_builtin);
     try pass.start(.{ 0.75, 0.25 });
     const root = (try blocks.plan.run(&pass, values, &ip)).?;
     const expected = try vm.invokeFunction(f, &.{ .{ .number = 0.75 }, .{ .number = 0.25 } });
     const actual = try pass.evaluate(root);
-    try t.expectEqual(try conversions.color(rt, expected), actual);
+    try t.expectEqual(try rt.color(expected), actual);
     const remaining = work;
     try t.expectEqual(actual, try pass.evaluate(root));
     try t.expectEqual(remaining, work);

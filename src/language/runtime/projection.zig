@@ -50,9 +50,9 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
     var field_tolerance: f64 = 0;
     if (arg.field) |given| if (!(given == .boolean and !given.boolean)) {
         if (given != .function) return error.TypeMismatch;
-        field_tolerance = try convert.numeric(arg.field_tolerance orelse return error.FieldRequiresTolerance);
+        field_tolerance = try types.asNumber(arg.field_tolerance orelse return error.FieldRequiresTolerance);
         if (!(field_tolerance > 0 and std.math.isFinite(field_tolerance))) return error.InvalidFieldTolerance;
-        script = .{ .machine = machine orelse return error.CallbackUnavailable, .function = given };
+        script = .{ .callback = try .init(machine orelse return error.CallbackUnavailable, given, null) };
     };
     const smooth_light = if (arg.smooth) |given| given == .boolean and given.boolean else false;
     // A field varies within regions, as smooth light does; bands cannot hold it.
@@ -66,7 +66,7 @@ pub fn project(rt: *Runtime, output: std.mem.Allocator, arg: builtin.Arguments(.
         if (levels.len() == 0) return error.InvalidIsophotes;
         const thresholds = try scratch.alloc(f64, levels.len());
         for (thresholds, 0..) |*threshold, i| {
-            threshold.* = try convert.numeric(levels.get(i));
+            threshold.* = try types.asNumber(levels.get(i));
             if (!(threshold.* >= 0 and threshold.* < 1) or
                 (if (i == 0) threshold.* != 0 else threshold.* <= thresholds[i - 1])) return error.InvalidIsophotes;
         }

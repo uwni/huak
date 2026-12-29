@@ -115,7 +115,7 @@ pub fn fromBuiltin(allocator: std.mem.Allocator, s: builtin.Signature) !Function
         params[i] = .{
             .name = if (i >= pos and i < s.parameter_names.len) s.parameter_names[i] else null,
             .kind = kind,
-            .optional = i >= s.minimum,
+            .optional = s.parameter(i).?.allows_omitted,
         };
     }
     return .{

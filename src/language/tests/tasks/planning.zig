@@ -7,10 +7,54 @@ const Diagnostic = source.Diagnostic;
 const compilation = @import("../../compiler.zig");
 const compile = compilation.compile;
 
+test "worker arithmetic agrees with compiler types for integer division, powers and dimensions" {
+    const effects = @import("../../tasks/effects.zig");
+    const Analysis = @import("../../tasks/effects/Analysis.zig");
+    var diagnostic: ?Diagnostic = null;
+    var program = try compile(std.testing.allocator,
+        \\param n:int=3
+        \\quotient:=n/2
+        \\raised:=n^2
+        \\product:=n*2
+        \\distance:=1cm/n
+        \\ratio:=1cm/2cm
+        \\area:=1cm*2cm
+        \\scaled:=area/n
+        \\powered:=1cm^n
+    , "task-arithmetic.huak", .{ .optimize = false }, &diagnostic);
+    defer program.deinit();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var budget: effects.Budget = .{};
+    var analysis = try Analysis.init(arena.allocator(), std.testing.allocator, &program, &.{}, &budget);
+    var state: effects.State = .{ .locals = &.{} };
+    const expected = [_]bc.Type{ .number, .number, .int, .length, .number, .quantity, .scalar, .scalar };
+    var stores: usize = 0;
+    for (program.functions[program.entry].code) |instruction| {
+        var offset: u32 = 0;
+        while (instruction.event(offset)) |ins| : (offset += 1) switch (ins.op) {
+            .store_global => {
+                try std.testing.expect(stores < expected.len);
+                try std.testing.expectEqual(expected[stores], program.global_types[ins.a]);
+                try std.testing.expectEqual(expected[stores], state.pop(&analysis).kind);
+                stores += 1;
+            },
+            .halt => break,
+            else => try analysis.instruction(&state, ins),
+        };
+    }
+    try std.testing.expect(analysis.safe);
+    try std.testing.expectEqual(expected.len, stores);
+}
+
 test "task planning proves loop builders and transitive captures with and without optimization" {
     const input =
         \\import object.draw
         \\param offset:int=4
+        \\total:=0
+        \\for i in 0:offset do
+        \\  total=total+i
+        \\end
         \\a:=figure(1)
         \\b:=figure(2)
         \\fn coordinate(n:int)->int
@@ -36,8 +80,14 @@ test "task planning proves loop builders and transitive captures with and withou
         try std.testing.expectEqual(region.tasks[1].end + 1, region.end);
         for (region.tasks) |task| {
             try std.testing.expectEqualSlices(u32, &.{0}, task.reads);
-            try std.testing.expectEqual(bc.Op.store_global, program.functions[task.function].code[task.end].op);
-            try std.testing.expectEqual(task.global, program.functions[task.function].code[task.end].a);
+            const f = program.functions[task.function];
+            const store = f.code[task.end];
+            try std.testing.expectEqual(.store_global, store.op);
+            try std.testing.expectEqual(task.global, store.a);
+            try std.testing.expectEqual(.tagged, f.code[task.start].mode);
+            try std.testing.expect(f.local_types.len > 0);
+            try std.testing.expectEqual(f.local_types.len, store.b);
+            try std.testing.expectEqual(f.code[task.end - 1].dst, store.b);
         }
     }
 }
@@ -181,16 +231,17 @@ test "task planning rejects alias returns external mutations and observable effe
 
 test "task planning preserves barriers duplicate writes and basic block boundaries" {
     const input =
-        \\param flag:bool=true
+        \\param count:int=1
         \\d:=picture(); e:=picture(); a:=figure()
         \\b:=figure()
         \\print(0)
         \\a=figure()
         \\c:=figure()
-        \\if flag then
+        \\if count>0 then
         \\  d=figure()
         \\  e=figure()
         \\end
+        \\for i in 1:2 do print(i) end
         \\f:=figure()
         \\g:=figure()
         \\fn figure()->picture;return picture(640, 480);end
@@ -204,8 +255,8 @@ test "task planning preserves barriers duplicate writes and basic block boundari
         for (program.task_regions) |region| {
             try std.testing.expectEqual(@as(usize, 2), region.tasks.len);
             for (program.functions[region.function].code) |instruction| {
-                if (instruction.op == .jump or instruction.op == .jump_if_false)
-                    try std.testing.expect(instruction.a <= region.start or instruction.a >= region.end);
+                if (instruction.target()) |to|
+                    try std.testing.expect(to <= region.start or to >= region.end);
             }
         }
         var repeated = try compile(std.testing.allocator, "a:=figure()\nb:=figure()\na=figure()\nc:=figure()\nfn figure()->picture;return picture(640, 480);end;", "task-repeated-writer.huak", .{ .optimize = optimize }, &diagnostic);
@@ -226,6 +277,8 @@ test "task planning distinguishes stable object display from allocation identity
         "print([a])",
         "fn unused(p:picture)->string;return str(p);end",
         "s:=str(path((0,0),(1,1)))",
+        "fn dump(xs:any);for x in xs do print(x) end;end;dump([[a]])",
+        "fn dump(xs:any);for x in xs do print(str(x)) end;end;dump([path((0,0),(1,1))])",
     };
     for (suffixes) |suffix| for ([_]bool{ false, true }) |optimize| {
         const input = try std.testing.allocator.print("a:=figure()\nb:=figure()\nfn figure()->picture\ntemporary:=picture(640, 480)\nreturn picture(640, 480)\nend\n{s}", .{suffix});
@@ -247,11 +300,10 @@ test "task planning skips ordinary scripts without allocating and bounds helper 
     var ordinary = try compile(std.testing.allocator, "n:=1\nfn unused()->picture;return picture(640, 480);end;", "task-no-candidates.huak", .{}, &diagnostic);
     defer ordinary.deinit();
     var no_allocations = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
-    const regions = try task_plan.build(no_allocations.allocator(), no_allocations.allocator(), &ordinary);
-    try std.testing.expectEqual(@as(usize, 0), regions.len);
+    try std.testing.expect(try task_plan.Builder.init(no_allocations.allocator(), no_allocations.allocator(), &ordinary) == null);
     var single = try compile(std.testing.allocator, "a:=figure()\nfn figure()->picture;return picture(640, 480);end;", "task-one-candidate.huak", .{}, &diagnostic);
     defer single.deinit();
-    try std.testing.expectEqual(@as(usize, 0), (try task_plan.build(no_allocations.allocator(), no_allocations.allocator(), &single)).len);
+    try std.testing.expect(try task_plan.Builder.init(no_allocations.allocator(), no_allocations.allocator(), &single) == null);
 
     // A reverse dependency chain needs one summary round per helper. Exceeding
     // the proof budget must preserve valid source as ordinary serial bytecode.
@@ -271,4 +323,41 @@ test "task planning skips ordinary scripts without allocating and bounds helper 
     var bounded = try compile(std.testing.allocator, source_text.items, "task-bounded-analysis.huak", .{}, &diagnostic);
     defer bounded.deinit();
     try std.testing.expectEqual(@as(usize, 0), bounded.task_regions.len);
+}
+
+test "task planning includes all native callback reads and writes" {
+    const project = "projection.project_scene([projection.model_shape(\"sphere\",[8pt])],12deg,16deg,0pt,1pt,true,false,0deg,[]";
+    const map = "transform.mapped(path((0,0)),";
+    const cases = [_]struct { body: []const u8, expected: enum { serial, captured, independent } }{
+        .{ .body = project ++ ",false,field,0.05,4pt)", .expected = .serial },
+        .{ .body = project ++ ",false,lit,0.05,4pt)", .expected = .captured },
+        .{ .body = project ++ ")", .expected = .independent },
+        .{ .body = project ++ ",false,false,0.05,4pt)", .expected = .independent },
+        .{ .body = map ++ "curve,parameter:parameter)", .expected = .serial },
+        .{ .body = map ++ "deferred)", .expected = .serial },
+        .{ .body = map ++ "id,tolerance:1pt)", .expected = .independent },
+        .{ .body = map ++ "transform.scale(2))", .expected = .independent },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |optimize| {
+        const input = try std.testing.allocator.print(
+            \\t:=0.5
+            \\fn change()->float; t=1.0; t; end
+            \\fn field(p:vec3,n:vec3)->float; change(); end
+            \\fn lit(p:vec3,n:vec3)->float; t; end
+            \\fn parameter(p:vec2)->float; change(); end
+            \\fn curve(t:float)->vec2; (t,t); end
+            \\fn deferred(p:vec2,c:float=change())->vec2; p; end
+            \\fn id(p:vec2)->vec2; p; end
+            \\fn build()->picture; {s}; picture(640,480); end
+            \\a:=build(); b:=build()
+        , .{case.body});
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        errdefer std.debug.print("{s} optimize={} {s}\n", .{ case.body, optimize, if (diagnostic) |d| d.text() else "" });
+        var program = try compile(std.testing.allocator, input, "callbacks.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        try std.testing.expectEqual(@as(usize, if (case.expected == .serial) 0 else 1), program.task_regions.len);
+        for (program.task_regions) |region| for (region.tasks) |task|
+            try std.testing.expectEqualSlices(u32, if (case.expected == .captured) &.{0} else &.{}, task.reads);
+    };
 }

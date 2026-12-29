@@ -13,49 +13,82 @@ const expressions = @import("expressions.zig");
 const namedConstant = expressions.namedConstant;
 const ungroup = ast.ungroup;
 
-pub fn constantValue(self: *Compiler, expression_: *ast.Expr, function_parameters: ?[]const ast.Parameter) anyerror!Value {
+pub fn integer(self: *Compiler, magnitude: u64, span: bc.Span) !Value {
+    const value = std.math.cast(i64, magnitude) orelse return self.fail(span, "integer literal is outside int range", .{});
+    return .{ .int = value };
+}
+
+/// The sign belongs to the unary expression. Only the negative endpoint
+/// permits a magnitude one greater than maxInt(i64).
+pub fn signedMinimum(unary: @FieldType(@FieldType(ast.Expr, "value"), "unary")) ?Value {
+    if (unary.op != .negate) return null;
+    const literal = ungroup(unary.operand);
+    if (literal.value != .integer or literal.value.integer != @as(u64, 1) << 63) return null;
+    return .{ .int = std.math.minInt(i64) };
+}
+
+pub fn unitFactor(self: *Compiler, suffix: @FieldType(@FieldType(ast.Expr, "value"), "quantity"), kind: bc.Type) !Value {
+    try self.require(.scalar, kind, suffix.operand.span);
+    return .{ .quantity = try units.applyUnit(1, suffix.unit) };
+}
+
+fn constantOperator(binary: @FieldType(@FieldType(ast.Expr, "value"), "binary")) ?bc.Op {
+    // Concatenation requires execution storage. A nested concatenation
+    // marks its entire default dynamic during the reference walk.
+    if (binary.op == .add and ungroup(binary.left).value == .string) return null;
+    return switch (binary.op) {
+        inline .add, .subtract, .multiply, .divide, .remainder, .power => |tag| @field(bc.Op, @tagName(tag)),
+        else => null,
+    };
+}
+
+pub fn constantValue(self: *Compiler, storage: std.mem.Allocator, expression_: *ast.Expr, function_parameters: ?[]const ast.Parameter) anyerror!Value {
+    try self.enterExpression(expression_.span);
+    defer self.expression_depth -= 1;
     return switch (expression_.value) {
-        .grouped => |inner| constantValue(self, inner, function_parameters),
-        .integer => |value| if (value <= std.math.maxInt(i64)) .{ .int = @intCast(value) } else self.fail(expression_.span, "integer literal is outside int range", .{}),
+        .grouped => |inner| constantValue(self, storage, inner, function_parameters),
+        .integer => |value| integer(self, value, expression_.span),
         .float => |value| .{ .number = value },
-        .quantity => |quantity| numeric.valueArithmetic(.multiply, try constantValue(self, quantity.operand, function_parameters), .{ .quantity = try units.applyUnit(1, quantity.unit) }) catch |err| self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)}),
+        .quantity => |quantity| blk: {
+            const operand = try constantValue(self, storage, quantity.operand, function_parameters);
+            const unit = try unitFactor(self, quantity, operand.valueType());
+            break :blk numeric.arithmetic(.multiply, operand, unit, .finite) catch |err|
+                self.fail(expression_.span, "invalid constant quantity: {s}", .{@errorName(err)});
+        },
         .binary => |binary| blk: {
-            const op: bc.Op = switch (binary.op) {
-                .add => .add,
-                .subtract => .subtract,
-                .multiply => .multiply,
-                .divide => .divide,
-                .remainder => .remainder,
-                .power => .power,
-                else => return self.fail(expression_.span, "parameter default must be a constant literal", .{}),
-            };
-            break :blk numeric.valueArithmetic(op, try constantValue(self, binary.left, function_parameters), try constantValue(self, binary.right, function_parameters)) catch |err| return self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)});
+            const op = constantOperator(binary) orelse return self.fail(expression_.span, "parameter default must be a constant literal", .{});
+            const left = try constantValue(self, storage, binary.left, function_parameters);
+            const right = try constantValue(self, storage, binary.right, function_parameters);
+            break :blk numeric.arithmetic(op, left, right, .finite) catch |err| self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)});
         },
         .boolean => |value| .{ .boolean = value },
         .none => .none,
         .list => |items| blk: {
-            const values = try self.allocator.alloc(Value, items.len);
-            for (items, values) |item, *value| value.* = try constantValue(self, item, function_parameters);
+            const values = try storage.alloc(Value, items.len);
+            for (items, values) |item, *value| value.* = try constantValue(self, storage, item, function_parameters);
             break :blk @import("../types.zig").listView(values);
         },
         .dict => |entries| blk: {
-            const dictionary = try self.allocator.create(bc.types.Dict);
+            const dictionary = try storage.create(bc.types.Dict);
             dictionary.* = .{};
             for (entries) |entry| {
-                const key = try self.allocator.dupe(u8, entry.key);
-                const value = try constantValue(self, entry.value, function_parameters);
-                const stored = try dictionary.entries.getOrPut(self.allocator, key);
+                const key = try storage.dupe(u8, entry.key);
+                const value = try constantValue(self, storage, entry.value, function_parameters);
+                const stored = try dictionary.entries.getOrPut(storage, key);
                 if (stored.found_existing) return self.fail(entry.span, "duplicate dictionary key '{s}'", .{key});
                 stored.value_ptr.* = value;
             }
             break :blk .{ .dict = dictionary };
         },
         .vector => |v| blk: {
-            const x = try constantValue(self, v.x, function_parameters);
-            const y = try constantValue(self, v.y, function_parameters);
-            break :blk (if (v.z) |z| numeric.makeVector(3, .{ x, y, try constantValue(self, z, function_parameters) }) else numeric.makeVec2(x, y)) catch |err| self.fail(expression_.span, "invalid constant vector: {s}", .{@errorName(err)});
+            const x = try constantValue(self, storage, v.x, function_parameters);
+            const y = try constantValue(self, storage, v.y, function_parameters);
+            break :blk (if (v.z) |z|
+                numeric.makeVector(3, .{ x, y, try constantValue(self, storage, z, function_parameters) }, .finite)
+            else
+                numeric.makeVector(2, .{ x, y }, .finite)) catch |err| self.fail(expression_.span, "invalid constant vector: {s}", .{@errorName(err)});
         },
-        .string => |value| .{ .string = try self.allocator.dupe(u8, value) },
+        .string => |value| .{ .string = try storage.dupe(u8, value) },
         .name => |name| blk: {
             if (function_parameters) |parameters| {
                 for (parameters) |parameter| if (std.mem.eql(u8, parameter.name, name))
@@ -89,12 +122,12 @@ pub fn constantValue(self: *Compiler, expression_: *ast.Expr, function_parameter
             return self.fail(expression_.span, "parameter default must be a constant literal", .{});
         },
         .unary => |unary| blk: {
-            const literal = ungroup(unary.operand);
-            if (unary.op == .negate and literal.value == .integer and literal.value.integer == @as(u64, 1) << 63) break :blk .{ .int = std.math.minInt(i64) };
-            const operand = try constantValue(self, unary.operand, function_parameters);
+            if (signedMinimum(unary)) |minimum| break :blk minimum;
+            const operand = try constantValue(self, storage, unary.operand, function_parameters);
             switch (unary.op) {
-                .positive => if (operand.valueType().isScalar()) break :blk operand,
-                .negate => if (numeric.negate(operand)) |negated| break :blk negated else |_| {},
+                .positive => if (operand.valueType().isScalar() or operand.valueType().isVector()) break :blk operand,
+                .negate => break :blk numeric.negateValidated(operand) catch |err|
+                    self.fail(expression_.span, "invalid constant parameter default: {s}", .{@errorName(err)}),
                 .logical_not => if (operand == .boolean) break :blk .{ .boolean = !operand.boolean },
             }
             return self.fail(expression_.span, "invalid constant parameter default", .{});
@@ -103,8 +136,16 @@ pub fn constantValue(self: *Compiler, expression_: *ast.Expr, function_parameter
     };
 }
 
-pub const DefaultReferences = struct {
+pub fn defaultLiteral(self: *Compiler, storage: std.mem.Allocator, expression: *ast.Expr, parameters: []const ast.Parameter) !?Value {
+    var references: DefaultReferences = .{ .compiler = self, .parameters = parameters, .allocator = self.build.syntax_allocator };
+    try ast_walk.walk(&references, .{ .expression = expression });
+    if (references.dynamic) return null;
+    return try constantValue(self, storage, expression, parameters);
+}
+
+const DefaultReferences = struct {
     pub const walk_annotations = true;
+    allocator: std.mem.Allocator,
     compiler: *Compiler,
     parameters: []const ast.Parameter,
     dynamic: bool = false,
@@ -123,8 +164,11 @@ pub const DefaultReferences = struct {
                     if (namedConstant(name) == null or unit.resolverAt(expression.span.start).readable(0, name) != null) self.dynamic = true;
                 }
             },
-            .call, .mixfix_call, .block, .conditional, .expansion, .comprehension, .typst, .typst_metrics, .index, .slice => self.dynamic = true,
-            else => {},
+            .binary => |binary| if (constantOperator(binary) == null) {
+                self.dynamic = true;
+            },
+            .integer, .float, .quantity, .boolean, .none, .string, .list, .dict, .vector, .unary, .grouped => {},
+            else => self.dynamic = true,
         }
         return true;
     }

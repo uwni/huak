@@ -16,13 +16,13 @@ pub const Key = struct {
 };
 pub const KeyContext = struct {
     pub fn hash(_: @This(), key: Key) u64 {
-        var result = std.hash.Wyhash.init(@backingInt(key.tag));
-        result.update(std.mem.asBytes(&key.a));
-        result.update(std.mem.asBytes(&key.b));
-        if (key.tag == .vec3) result.update(std.mem.asBytes(&key.c));
-        result.update(std.mem.asBytes(&key.dimension));
-        result.update(key.bytes);
-        return result.final();
+        const seed: u64 = @backingInt(key.tag);
+        const digest = std.hash.Wyhash.hash;
+        return switch (key.tag) {
+            .string => digest(seed, key.bytes),
+            .unit, .none, .boolean, .number, .int => digest(seed, std.mem.asBytes(&key.a)),
+            .quantity, .vec2, .vec3 => digest(digest(seed, std.mem.asBytes(&key.dimension)), std.mem.asBytes(&[3]u64{ key.a, key.b, key.c })),
+        };
     }
     pub fn eql(_: @This(), a: Key, b: Key) bool {
         return a.tag == b.tag and a.a == b.a and a.b == b.b and a.c == b.c and a.dimension.eql(b.dimension) and std.mem.eql(u8, a.bytes, b.bytes);
@@ -44,42 +44,39 @@ pub fn keyOf(value: Value) ?Key {
 }
 
 pub fn scalarValid(value: Value) bool {
-    return switch (value) {
-        .unit, .none, .int, .boolean, .string => true,
-        .number => |v| std.math.isFinite(v),
-        .quantity => |v| std.math.isFinite(v.value),
-        inline .vec2, .vec3 => |v| v.isFinite(),
-        .omitted, .list, .dict, .record, .handle, .function, .object => false,
-    };
+    switch (value) {
+        .unit, .none, .int, .boolean, .string => return true,
+        .number, .quantity, .vec2, .vec3 => numeric.checkFinite(value) catch return false,
+        .omitted, .list, .dict, .record, .handle, .function, .object => return false,
+    }
+    return true;
 }
 
-pub fn unary(op: bc.Op, operand: Value) ?Value {
-    if (!scalarValid(operand)) return null;
+pub fn unaryValidated(op: bc.Op, operand: Value) ?Value {
     return switch (op) {
         .logical_not => if (operand == .boolean) .{ .boolean = !operand.boolean } else null,
         .positive => switch (operand) {
             .int, .number, .quantity, .vec2, .vec3 => operand,
             else => null,
         },
-        .negate => numeric.negate(operand) catch null,
+        .negate => numeric.negateValidated(operand) catch null,
         else => null,
     };
 }
 
-pub fn binary(op: bc.Op, left: Value, right: Value) ?Value {
-    if (!scalarValid(left) or !scalarValid(right)) return null;
+pub fn binaryValidated(op: bc.Op, left: Value, right: Value) ?Value {
     switch (op) {
         .equal, .not_equal => {
-            const equal = (numeric.primitiveEqual(left, right) catch return null) orelse return null;
+            const equal = (numeric.primitiveEqualValidated(left, right) catch return null) orelse return null;
             return .{ .boolean = if (op == .equal) equal else !equal };
         },
         .less, .less_equal, .greater, .greater_equal => {
-            const order = numeric.compare(left, right) catch return null;
+            const order = numeric.compareValidated(left, right) catch return null;
             return .{ .boolean = numeric.comparisonOp(op).?.matches(order) };
         },
-        .make_vec2 => return numeric.makeVec2(left, right) catch return null,
+        .make_vec2 => return numeric.makeVector(2, .{ left, right }, .finite) catch return null,
         .add, .subtract, .multiply, .divide, .remainder, .power => {
-            return numeric.valueArithmetic(op, left, right) catch return null;
+            return numeric.arithmetic(op, left, right, .finite) catch return null;
         },
         else => return null,
     }

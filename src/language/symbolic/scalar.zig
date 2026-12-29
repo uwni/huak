@@ -14,11 +14,19 @@ pub fn StackValue(comptime Boolean: type) type {
         unset,
         int: i64,
         number: f64,
+        /// A dimensionless quantity still compares with integers in f64.
+        quantity: f64,
         boolean: Boolean,
         scalar: expr.Id,
 
         pub fn literal(v: bc.Value) !Value {
+            try numeric.checkScalar(v);
+            return fromFinite(v);
+        }
+
+        fn fromFinite(v: bc.Value) !Value {
             return switch (v) {
+                .quantity => |q| if (q.dimension.eql(.scalar)) .{ .quantity = q.value } else error.Unsupported,
                 inline .int, .number, .boolean => |n, tag| if (Boolean != bool and tag == .boolean)
                     known(n)
                 else
@@ -39,13 +47,14 @@ pub fn StackValue(comptime Boolean: type) type {
         fn concrete(self: Value) bc.Value {
             return switch (self) {
                 inline .int, .number, .boolean => |n, tag| @unionInit(bc.Value, @tagName(tag), if (Boolean != bool and tag == .boolean) n.known else n),
+                .quantity => |x| .{ .quantity = .{ .value = x } },
                 .scalar, .unset => unreachable,
             };
         }
 
         pub fn operand(self: Value) !expr.Operand {
             return switch (self) {
-                .int, .number => self.concrete().expressionOperand(),
+                .int, .number, .quantity => self.concrete().expressionOperand(),
                 .scalar => |id| .{ .ref = id },
                 else => error.Unsupported,
             };
@@ -54,7 +63,7 @@ pub fn StackValue(comptime Boolean: type) type {
         pub fn store(self: Value, expected: bc.Type) !Value {
             const actual: bc.Type = switch (self) {
                 .int => .int,
-                .number, .scalar => .number,
+                .number, .quantity, .scalar => .number,
                 .boolean => .boolean,
                 .unset => return error.Unsupported,
             };
@@ -73,8 +82,10 @@ pub fn StackValue(comptime Boolean: type) type {
         }
 
         pub fn identical(a: Value, b: Value) bool {
-            if (a == .number) return b == .number and @as(u64, @bitCast(a.number)) == @as(u64, @bitCast(b.number));
-            return std.meta.eql(a, b);
+            return switch (a) {
+                inline .number, .quantity => |x, tag| b == tag and @as(u64, @bitCast(x)) == @as(u64, @bitCast(@field(b, @tagName(tag)))),
+                else => std.meta.eql(a, b),
+            };
         }
 
         pub fn truth(self: Value) !Boolean {
@@ -127,36 +138,36 @@ pub fn Terms(comptime Analysis: type) type {
         }
 
         fn literal(v: bc.Value) !Result {
-            return .{ .value = try Value.literal(v) };
+            return .{ .value = try Value.fromFinite(v) };
         }
 
         pub fn unary(self: *Self, op: bc.types.units.Unary, arg: Value, d: Analysis.Domain) !Result {
             if (arg != .scalar) {
                 _ = try arg.operand();
-                if (op == .negate) return literal(try numeric.negate(arg.concrete()));
-                return literal(bc.types.fromQuantity(try op.apply(try bc.types.asQuantity(arg.concrete()))));
+                if (op == .negate) return literal(try numeric.negateValidated(arg.concrete()));
+                return .{ .value = .{ .number = try op.applyFinite(try bc.types.asNumber(arg.concrete())) } };
             }
             if (op == .negate) return .{ .value = .{ .scalar = try self.builder.unary(self.arena, op, arg.scalar) } };
             return self.analysis.unary(self, op, arg.scalar, d);
         }
 
         pub fn extremum(self: *Self, kind: expr.Extremum, lhs: Value, rhs: Value, d: Analysis.Domain) !Result {
-            if (lhs.isLiteral() and rhs.isLiteral()) return literal(try numeric.extremum(kind, lhs.concrete(), rhs.concrete()));
+            if (lhs.isLiteral() and rhs.isLiteral()) return literal(try numeric.extremum(kind, lhs.concrete(), rhs.concrete(), .finite));
             return self.analysis.extremum(self, kind, try lhs.operand(), try rhs.operand(), d);
         }
 
         pub fn binary(self: *Self, op: bc.Op, lhs: Value, rhs: Value, d: Analysis.Domain) !Result {
             const known = lhs.isLiteral() and rhs.isLiteral();
             if (numeric.arithmeticOp(op)) |arithmetic| {
-                if (known) return literal(try numeric.valueArithmetic(op, lhs.concrete(), rhs.concrete()));
+                if (known) return literal(try numeric.arithmetic(op, lhs.concrete(), rhs.concrete(), .finite));
                 return self.analysis.arithmetic(self, arithmetic, try lhs.operand(), try rhs.operand(), d);
             }
             const comparison = numeric.comparisonOp(op) orelse return error.Unsupported;
             if (known) {
                 const result = if (op == .equal or op == .not_equal)
-                    (try numeric.primitiveEqual(lhs.concrete(), rhs.concrete()) orelse return error.Unsupported) == (op == .equal)
+                    (try numeric.primitiveEqualValidated(lhs.concrete(), rhs.concrete()) orelse return error.Unsupported) == (op == .equal)
                 else
-                    comparison.matches(try numeric.compare(lhs.concrete(), rhs.concrete()));
+                    comparison.matches(try numeric.compareValidated(lhs.concrete(), rhs.concrete()));
                 return .{ .value = .known(result) };
             }
             if (Analysis.plan == .blocks and (op == .equal or op == .not_equal)) {

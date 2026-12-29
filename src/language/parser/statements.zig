@@ -174,12 +174,10 @@ pub fn conditional(self: *Parser) anyerror!*ast.Expr {
 /// here, where expression grammar (including nested blocks) is authoritative.
 pub fn initializer(self: *Parser, name: source.Span) anyerror!*ast.Expr {
     const headers = self.headers.?;
-    for (headers.scopes[headers.scopeAt(name.start)].ordinary_names) |*local| {
-        if (local.span.start != name.start) continue;
-        local.initializer_end = self.lexer.source.len;
-        const value = try expressions.expression(self, 0);
-        local.initializer_end = value.span.end;
-        return value;
-    }
-    unreachable;
+    const scope = &headers.scopes[headers.scopeAt(name.start)];
+    const local = scope.ordinary_names.getPtr(self.lexer.source[name.start..name.end]) orelse return self.fail(name, "expected a declaration name", .{});
+    local.initializer_end = self.lexer.source.len;
+    const value = try expressions.expression(self, 0);
+    local.initializer_end = value.span.end;
+    return value;
 }

@@ -94,7 +94,11 @@ fn roots(solver: *expr.Solver, program: *const bc.Program, modules: []const u8, 
     var interpreter = try Polynomial.bind(solver.arena, program, modules, func, .number, .{}, {}) orelse return .{ .status = .integer };
     const formula = try interpreter.build(ip);
     const terms = &interpreter.terms;
-    const found = try expr.roots.isolate(solver.scratch, terms.builder.program(), terms.variables[0], try formula.root.operand(), domain, &solver.remaining, .function);
+    var failed_node: ?usize = null;
+    const found = expr.roots.isolate(solver.scratch, terms.builder.program(), terms.variables[0], try formula.root.operand(), domain, &solver.remaining, .{ .function = &failed_node }) catch |err| {
+        if (failed_node) |i| ip.* = interpreter.origins.items[i];
+        return err;
+    };
     const intervals = try solver.arena.alloc(math.Interval, if (found.all) 1 else found.len);
     if (found.all) {
         intervals[0] = domain;

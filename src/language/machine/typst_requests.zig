@@ -4,6 +4,7 @@ const bytecode = @import("../bytecode.zig");
 const types = @import("../types.zig");
 const Value = types.Value;
 const Machine = @import("../Machine.zig");
+const View = @import("RegisterFile.zig").View;
 const interpreter = @import("interpreter.zig");
 const failures = @import("failures.zig");
 const validation = @import("validation.zig");
@@ -13,6 +14,7 @@ const Error = Machine.Error;
 const TypstRequest = Machine.TypstRequest;
 const TypstBatchDiagnostic = Machine.TypstBatchDiagnostic;
 const TypstOrigin = Machine.TypstOrigin;
+const text_result = bytecode.Op.typst.contract().fixedResult();
 
 const invalid_captures = "Typst code can read finite numbers, bool, UTF-8 strings, lengths, colors and typ.module values from huak; typ.show requires typ.module values";
 
@@ -64,56 +66,55 @@ fn captures(allocator: std.mem.Allocator, operands: []const Value) std.mem.Alloc
     return .{ .bindings = bindings, .shows = rules };
 }
 
-/// Typesets one Typst block, or a batch of adjacent text assignments.
-pub fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, frame_index: usize, function: bytecode.Function, ip: usize) Error!void {
-    if (try typesetBatch(self, frame_index, function, ip)) return;
+pub fn execute(self: *Machine, instruction: bytecode.Instruction, frame_index: usize, batch_scope: ?*const bytecode.Function, ip: usize, frame: View) Error!void {
+    const args = try frame.inputs(instruction.dst, instruction.arity().?.consumed);
+    const destination = self.frames.items[frame_index].base + instruction.dst;
+    const value = switch (instruction.op) {
+        .typst => blk: {
+            if (batch_scope) |function| {
+                if (try typesetBatch(self, frame_index, function, ip, frame, args)) return;
+            }
+            break :blk try typesetBlock(self, instruction, args);
+        },
+        .typst_module => try createModule(self, instruction, args),
+        .typst_metrics => try textMetrics(self, args),
+        else => unreachable,
+    };
+    self.registers.put(destination, try validation.coerceExternal(self, value, instruction.op.contract().fixedResult()));
+}
+
+fn typesetBlock(self: *Machine, instruction: bytecode.Instruction, args: []const Value) Error!Value {
     const text = try interpreter.stringConstant(self, instruction.a);
     if (self.host.vtable.typst == null) return self.fail("Typst content requires a host", .{});
     const operands = instruction.typstCaptures();
-    const length = @as(usize, operands.pairs) * 2;
-    if (length > self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
-    const offset = self.stack.items.len - length;
-    const captured = (try captures(self.gpa, self.stack.items[offset..])) orelse return self.fail(invalid_captures, .{});
+    const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
-    self.stack.shrinkRetainingCapacity(offset);
-    const result = self.host.typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }) catch |err| return failures.nativeFailure(self, err);
-    try validation.checkFiniteExternal(self, result);
-    try self.push(try validation.coerce(self, result, .text));
+    return failures.nativeValue(self, self.native().typeset(self.arena.allocator(), .{ .source = text, .bindings = captured.bindings, .shows = captured.shows, .whole = operands.whole }));
 }
 
 /// The font metrics of the text style that typ content starts in under the
 /// captured shows.
-pub fn textMetrics(self: *Machine, instruction: bytecode.Instruction) Error!void {
+fn textMetrics(self: *Machine, args: []const Value) Error!Value {
     if (self.host.vtable.typstMetrics == null) return self.fail("typ.metrics requires a Typst host", .{});
-    const length = @as(usize, instruction.typstCaptures().pairs) * 2;
-    if (length > self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
-    const offset = self.stack.items.len - length;
-    const captured = (try captures(self.gpa, self.stack.items[offset..])) orelse return self.fail(invalid_captures, .{});
+    const captured = (try captures(self.gpa, args)) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
     if (captured.bindings.len != 0) return self.fail("invalid Typst capture operands", .{});
-    self.stack.shrinkRetainingCapacity(offset);
-    const result = self.host.typstMetrics(self.arena.allocator(), captured.shows) catch |err| return failures.nativeFailure(self, err);
-    try self.push(try validation.coerce(self, result, .font_metrics));
+    return failures.nativeValue(self, self.native().typstMetrics(self.arena.allocator(), captured.shows));
 }
 
 /// Makes a typ.module value from its code and captured bindings.
-pub fn createModule(self: *Machine, instruction: bytecode.Instruction) Error!void {
+fn createModule(self: *Machine, instruction: bytecode.Instruction, args: []const Value) Error!Value {
     const code = try interpreter.stringConstant(self, instruction.a);
     if (self.host.vtable.typstModule == null) return self.fail("typ.module requires a Typst host", .{});
     const operands = instruction.typstCaptures();
-    const length = @as(usize, operands.pairs) * 2;
-    if (length >= self.stack.items.len) return self.fail("invalid Typst capture operands", .{});
-    const offset = self.stack.items.len - length - 1;
-    const name = self.stack.items[offset];
+    const name = args[0];
     if (name != .string or name.string.len == 0 or !std.unicode.utf8ValidateSlice(name.string)) return self.fail("invalid Typst capture operands", .{});
-    const captured = (try captures(self.gpa, self.stack.items[offset + 1 ..])) orelse return self.fail(invalid_captures, .{});
+    const captured = (try captures(self.gpa, args[1..])) orelse return self.fail(invalid_captures, .{});
     defer captured.deinit(self.gpa);
     if (captured.shows.len != 0) return self.fail("invalid Typst capture operands", .{});
-    self.stack.shrinkRetainingCapacity(offset);
     const location = self.cursor.location(self.program);
     const origin = typstOrigin(self, location.module, location.span.start);
-    const result = self.host.typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }) catch |err| return failures.nativeFailure(self, err);
-    try self.push(try validation.coerce(self, result, .typst_module));
+    return failures.nativeValue(self, self.native().typstModule(self.arena.allocator(), .{ .code = code, .name = name.string, .bindings = captured.bindings, .whole = operands.whole, .origin = origin }));
 }
 
 const TextAssignment = struct {
@@ -121,20 +122,28 @@ const TextAssignment = struct {
     produce: usize,
     end: usize,
     store: bytecode.Instruction,
+    loads: []const Value,
     request: TypstRequest,
 };
 
 /// Inspect only immutable loads between independent text assignments. Any
 /// invalid or uninitialized operand is a barrier, preserving an earlier
 /// native error before the ordinary VM reports that later operand error.
-fn planText(self: *Machine, allocator: std.mem.Allocator, frame_index: usize, function: bytecode.Function, begin: usize, first: bool, previous: []const TextAssignment) Error!?TextAssignment {
+fn planText(self: *Machine, allocator: std.mem.Allocator, frame: View, function: *const bytecode.Function, begin: usize, initial: ?[]const Value, previous: []const TextAssignment) Error!?TextAssignment {
     var operands: std.ArrayList(Value) = .empty;
-    defer operands.deinit(allocator);
+    var first_slot: ?usize = null;
     var position = begin;
     while (position < function.code.len) : (position += 1) {
         const instruction = function.code[position];
+        if (instruction.mode != .tagged or instruction.address.direct()) return null;
+        _ = instruction.registers(function.frame_len) catch return null;
         if (instruction.op == .typst) break;
-        if (first) return null;
+        if (initial != null) return null;
+        if (instruction.op != .check_module) {
+            if (instruction.dst < frame.locals) return null;
+            if (first_slot == null) first_slot = instruction.dst;
+            if (instruction.dst != first_slot.? + operands.items.len) return null;
+        }
         switch (instruction.op) {
             .constant => {
                 if (instruction.a >= self.program.constants.len) return null;
@@ -148,47 +157,66 @@ fn planText(self: *Machine, allocator: std.mem.Allocator, frame_index: usize, fu
                     if (instruction.a >= self.globals.len or !self.initialized[instruction.a]) return null;
                     try operands.append(allocator, self.globals[instruction.a]);
                 } else {
-                    const slot = std.math.add(usize, self.frames.items[frame_index].local_base, instruction.a) catch return null;
-                    if (slot >= self.locals.items.len or !self.local_initialized.items[slot]) return null;
-                    try operands.append(allocator, self.locals.items[slot]);
+                    if (instruction.a >= frame.locals or frame.status[instruction.a] != .value) return null;
+                    try operands.append(allocator, frame.values[instruction.a]);
                 }
             },
-            .check_module => if (instruction.a >= self.module_states.len or self.module_states[instruction.a] != 2) return null,
+            .check_module => if (!instruction.moduleReady(self.module_states)) return null,
             else => return null,
         }
     }
     if (position + 1 >= function.code.len) return null;
     const produce = function.code[position];
     if (produce.op != .typst or produce.a >= self.program.constants.len or self.program.constants[produce.a] != .string) return null;
-    const count = @as(usize, produce.typstCaptures().pairs) * 2;
-    const values = if (first) blk: {
-        if (count > self.stack.items.len) return null;
-        break :blk self.stack.items[self.stack.items.len - count ..];
-    } else operands.items;
+    const count = produce.arity().?.consumed;
+    if (produce.dst < frame.locals or (first_slot != null and first_slot.? != produce.dst)) return null;
+    const values = initial orelse operands.items;
     if (values.len != count) return null;
     const captured = try captures(allocator, values) orelse return null;
     const store = function.code[position + 1];
+    if (store.mode != .tagged or store.b != produce.dst) return null;
+    _ = store.registers(function.frame_len) catch return null;
     switch (store.op) {
         .store_global => if (store.a >= self.globals.len or store.a >= self.program.global_types.len or
-            self.program.readonly_globals[store.a] or !self.program.global_types[store.a].is(.text)) return null,
-        .store_local => if (store.a >= function.local_types.len or !function.local_types[store.a].is(.text)) return null,
+            self.program.readonly_globals[store.a] or !self.program.global_types[store.a].eql(text_result)) return null,
+        .store_local => if (store.a >= function.local_types.len or !function.local_types[store.a].eql(text_result)) return null,
         else => return null,
     }
-    return .{ .begin = begin, .produce = position, .end = position + 2, .store = store, .request = .{ .source = self.program.constants[produce.a].string, .bindings = captured.bindings, .shows = captured.shows, .whole = produce.typstCaptures().whole } };
+    return .{ .begin = begin, .produce = position, .end = position + 2, .store = store, .loads = operands.items, .request = .{ .source = self.program.constants[produce.a].string, .bindings = captured.bindings, .shows = captured.shows, .whole = produce.typstCaptures().whole } };
 }
 
-fn chargeText(self: *Machine, frame_index: usize, begin: usize, end: usize) Error!void {
-    for (begin..end) |position| {
-        self.cursor.instruction.ip = position;
-        try self.tick();
-        self.frames.items[frame_index].ip = position + 1;
+fn advanceText(self: *Machine, frame_index: usize, end: usize) usize {
+    const begin = self.frames.items[frame_index].ip;
+    // The scanner validated these consecutive loads and the exact store.
+    // A reentrant host may have spent more steps since the plan was made.
+    const next = begin + @min(end - begin, self.remaining());
+    self.steps += next - begin;
+    self.frames.items[frame_index].ip = next;
+    self.selectInstruction(if (next == end) next - 1 else next);
+    return next;
+}
+
+fn prepareProducer(self: *Machine, frame_index: usize, function: *const bytecode.Function, assignment: TextAssignment) Error!void {
+    const next = advanceText(self, frame_index, assignment.produce + 1);
+    var loads = assignment.loads;
+    if (next < assignment.produce) {
+        // Only a callback can shorten a planned batch. Replay the paid
+        // loads without treating module checks as register writes.
+        var count: usize = 0;
+        if (next > assignment.begin) {
+            for (function.code[assignment.begin..next]) |ins| count += @intFromBool(ins.op != .check_module);
+        }
+        loads = loads[0..count];
     }
+    const first = self.frames.items[frame_index].base + assignment.store.b;
+    for (loads, first..) |item, slot| self.registers.put(slot, item);
+    if (next <= assignment.produce) return self.exhausted();
 }
 
 /// Bounded, dependency-free requests share one host call. Captures remain
 /// explicit bytecode operands; planning neither mutates VM bindings nor
 /// crosses an effect or an operand that can observe a preceding result.
-fn typesetBatch(self: *Machine, frame_index: usize, function: bytecode.Function, start: usize) Error!bool {
+fn typesetBatch(self: *Machine, frame_index: usize, function: *const bytecode.Function, start: usize, frame: View, initial: []const Value) Error!bool {
     if (self.host.vtable.typstBatch == null) return false;
     const maximum = 64;
     var assignments: [maximum]TextAssignment = undefined;
@@ -196,13 +224,13 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: bytecode.Function,
     var values: [maximum]Value = undefined;
     var temporary: std.heap.ArenaAllocator = .init(self.gpa);
     defer temporary.deinit();
-    const available = self.limits.instructions - self.steps + 1;
+    const available = self.remaining();
     var cost: u64 = 0;
     var count: usize = 0;
     var next = start;
     while (count < maximum) {
-        const assignment = try planText(self, temporary.allocator(), frame_index, function, next, count == 0, assignments[0..count]) orelse break;
-        const needed = assignment.end - assignment.begin;
+        const assignment = try planText(self, temporary.allocator(), frame, function, next, if (count == 0) initial else null, assignments[0..count]) orelse break;
+        const needed = assignment.end - assignment.begin - @intFromBool(count == 0);
         if (needed > available - cost) break;
         assignments[count] = assignment;
         requests[count] = assignment.request;
@@ -211,39 +239,38 @@ fn typesetBatch(self: *Machine, frame_index: usize, function: bytecode.Function,
         next = assignment.end;
     }
     if (count < 2) return false;
-    self.stack.shrinkRetainingCapacity(self.stack.items.len - (requests[0].bindings.len + requests[0].shows.len) * 2);
+    const base = self.frames.items[frame_index].base;
     var diagnostic: TypstBatchDiagnostic = .{};
+    var completed = count;
+    var failed_index = count;
     var cause: ?anyerror = null;
-    self.host.typesetBatch(self.arena.allocator(), requests[0..count], values[0..count], &diagnostic) catch |err| {
+    if (self.native().typesetBatch(self.arena.allocator(), requests[0..count], values[0..count], &diagnostic)) {
+        // A success that hid a failed callback supplies no reliable prefix.
+        try self.checkFailure();
+    } else |err| {
         cause = err;
-    };
-    const completed = if (cause != null) diagnostic.completed else count;
-    const failed_index = diagnostic.request_index orelse completed;
-    if (cause != null and (completed > count or failed_index < completed or failed_index >= count))
-        return self.fail("host returned an invalid Typst batch failure index", .{});
-    var charged = start + 1; // The outer loop already charged the first typ.
-    for (values[0..completed], 0..) |value, index| {
-        const assignment = assignments[index];
-        try chargeText(self, frame_index, charged, assignment.produce + 1);
-        self.cursor.instruction.ip = assignment.produce;
-        try validation.checkFiniteExternal(self, value);
-        const text = try validation.coerce(self, value, .text);
-        try chargeText(self, frame_index, assignment.produce + 1, assignment.end);
-        charged = assignment.end;
+        completed = diagnostic.completed;
+        failed_index = diagnostic.request_index orelse completed;
+        if (failed_index < completed or failed_index >= count)
+            return self.fail("host returned an invalid Typst batch failure index", .{});
+        failures.resolveBatchCaller(self, assignments[failed_index].produce);
+    }
+    for (assignments[0..count], 0..) |assignment, index| {
+        try prepareProducer(self, frame_index, function, assignment);
+        if (index == failed_index) return failures.nativeFailure(self, cause.?, diagnostic.message);
+        // A fatal batch can identify a request without returning earlier
+        // results. Account for each intervening assignment in PC order,
+        // but only completed requests have a value to validate and store.
+        const result = if (index < completed) try validation.coerceExternal(self, values[index], text_result) else null;
+        if (result) |text| self.registers.put(base + assignment.store.b, text);
+        if (advanceText(self, frame_index, assignment.end) != assignment.end) return self.exhausted();
+        const text = result orelse continue;
         if (assignment.store.op == .store_global) {
             self.globals[assignment.store.a] = text;
             self.initialized[assignment.store.a] = true;
         } else {
-            const slot = self.frames.items[frame_index].local_base + assignment.store.a;
-            self.locals.items[slot] = text;
-            self.local_initialized.items[slot] = true;
+            self.registers.put(base + assignment.store.a, text);
         }
-    }
-    if (cause) |failure| {
-        const failed = assignments[failed_index];
-        try chargeText(self, frame_index, charged, failed.produce + 1);
-        self.cursor.instruction.ip = failed.produce;
-        return failures.nativeFailureMessage(self, failure, diagnostic.message);
     }
     return true;
 }

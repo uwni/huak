@@ -12,7 +12,7 @@ const ColorFunction = @import("../color/function.zig").ColorFunction(1);
 const ColorFunction2 = @import("../color/function.zig").ColorFunction(2);
 const conversions = @import("conversions.zig");
 const scales = @import("scales.zig");
-const numeric = conversions.numeric;
+const numeric = types.asNumber;
 const sequence = conversions.sequence;
 const point = conversions.point;
 const lengthPoints = conversions.lengthPoints;
@@ -31,7 +31,7 @@ fn makeColor(self: *Runtime, comptime id: builtin.Id, arg: builtin.Arguments(id)
         .hsv => Color.make(.hsv, .{ try conversions.angular(arg.hue), try numeric(arg.saturation), try numeric(arg.value), try opacity(arg.alpha) }),
         .oklab => Color.make(.oklab, .{ try numeric(arg.lightness), try numeric(arg.a), try numeric(arg.b), try opacity(arg.alpha) }),
         .oklch => Color.make(.oklch, .{ try numeric(arg.lightness), try numeric(arg.chroma), try conversions.angular(arg.hue), try opacity(arg.alpha) }),
-        .mix => Color.mix(try conversions.color(self, arg.a), try conversions.color(self, arg.b), try numeric(arg.t), try scales.spaceOf(arg.space)),
+        .mix => Color.mix(try self.color(arg.a), try self.color(arg.b), try numeric(arg.t), try scales.spaceOf(arg.space)),
         .sample => scales.sample(self, arg),
         else => comptime unreachable,
     };

@@ -7,6 +7,60 @@ const Machine = @import("../../Machine.zig");
 const Runtime = @import("../../Runtime.zig");
 const unit: Field.Domain = @splat(.{ .low = 0, .high = 1 });
 
+const Case = struct { body: []const u8, failure: error{ DivisionByZero, InvalidColor } };
+
+fn checkPack(case: Case, rt: *Runtime, vm: *Machine) !void {
+    const Color = @import("drawing").style.Color;
+    const Formula = @import("../../color/program.zig").Program(@import("../../symbolic/analysis.zig").Formula(2, .scalar));
+    const Graph = @import("../../color/graph.zig").ColorGraph(2);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const f = vm.getGlobal("paint").?;
+    var ip: usize = 0;
+    const field = try Field.bind(a, rt, vm, f.function, unit, &ip);
+    const formula = try Formula.bind(a, rt, vm, f.function, &ip);
+    var work: usize = 512;
+    var pass = Graph.Values.init(t.allocator, formula.graph, &work);
+    defer pass.deinit();
+    try pass.start(.{ 1, 0 });
+    try t.expectEqual(Color.black, try formula.evaluate(&pass));
+    try t.expectEqual(Color.black, try field.sample(.{ 1, 0 }));
+    try pass.start(.{ 0, 1 });
+    try t.expectError(case.failure, formula.evaluate(&pass));
+    try t.expectError(case.failure, field.sample(.{ 0, 1 }));
+    try t.expectError(error.RuntimeFailed, vm.invokeFunction(f, &.{ .{ .number = 0 }, .{ .number = 1 } }));
+    const message = if (case.failure == error.InvalidColor) "InvalidColor" else "division by zero";
+    try t.expect(std.mem.find(u8, vm.failure.?.text(), message) != null);
+}
+
+test "symbolic pack preserves eager scalar and color errors" {
+    const head =
+        \\expand_block pass(values:float...)->color; ...; end
+        \\expand_block mixed(head:float,values:any...)->color; ...; end
+        \\expand_block ink(values:color...)->color; ...; end
+        \\expand_block named(values:float...; c:color)->color; ...; end
+        \\fn f(x:float,y:float)->color;
+    ;
+    const tail = "; end; paint:=f";
+    for ([_]bool{ false, true }) |opt| for ([_]Case{
+        .{ .body = "pass(1/x) do color.rgb(0,0,0) end", .failure = error.DivisionByZero },
+        .{ .body = "pass(y,1/x) do color.rgb(0,0,0) end", .failure = error.DivisionByZero },
+        .{ .body = "ink(color.rgb(2*y,0,0)) do color.rgb(0,0,0) end", .failure = error.InvalidColor },
+        .{ .body = "mixed(y,color.rgb(2*y,0,0),1/x) do color.rgb(0,0,0) end", .failure = error.InvalidColor },
+        .{ .body = "mixed(1/x,color.rgb(2*y,0,0)) do color.rgb(0,0,0) end", .failure = error.DivisionByZero },
+        .{ .body = "[y,1/x]; color.rgb(0,0,0)", .failure = error.DivisionByZero },
+        .{ .body = "unused:=[[x,color.rgb(2*y,0,0)]]; color.rgb(0,0,0)", .failure = error.InvalidColor },
+        .{ .body = "[1/x,[color.rgb(2*y,0,0)]]; color.rgb(0,0,0)", .failure = error.DivisionByZero },
+        .{ .body = "named(1/x,c:color.rgb(2*y,0,0)) do color.rgb(0,0,0) end", .failure = error.DivisionByZero },
+        .{ .body = "pass(1/x,block return color.rgb(0,0,0) end) do color.rgb(1,1,1) end", .failure = error.DivisionByZero },
+    }) |case| {
+        const script = try std.mem.concat(t.allocator, u8, &.{ head, case.body, tail });
+        defer t.allocator.free(script);
+        try withVm(script, opt, case, checkPack);
+    };
+}
+
 const source =
     \\ramp:=color.sample.with([color.rgb(0.2,0.7,0.4),color.rgb(0.8,0.3,0.6)],space:"oklab")
     \\fn mapped(x:float,y:float)->color return ramp(x*y) end
@@ -183,4 +237,27 @@ fn limits(_: void, rt: *Runtime, vm: *Machine) !void {
 
 test "adaptive field handles closed degenerate boxes and releases partial output on failure" {
     try withVm(source, false, {}, limits);
+}
+
+fn checkCapturedGlobal(_: void, rt: *Runtime, vm: *Machine) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var ip: usize = 0;
+    const f = vm.getGlobal("paint").?.function;
+    const valid = try Field.bind(arena.allocator(), rt, vm, f, unit, &ip);
+    _ = try valid.sample(.{ 0, 1 });
+    const slot = for (vm.program.global_names, 0..) |name, i| {
+        if (std.mem.eql(u8, name, "u")) break &vm.globals[i];
+    } else return error.MissingGlobal;
+    for ([_]@import("../../types.zig").Value{ .{ .number = std.math.nan(f64) }, .{ .quantity = .{ .value = std.math.inf(f64) } } }) |bad| {
+        slot.* = bad;
+        const field = try Field.bind(arena.allocator(), rt, vm, f, unit, &ip);
+        _ = try field.sample(.{ 1, 0 });
+        try t.expectError(error.NonFinite, field.sample(.{ 0, 1 }));
+    }
+}
+
+test "color fields report invalid captures only on the executed branch" {
+    const script = "u:=0.0; fn draw(x:float,y:float)->color; if x<y then q:=u end; color.rgb(x,y,0); end; paint:=draw";
+    for ([_]bool{ false, true }) |optimize| try withVm(script, optimize, {}, checkCapturedGlobal);
 }

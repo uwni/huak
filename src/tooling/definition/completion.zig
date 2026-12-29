@@ -132,7 +132,7 @@ pub fn complete(frontend: *const Frontend, arena: std.mem.Allocator, text: []con
     };
     var scope: ?@import("../../language/Parser.zig").ScopeId = unit.scopeAt(byte_offset);
     while (scope) |id| {
-        for (unit.headers.scopes[id].ordinary_names) |binding| try appendCompletion(arena, &items, .{ .label = binding.name, .kind = 6, .detail = "Huak binding" });
+        for (unit.headers.scopes[id].ordinary_names.keys()) |binding| try appendCompletion(arena, &items, .{ .label = binding, .kind = 6, .detail = "Huak binding" });
         var symbols = unit.scopes[id].iterator();
         while (symbols.next()) |entry| {
             const symbol = unit.resolverAt(byte_offset).symbolAt(id, entry.key_ptr.*) orelse continue;

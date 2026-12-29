@@ -4,15 +4,24 @@ const Machine = @import("../../Machine.zig");
 const compile = compiler.compile;
 const Diagnostic = compiler.Diagnostic;
 
-fn run(source: []const u8, optimize: bool) !struct { program: @import("../../bytecode.zig").Program, machine: Machine } {
-    var diagnostic: ?Diagnostic = null;
-    var program = try compile(std.testing.allocator, source, "poly.huak", .{ .optimize = optimize }, &diagnostic);
-    errdefer program.deinit();
-    var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
-    errdefer machine.deinit();
-    _ = try machine.execute(&.{});
-    return .{ .program = program, .machine = machine };
-}
+const Run = struct {
+    program: @import("../../bytecode.zig").Program,
+    machine: Machine,
+
+    fn init(self: *Run, source: []const u8, optimize: bool) !void {
+        var diagnostic: ?Diagnostic = null;
+        self.program = try compile(std.testing.allocator, source, "poly.huak", .{ .optimize = optimize }, &diagnostic);
+        errdefer self.program.deinit();
+        self.machine = try Machine.init(std.testing.allocator, &self.program, .{}, .{});
+        errdefer self.machine.deinit();
+        _ = try self.machine.execute(&.{});
+    }
+
+    fn deinit(self: *Run) void {
+        self.machine.deinit();
+        self.program.deinit();
+    }
+};
 
 test "typed function signatures enforce callability subtyping, optionality, and .with deduction" {
     const source =
@@ -53,9 +62,9 @@ test "typed function signatures enforce callability subtyping, optionality, and 
         \\r10 := top(4)
     ;
     for ([_]bool{ false, true }) |optimize| {
-        var res = try run(source, optimize);
-        defer res.program.deinit();
-        defer res.machine.deinit();
+        var res: Run = undefined;
+        try res.init(source, optimize);
+        defer res.deinit();
         try std.testing.expectEqual(@as(f64, 7.0), res.machine.getGlobal("r1").?.number);
         try std.testing.expectEqual(@as(f64, 0.5), res.machine.getGlobal("r2").?.number);
         try std.testing.expectEqual(@as(f64, 5.0), res.machine.getGlobal("r3").?.number);
@@ -69,6 +78,29 @@ test "typed function signatures enforce callability subtyping, optionality, and 
     }
 }
 
+test "indirect arguments bind against the implementation even through a narrower function type" {
+    const source =
+        \\fn id(x:any)->any; x; end
+        \\narrow:fn(int)->any := id
+        \\x:any := "s"
+        \\direct := narrow(x)
+        \\g := narrow.with(x)
+        \\bound := g()
+        \\top:function := narrow
+        \\erased := top(x)
+        \\real:fn(float)->any := id
+        \\actual := real(1)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var res: Run = undefined;
+        try res.init(source, optimize);
+        defer res.deinit();
+        for ([_][]const u8{ "direct", "bound", "erased" }) |name|
+            try std.testing.expectEqualStrings("s", res.machine.getGlobal(name).?.string);
+        try std.testing.expectEqual(1, res.machine.getGlobal("actual").?.int);
+    }
+}
+
 test "typed function signatures validate runtime any coercion including .with-bound functions" {
     const valid =
         \\fn add(a:int, b:int; bias:int = 0) -> int; a + b + bias; end
@@ -77,9 +109,9 @@ test "typed function signatures validate runtime any coercion including .with-bo
         \\ans := f(5, bias: 2)
     ;
     for ([_]bool{ false, true }) |optimize| {
-        var res = try run(valid, optimize);
-        defer res.program.deinit();
-        defer res.machine.deinit();
+        var res: Run = undefined;
+        try res.init(valid, optimize);
+        defer res.deinit();
         try std.testing.expectEqual(@as(i64, 17), res.machine.getGlobal("ans").?.int);
     }
 
@@ -144,9 +176,9 @@ test "unannotated parameters monomorphize across primitives, units, structs, mix
         \\fwd: int := forward_concrete(4)
     ;
     for ([_]bool{ false, true }) |optimize| {
-        var res = try run(source, optimize);
-        defer res.program.deinit();
-        defer res.machine.deinit();
+        var res: Run = undefined;
+        try res.init(source, optimize);
+        defer res.deinit();
         try std.testing.expectEqual(@as(i64, 42), res.machine.getGlobal("a").?.int);
         try std.testing.expectEqual(@as(f64, 2.5), res.machine.getGlobal("b").?.number);
         try std.testing.expectEqual(@as(f64, 4.0), res.machine.getGlobal("c").?.quantity.value);
@@ -308,9 +340,9 @@ test "type(expr) isolation, scope ordering, variadic subtyping, target propagati
         \\r_comp := ys[0] + ys[1] + ys[2]
     ;
     for ([_]bool{ false, true }) |optimize| {
-        var res = try run(source, optimize);
-        defer res.program.deinit();
-        defer res.machine.deinit();
+        var res: Run = undefined;
+        try res.init(source, optimize);
+        defer res.deinit();
         try std.testing.expectEqual(@as(f64, 3.0), res.machine.getGlobal("r_base").?.number);
         try std.testing.expectEqual(@as(i64, 101), res.machine.getGlobal("r_later").?.int);
         try std.testing.expectEqual(@as(i64, 999), res.machine.getGlobal("after_const").?.int);
@@ -336,6 +368,7 @@ test "type(expr) isolation, scope ordering, variadic subtyping, target propagati
 
 test "indirect calls validate covariant non-numeric returns at runtime" {
     const cases = [_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "fn lie() -> any; 1; end; f: fn() := lie; a := [f()]", .message = "expected unit, received int" },
         .{ .input = "fn lie() -> any; \"bad\"; end; f: fn() -> int := lie; a := [f()]", .message = "expected int" },
         .{ .input = "fn s(x:string) -> string; x; end; fn lie_fn() -> any; s; end; f: fn() -> fn(int) -> int := lie_fn; a := [f()]", .message = "expected fn(int) -> int" },
     };

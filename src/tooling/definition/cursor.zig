@@ -117,6 +117,7 @@ pub const SyntaxAt = struct {
     /// Select one direct child. The outer loop follows the selected branch.
     const Child = struct {
         pub const walk_annotations = true;
+        allocator: std.mem.Allocator = .failing,
         span: ast.Span,
         match: ?ast_walk.Node = null,
 

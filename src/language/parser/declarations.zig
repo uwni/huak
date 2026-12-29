@@ -25,12 +25,13 @@ pub fn functionDeclaration(self: *Parser) anyerror!*ast.Stmt {
     const finish = try self.expect(.kw_end, "expected 'end' for function");
     if (expanding) {
         var insertions = struct {
+            allocator: std.mem.Allocator,
             count: usize = 0,
             pub fn enter(visitor: *@This(), node: ast_walk.Node) !bool {
                 if (node == .statement and node.statement.value == .insertion) visitor.count += 1;
                 return true;
             }
-        }{};
+        }{ .allocator = self.allocator };
         try ast_walk.walkStatements(&insertions, body_);
         if (insertions.count != 1) return self.fail(start, "expand_block requires exactly one '...' insertion", .{});
         const declaration = try self.createStmt(.join(start, finish.span), .{ .expand_block = .{ .name = header.name, .params = header.params, .result = header.result, .body = body_ } });

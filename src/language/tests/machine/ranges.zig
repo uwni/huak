@@ -18,7 +18,16 @@ test "dimensionless quantity inputs normalize safely in ranges" {
     const normalized = try iteration.initializeRange(&machine, .{ .quantity = .{ .value = 0 } }, .{ .int = 2 }, .{ .int = 1 });
     try std.testing.expectEqual(@as(f64, 0), normalized[0].number);
     try std.testing.expectEqual(@as(f64, 1), normalized[2].number);
-    try std.testing.expect(try iteration.rangeTest(&machine, normalized[0], normalized[1], normalized[2]));
+    try std.testing.expectEqual(.number_up, (try iteration.classify(&machine, &normalized)).?);
+    const zero: Value = .{ .quantity = .{ .value = -0.0 } };
+    const step: Value = .{ .quantity = types.units.fromPoints(1) };
+    for ([_][3]Value{ .{ zero, step, step }, .{ step, zero, step }, .{ zero, zero, step } }) |args| {
+        const length = try iteration.initializeRange(&machine, args[0], args[1], args[2]);
+        for (length, args) |converted, original| {
+            try std.testing.expect(converted.quantity.dimension.eql(.distance));
+            try std.testing.expectEqual(@as(u64, @bitCast(original.quantity.value)), @as(u64, @bitCast(converted.quantity.value)));
+        }
+    }
 }
 
 test "range progression terminates after representable endpoints without overflow" {
@@ -28,11 +37,19 @@ test "range progression terminates after representable endpoints without overflo
     defer machine.deinit();
     const max: Value = .{ .int = std.math.maxInt(i64) };
     const min: Value = .{ .int = std.math.minInt(i64) };
-    try std.testing.expect(!(try iteration.rangeAdvance(&machine, max, max, .{ .int = 1 })).more);
-    try std.testing.expect(!(try iteration.rangeAdvance(&machine, .{ .int = std.math.maxInt(i64) - 1 }, max, .{ .int = 2 })).more);
-    try std.testing.expect(!(try iteration.rangeAdvance(&machine, .{ .int = std.math.minInt(i64) + 1 }, min, .{ .int = -2 })).more);
-    try std.testing.expectEqual(@as(i64, 2), (try iteration.rangeAdvance(&machine, .{ .int = 3 }, .{ .int = 0 }, .{ .int = -1 })).value.int);
-    try std.testing.expectError(error.RuntimeFailed, iteration.rangeTest(&machine, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 0 }));
+    for ([_][3]Value{
+        .{ max, max, .{ .int = 1 } },
+        .{ .{ .int = std.math.maxInt(i64) - 1 }, max, .{ .int = 2 } },
+        .{ .{ .int = std.math.minInt(i64) + 1 }, min, .{ .int = -2 } },
+    }) |state| {
+        const kind = (try iteration.classify(&machine, &state)).?;
+        try std.testing.expect(try iteration.next(&machine, kind, &state) == null);
+    }
+    const down = [3]Value{ .{ .int = 3 }, .{ .int = 0 }, .{ .int = -1 } };
+    const kind = (try iteration.classify(&machine, &down)).?;
+    try std.testing.expectEqual(.int_down, kind);
+    try std.testing.expectEqual(@as(i64, 2), (try iteration.next(&machine, kind, &down)).?.int);
+    try std.testing.expectError(error.RuntimeFailed, iteration.classify(&machine, &.{ .{ .int = 0 }, .{ .int = 1 }, .{ .int = 0 } }));
 }
 
 test "compiled ranges include endpoints descending steps and safe integer overshoot" {
@@ -74,7 +91,13 @@ test "dynamic integer ranges preserve precision endpoints and independent iterat
         \\bounds:=[1,3]
         \\sum:=0
         \\for i in bounds[0]:bounds[1] do; sum=sum+i; end
-        \\large:=[9007199254740993,9007199254740993]
+        \\n:=9007199254740993
+        \\large:=[n,n]
+        \\bound:scalar:=n
+        \\step:scalar:=1
+        \\exact_bounds:=[i for i in n:bound]
+        \\exact_steps:=[i for i in n:step:n]
+        \\exact_start:=[i for i in bound:n]
         \\visits:=0
         \\observed:=[]; for exact in large[0]:large[1] do; observed+=exact; visits=visits+1; end
         \\hi:=[9223372036854775806,9223372036854775807]
@@ -99,7 +122,9 @@ test "dynamic integer ranges preserve precision endpoints and independent iterat
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("sum").?.int);
-    try std.testing.expectEqual(@as(i64, 9007199254740993), types.sequence(machine.getGlobal("observed").?).?.get(0).int);
+    for ([_][]const u8{ "observed", "exact_bounds", "exact_steps", "exact_start" }) |name| {
+        try std.testing.expectEqual(@as(i64, 9007199254740993), types.sequence(machine.getGlobal(name).?).?.get(0).int);
+    }
     try std.testing.expectEqual(@as(i64, 3), machine.getGlobal("visits").?.int);
     try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("hi_count").?.int);
     try std.testing.expectEqual(@as(i64, 1), machine.getGlobal("lo_count").?.int);
@@ -219,6 +244,54 @@ test "range operands are evaluated once before normalization in their existing o
     try std.testing.expectEqual(@as(i64, 6), machine.getGlobal("sum").?.int);
 }
 
+test "a dynamic range start does not conceal a conflict between the step and stop" {
+    const compiler = @import("../../compiler.zig");
+    var diagnostic: ?source.Diagnostic = null;
+    for ([_][]const u8{
+        "fn f(x:scalar); for i in x:1mm:2rad do; end; end",
+        "fn f(x:any)->list; [i for i in x:1rad:2mm]; end",
+        "fn f(x:scalar); for i in x:1mm:2 do; end; end",
+        "fn f(x:any)->list; [i for i in x:1mm:-2.0]; end",
+        "fn f(x:quantity); for i in x:1mm:2 do; end; end",
+        "fn f(x:quantity)->list; [i for i in x:x]; end",
+        "fn f(x:quantity); for i in x:1:x do; end; end",
+    }) |input| {
+        try std.testing.expectError(error.LanguageError, compiler.check(std.testing.allocator, input, "range.huak", .{}, &diagnostic));
+        try std.testing.expect(std.mem.startsWith(u8, diagnostic.?.text(), "incompatible dimensions"));
+    }
+    try compiler.check(std.testing.allocator, "fn f(x:scalar); for i in x:-1mm:0 do; end; end", "range.huak", .{}, &diagnostic);
+    try compiler.check(std.testing.allocator, "fn f(x:quantity); for i in x:-1mm:0 do; end; end", "range.huak", .{}, &diagnostic);
+}
+
+test "range dimensions preserve fixed axes and promote zero only on dynamic axes" {
+    const compiler = @import("../../compiler.zig");
+    const t = std.testing;
+    var diagnostic: ?source.Diagnostic = null;
+    for ([_]struct { input: []const u8, message: []const u8 }{
+        .{ .input = "for i in 0:1mm:2mm do; end", .message = "incompatible dimensions: int and length" },
+        .{ .input = "for i in 2mm:-1mm:0 do; end", .message = "incompatible dimensions: length and int" },
+    }) |case| {
+        try t.expectError(error.LanguageError, compiler.check(t.allocator, case.input, "range.huak", .{}, &diagnostic));
+        try t.expectEqualStrings(case.message, diagnostic.?.text());
+    }
+    const input =
+        \\x:quantity:=1mm; y:int:=0
+        \\a:=[i for i in x:-1mm:y]
+        \\b:=[i for i in 0:x:x]
+        \\ok:=a==[1mm,0mm] and b==[0mm,1mm]
+        \\for i in x:0:x do; end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try compiler.compile(t.allocator, input, "range.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expect(vm.getGlobal("ok").?.boolean);
+        try t.expectEqualStrings("range step must not be zero", vm.failure.?.text());
+    }
+}
+
 test "range initialization validates every operand even before an empty range" {
     const compiler = @import("../../compiler.zig");
     const cases = [_]struct { values: []const u8, message: []const u8 }{
@@ -256,5 +329,47 @@ test "range initialization validates every operand even before an empty range" {
             try std.testing.expectError(error.RuntimeFailed, iteration.initializeRange(&machine, operands[0], operands[1], operands[2]));
             try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "finite") != null);
         }
+    }
+}
+
+test "range loop budget preserves the source position and visible writes at every prefix" {
+    const t = std.testing;
+    const compiler = @import("../../compiler.zig");
+    const input =
+        \\param n: int = 2
+        \\total := 0
+        \\for i in 1:n do
+        \\    total = total + i
+        \\end
+        \\
+    ;
+    var diagnostic: ?source.Diagnostic = null;
+    var program = try compiler.compile(t.allocator, input, "budget.huak", .{}, &diagnostic);
+    defer program.deinit();
+
+    // Logical work and source columns of the original VM. Optimized dispatch
+    // must still stop before a write whose budget has not been granted.
+    const body = [_]u8{ 13, 21, 13, 5 };
+    const loop = @as([6]u8, @splat(1)) ++ body ++ @as([7]u8, @splat(1));
+    const columns = [_]u8{ 10, 1, 10, 12 } ++ @as([5]u8, @splat(1)) ++ loop ++ loop[0..15].* ++ [_]u8{ 1, 1 };
+    for (0..columns.len + 1) |budget| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{ .instructions = budget });
+        defer vm.deinit();
+        if (budget == columns.len) {
+            _ = try vm.execute(&.{});
+        } else {
+            try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+            const d = &vm.failure.?.diagnostic;
+            var message: [64]u8 = undefined;
+            try t.expectEqualStrings(try std.mem.print(&message, "instruction limit ({d}) exceeded", .{budget}), d.text());
+            try t.expectEqualStrings("budget.huak", d.fileName().?);
+            const position = d.position(input);
+            const line: usize = if (budget < 2) 2 else if (budget == columns.len - 1) 6 else if ((budget >= 15 and budget <= 18) or (budget >= 32 and budget <= 35)) 4 else 3;
+            try t.expectEqual(line, position.line);
+            try t.expectEqual(columns[budget], position.column);
+        }
+        try t.expectEqual(budget, vm.steps);
+        const expected: ?i64 = if (budget < 2) null else if (budget < 19) 0 else if (budget < 36) 1 else 3;
+        try t.expectEqual(expected, if (vm.getGlobal("total")) |v| v.int else null);
     }
 }

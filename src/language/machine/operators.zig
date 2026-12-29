@@ -15,9 +15,22 @@ const Error = Machine.Error;
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
+/// Arithmetic and field access can call the host. A local result keeps
+/// the current frame borrow valid. A host result ends that borrow even
+/// if the returned value is a scalar.
+pub const Result = union(enum) {
+    local: Value,
+    host: Value,
+
+    pub fn fromHost(vm: *Machine, outcome: anyerror!Value) Error!Result {
+        const value = try failures.nativeValue(vm, outcome);
+        try validation.checkFiniteExternal(vm, value);
+        return .{ .host = try templates.materializeValidated(vm, value) };
+    }
+};
+
 /// Unary `+` preserves a numeric, vector, linear or symbolic value.
-pub fn positive(self: *Machine) Error!void {
-    const value = try self.pop();
+pub fn positive(self: *Machine, value: Value) Error!Value {
     switch (value) {
         .int, .number, .quantity, .vec2, .vec3 => {},
         .handle => |handle| if (handle.kind != .variable and handle.kind != .linear and handle.kind != .expr) {
@@ -25,56 +38,72 @@ pub fn positive(self: *Machine) Error!void {
         },
         else => return self.fail("cannot apply unary + to {f}", .{self.program.fmtType(value.valueType())}),
     }
-    try validation.checkFinite(self, value);
-    try self.push(value);
+    try validation.checkInput(self, value);
+    return value;
 }
 
 /// Unary `-`.
-pub fn negate(self: *Machine) Error!void {
-    const value = try self.pop();
-    const result: Value = if (value == .handle and value.handle.kind == .expr)
-        try nativeBinary(self, .negate, .unit, value)
-    else if (value == .handle)
-        try nativeBinary(self, .subtract, .{ .int = 0 }, value)
-    else
-        numeric.negate(value) catch |err| return switch (err) {
-            error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
-            else => failures.numericFailure(self, err),
-        };
-    try validation.checkFinite(self, result);
-    try self.push(result);
+pub fn negate(self: *Machine, value: Value) Error!Result {
+    if (value == .handle) {
+        if (value.handle.kind == .expr) return nativeBinary(self, .negate, .unit, value);
+        return nativeBinary(self, .subtract, .{ .int = 0 }, value);
+    }
+    const result = (if (self.inputs == .finite) numeric.negateValidated(value) else numeric.negate(value)) catch |err| return switch (err) {
+        error.TypeMismatch => self.fail("cannot negate {f}", .{self.program.fmtType(value.valueType())}),
+        else => failures.numericFailure(self, err),
+    };
+    return .{ .local = result };
 }
 
-pub fn arithmetic(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {
-    if (left == .handle or right == .handle) return nativeBinary(self, op, left, right);
-    if (op == .add and left == .string and right == .string) {
+pub inline fn arithmetic(self: *Machine, op: bytecode.Op, left: *const Value, right: *const Value) Error!Result {
+    if (left.* == .int and right.* == .int)
+        return .{ .local = numeric.arithmeticFinite(op, null, left.int, right.int) catch |err| return failures.numericFailure(self, err) };
+    if (op == .add and left.* == .string and right.* == .string) {
         const len = std.math.add(usize, left.string.len, right.string.len) catch return error.OutOfMemory;
         const result = try self.arena.allocator().alloc(u8, len);
         @memcpy(result[0..left.string.len], left.string);
         @memcpy(result[left.string.len..], right.string);
-        return .{ .string = result };
+        return .{ .local = .{ .string = result } };
     }
-    return numeric.valueArithmetic(op, left, right) catch |err| return failures.numericFailure(self, err);
+    return arithmeticOther(self, op, left.*, right.*);
 }
 
-fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Value {
+fn arithmeticOther(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
+    if (left == .handle or right == .handle) return nativeBinary(self, op, left, right);
+    return .{ .local = numeric.arithmetic(op, left, right, self.inputs.numericInputs()) catch |err| return failures.numericFailure(self, err) };
+}
+
+fn nativeBinary(self: *Machine, op: bytecode.Op, left: Value, right: Value) Error!Result {
     if (self.host.vtable.binary == null) return self.fail("operator {s} requires a host for these operands", .{@tagName(op)});
-    const result = self.host.binary(self.arena.allocator(), op, left, right) catch |err| return failures.nativeFailure(self, err);
-    try validation.checkFiniteExternal(self, result);
-    return templates.materialize(self, result);
+    try validation.checkInput(self, left);
+    try validation.checkInput(self, right);
+    return Result.fromHost(self, self.native().binary(self.arena.allocator(), op, left, right));
 }
 
 pub fn compare(self: *Machine, left: Value, right: Value) Error!std.math.Order {
-    try validation.checkFinite(self, left);
-    try validation.checkFinite(self, right);
-    return numeric.compare(left, right) catch |err| switch (err) {
+    // Preserve left-to-right diagnostics even for incompatible values.
+    try validation.checkInput(self, left);
+    try validation.checkInput(self, right);
+    return numeric.compareValidated(left, right) catch |err| switch (err) {
         error.IncompatibleValues => self.fail("comparison requires compatible values", .{}),
         error.NotOrderable => self.fail("ordering requires numbers or strings", .{}),
         else => |num_err| failures.numericFailure(self, num_err),
     };
 }
 
+pub fn valuesEqualExternal(self: *Machine, left: Value, right: Value) Error!bool {
+    try validation.checkFiniteExternal(self, left);
+    try validation.checkFiniteExternal(self, right);
+    return equalValidated(self, left, right);
+}
+
 pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
+    try validation.checkInput(self, left);
+    try validation.checkInput(self, right);
+    return equalValidated(self, left, right);
+}
+
+fn equalValidated(self: *Machine, left: Value, right: Value) Error!bool {
     const Pair = struct { left: Value, right: Value };
     const SequencePair = struct { left: usize, right: usize, length: usize, kind: enum { list, dict, record } = .list };
     const Work = union(enum) {
@@ -86,8 +115,6 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
     defer pending.deinit(self.gpa);
     var seen: std.AutoHashMapUnmanaged(SequencePair, void) = .empty;
     defer seen.deinit(self.gpa);
-    try validation.checkFinite(self, left);
-    try validation.checkFinite(self, right);
     var current: ?Pair = .{ .left = left, .right = right };
     while (current != null or pending.items.len != 0) {
         const pair: Pair = if (current) |pair| blk: {
@@ -120,11 +147,9 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
                 break :blk .{ .left = a, .right = b };
             },
         };
-        try self.tick();
+        try self.charge(1);
         const a = pair.left;
         const b = pair.right;
-        try validation.checkFiniteLeaf(self, a);
-        try validation.checkFiniteLeaf(self, b);
         if (a == .dict) {
             if (b != .dict or a.dict.entries.count() != b.dict.entries.count()) return false;
             const count = a.dict.entries.count();
@@ -169,7 +194,7 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
             try pending.append(self.gpa, .{ .list = .{ .left = items, .right = other, .remaining = count } });
             continue;
         }
-        const equal = (numeric.primitiveEqual(a, b) catch |err| return switch (err) {
+        const equal = (numeric.primitiveEqualValidated(a, b) catch |err| return switch (err) {
             error.IncompatibleValues => self.fail("comparison requires compatible values", .{}),
             error.NotOrderable => self.fail("ordering requires numbers or strings", .{}),
             else => |num_err| failures.numericFailure(self, num_err),
@@ -180,21 +205,13 @@ pub fn valuesEqual(self: *Machine, left: Value, right: Value) Error!bool {
 }
 
 /// Compare two equal-length non-empty homogeneous columns in reverse element
-/// order while preserving exact instruction budget and leaf validation.
+/// order while preserving the exact instruction budget.
 fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *const types.List.Storage) Error!?bool {
     if (std.meta.activeTag(left.column) != std.meta.activeTag(right.column)) return null;
     const count = left.len();
-    const limit = @min(count, self.limits.instructions -| self.steps);
+    const limit = @min(count, self.remaining());
     switch (left.column) {
-        .unit, .none => {
-            if (limit < count) {
-                self.steps += limit;
-                try self.tick();
-                unreachable;
-            }
-            self.steps += count;
-            return true;
-        },
+        .unit, .none => {},
         .int => |a| {
             const b = right.column.int.items;
             for (0..limit) |checked| {
@@ -211,9 +228,8 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                if (av != bv or !std.math.isFinite(av)) {
+                if (av != bv) {
                     self.steps += checked + 1;
-                    if (!std.math.isFinite(av) or !std.math.isFinite(bv)) return self.fail("arithmetic produced a non-finite value", .{});
                     return false;
                 }
             }
@@ -224,11 +240,7 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                if (!std.math.isFinite(av.value) or !std.math.isFinite(bv.value)) {
-                    self.steps += checked + 1;
-                    return self.fail("arithmetic produced a non-finite quantity", .{});
-                }
-                const order = types.units.compare(av, bv) catch |err| {
+                const order = types.units.compareFinite(av, bv) catch |err| {
                     self.steps += checked + 1;
                     return failures.numericFailure(self, err);
                 };
@@ -264,9 +276,8 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                if (!std.meta.eql(av, bv) or !av.isFinite()) {
+                if (!std.meta.eql(av, bv)) {
                     self.steps += checked + 1;
-                    if (!av.isFinite() or !bv.isFinite()) return self.fail("arithmetic produced a non-finite vector", .{});
                     return false;
                 }
             }
@@ -277,16 +288,11 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
                 const idx = count - 1 - checked;
                 const av = a.items[idx];
                 const bv = b[idx];
-                self.steps += 1;
-                try validation.checkFiniteLeaf(self, .{ .handle = av });
-                try validation.checkFiniteLeaf(self, .{ .handle = bv });
-                if (!av.eql(bv)) return false;
+                if (!av.eql(bv)) {
+                    self.steps += checked + 1;
+                    return false;
+                }
             }
-            if (limit < count) {
-                try self.tick();
-                unreachable;
-            }
-            return true;
         },
         inline .function, .object => |a, tag| {
             const b = @field(right.column, @tagName(tag)).items;
@@ -300,12 +306,7 @@ fn equalSameColumn(self: *Machine, left: *const types.List.Storage, right: *cons
         },
         .omitted, .list, .dict, .record, .mixed => return null,
     }
-    if (limit < count) {
-        self.steps += limit;
-        try self.tick();
-        unreachable;
-    }
-    self.steps += count;
+    try self.charge(count);
     return true;
 }
 
@@ -323,7 +324,13 @@ test "arithmetic lists pairs and finite errors execute without a native library"
     try std.testing.expectEqual(@as(f64, 6), point.x);
     try std.testing.expectEqual(@as(f64, 4), point.y);
     try std.testing.expectEqualStrings("first", machine.getGlobal("first").?.string);
-    try std.testing.expectError(error.RuntimeFailed, arithmetic(&machine, .multiply, .{ .number = 1e308 }, .{ .number = 1e308 }));
+    const negative = try negate(&machine, .{ .int = 3 });
+    try std.testing.expectEqual(-3, negative.local.int);
+    const sum = try arithmetic(&machine, .add, &negative.local, &.{ .int = 5 });
+    try std.testing.expectEqual(2, sum.local.int);
+    const joined = try arithmetic(&machine, .add, &.{ .string = "one" }, &.{ .string = "two" });
+    try std.testing.expectEqualStrings("onetwo", joined.local.string);
+    try std.testing.expectError(error.RuntimeFailed, arithmetic(&machine, .multiply, &.{ .number = 1e308 }, &.{ .number = 1e308 }));
 }
 
 test "list equality terminates on cycles and native sequences become owned lists" {

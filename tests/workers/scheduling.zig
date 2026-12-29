@@ -24,6 +24,33 @@ fn expectSamePictures(serial: *const huak.language.OutputBatch, parallel: *const
     }
 }
 
+test "a variadic path builder accepts points after an empty partial application in a picture task" {
+    var library = try typst.Library.open(options.library_path);
+    defer library.deinit();
+    const source =
+        \\fn figure(size:int) -> picture
+        \\    p := picture(50,50)
+        \\    make := geometry.path.with()
+        \\    object.append(p, object.draw(make((0,0), (size,size))))
+        \\    return p
+        \\end
+        \\export a := figure(12)
+        \\export b := figure(24)
+    ;
+    const names: []const []const u8 = &.{ "a", "b" };
+    for ([_]bool{ false, true }) |optimize| {
+        var program = try harness.compile(&library, source, optimize);
+        defer program.deinit();
+        var serial = try harness.evaluate(&library, &program, 1, names);
+        defer serial.outputs.deinit();
+        var parallel = try harness.evaluate(&library, &program, 4, names);
+        defer parallel.outputs.deinit();
+        try t.expectEqual(2, parallel.stats.tasks);
+        try t.expectEqual(serial.steps, parallel.steps);
+        try expectSamePictures(&serial.outputs, &parallel.outputs, names.len);
+    }
+}
+
 test "spatial gradient tables stay parallel while color functions bind on the defining machine" {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();

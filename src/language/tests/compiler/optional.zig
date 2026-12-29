@@ -279,7 +279,60 @@ test "optional types reject invalid annotations, unnarrowed uses, unsound mutati
     }
 }
 
-test "effect analysis proves picture builders using narrowed optional parameters worker-safe" {
+test "a loop proof must hold on every back edge and at every break" {
+    const run = "fn run()->int; t:int? :=none; i:=0; ";
+    const start = run ++ "while block i=i+1; ";
+    const narrowed = run ++ "t=2; while block i=i+1; ";
+    const tail = "; end; answer:=run()";
+    const read = "; w:int:=t; w" ++ tail;
+    const unsafe = [_][]const u8{
+        "i:=0; t:int? :=none; t=2; expand_block run(); while i<1 do i=i+1; ... end; 2; end; run() do t=none end; answer:int:=t",
+        "struct Box(a:int=wipe()) end; fn wipe()->int; t=none; 1; end; t:int? :=none; t=2; while false do Box() end; answer:int:=t",
+        narrowed ++ "w:int:=t; t=none; i<2 end do 0 end; i" ++ tail,
+        narrowed ++ "w:int:=t; if i==1 then t=none; continue end; i<2 end do 0 end; i" ++ tail,
+        start ++ "if i==1 then break end; t=2; i<2 end do 0 end" ++ read,
+        start ++ "t=2; if i==1 then t=none; break end; t=2; i<3 end do break end" ++ read,
+        start ++ "t=2; i<2 end do t=none; break end" ++ read,
+        "t:int? :=none; fn wipe()->bool; t=none; false; end; t=2; i:=0; while block i=i+1; w:int:=t; wipe(); i<2 end do 0 end; answer:=i",
+    };
+    const safe = [_][]const u8{
+        narrowed ++ "t=2; w:int:=t; t=none; i<2 end do 0 end; i" ++ tail,
+        start ++ "t=2; if i==1 then t=none; continue end; w:int:=t; i<2 end do 0 end; i" ++ tail,
+        start ++ "if i==1 then t=2; break end; t=2; i<3 end do break end" ++ read,
+        start ++ "t=2; i<2 end do t=2; break end" ++ read,
+        run ++ "while t==none do t=2; if i==0 then break end end" ++ read,
+        "t:int? :=none; t=2; i:=0; while i<len([t+1]) do i=i+1 end; answer:int:=t",
+        "struct Box(a:int) end; t:int? :=none; t=2; while false do Box(t) end; answer:int:=t",
+        "struct Box(a:int=0) end; t:int? :=none; t=2; for i in 1:1 do Box(t) end; answer:int:=t",
+        "struct Box(a:int) end; t:int? :=none; t=2; xs:=[Box(t) for i in 1:1]; answer:int:=t",
+        "expand_block only(); ...; len([t]); end; t:int? :=none; t=2; while false do only() do end end; answer:int:=t",
+        "fn id(v:int)->int; v; end; expand_block wrap(g:fn(int)->int); ...; g(2); end; t:int? :=none; t=2; while false do wrap(id) do end end; answer:=2",
+    };
+    for ([_]bool{ false, true }) |optimize| {
+        const options: compilation.CompileOptions = .{ .optimize = optimize };
+        for (unsafe) |input| {
+            var diagnostic: ?Diagnostic = null;
+            errdefer std.debug.print("expected unsafe read in {s}\n", .{input});
+            try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "loop.huak", options, &diagnostic));
+            const d = diagnostic.?;
+            try std.testing.expectEqualStrings("expected int, found int?", d.text());
+            try std.testing.expectEqualStrings("t", input[d.span.start..d.span.end]);
+        }
+        for (safe) |input| {
+            var diagnostic: ?Diagnostic = null;
+            errdefer std.debug.print("expected safe exit in {s}\n", .{input});
+            var program = try compile(std.testing.allocator, input, "loop.huak", options, &diagnostic);
+            defer program.deinit();
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            _ = try vm.execute(&.{});
+            try std.testing.expectEqual(2, vm.getGlobal("answer").?.int);
+        }
+    }
+}
+
+test "narrowed optional parameters permit isolated picture builders" {
+    const t = std.testing;
     const input =
         \\import paint.circle
         \\fn draw_dot(offset: length? = none) -> picture
@@ -293,18 +346,22 @@ test "effect analysis proves picture builders using narrowed optional parameters
         \\export b := draw_dot(10pt)
     ;
     var diagnostic: ?Diagnostic = null;
-    var program = try compile(std.testing.allocator, input, "optional-effects.huak", .{}, &diagnostic);
+    var program = try compile(t.allocator, input, "dot.huak", .{}, &diagnostic);
     defer program.deinit();
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
-    const summaries = (try effects.analyze(arena.allocator(), std.testing.allocator, &program)).?;
-    var saw_safe = false;
-    for (program.functions, summaries) |function, summary| {
-        if (std.mem.eql(u8, function.name, "draw_dot")) {
-            try std.testing.expect(summary.safe);
-            saw_safe = true;
-        }
-    }
-    try std.testing.expect(saw_safe);
-    try std.testing.expect(program.task_regions.len >= 1);
+    const a = arena.allocator();
+    var logical = program;
+    const functions = try a.dupe(@import("../../bytecode.zig").Function, program.functions);
+    for (functions) |*f| f.* = try @import("../machine/testing.zig").logicalFunction(a, f);
+    logical.functions = functions;
+    logical.task_regions = &.{};
+    const summaries = (try effects.analyze(a, t.allocator, &logical)).?;
+    for (functions, summaries) |f, summary| {
+        if (!std.mem.eql(u8, f.name, "draw_dot")) continue;
+        try t.expect(summary.safe);
+        break;
+    } else return error.MissingBuilder;
+    try t.expectEqual(1, program.task_regions.len);
+    try t.expectEqual(2, program.task_regions[0].tasks.len);
 }

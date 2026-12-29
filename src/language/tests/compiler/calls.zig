@@ -65,6 +65,26 @@ test "explicit partial application retains values and ordinary mixfix calls" {
     }
 }
 
+test "empty partial application defers the native variadic minimum until invocation" {
+    const t = std.testing;
+    const input =
+        \\make := geometry.path.with()
+        \\later := make.with((0, 0))
+        \\bad := make()
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator, input, "partial-variadic.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try @import("../../Machine.zig").init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqual(0, vm.getGlobal("make").?.function.bound.arguments.len);
+        try t.expectEqual(1, vm.getGlobal("later").?.function.bound.arguments.len);
+        try t.expect(std.mem.startsWith(u8, vm.failure.?.text(), "invalid argument count for"));
+    }
+}
+
 test "ordinary and dot record calls retain their signatures" {
     const input =
         \\struct Empty;end
@@ -278,4 +298,72 @@ test "properties stay distinct from dot calls with explicitly aliased functions"
     defer program.deinit();
     const expected = [_]Type{ .int, .number, .solution, .string, .vec2, .scalar, .number };
     for (expected, [_][]const u8{ "sin", "a", "s", "tag", "point", "coordinate", "custom" }) |kind, name| try std.testing.expectEqual(kind, testGlobalType(&program, name));
+}
+
+test "native callbacks invalidate global proofs in arguments, branches and loops" {
+    const setup = "t:int? :=none; fn wipe(p:vec2)->vec2; t=none; p; end; t=2; ";
+    const map = "transform.mapped(path((0,0)),wipe)";
+    const project = "projection.project_scene([],0deg,0deg,0pt,1pt,false,false,0deg,[]";
+    const read = "; answer:int:=t";
+    const shadow = "fn wipe(x:int)->int; t=none; 1; end; expand_block wrap(); ...; len(1); end; t:int? :=none; t=2; ";
+    const unsafe = [_][]const u8{
+        setup ++ map ++ read,
+        shadow ++ "for i in 1:1 do wrap() do len:=wipe end end" ++ read,
+        shadow ++ "expand_block outer(); ...; wrap() do len:=wipe end; end; while false do outer() do end end" ++ read,
+        shadow ++ "while false do len:=wipe; len(1) end" ++ read,
+        "import transform.mapped; mixfix(mapped) remap _ with _ in unary; " ++ setup ++ "while false do remap path((0,0)) with wipe end" ++ read,
+        setup ++ "for i in 1:1 do " ++ map ++ " end" ++ read,
+        setup ++ "while false do first:int:=t; " ++ map ++ " end",
+        setup ++ "xs:=[" ++ map ++ " for i in 1:1]" ++ read,
+        setup ++ "if t!=none and block " ++ map ++ "; true end then x:int:=t end",
+        setup ++ "expand_block run(); ...; " ++ map ++ "; end; run() do end" ++ read,
+        setup ++ "f:=transform.mapped.with(path((0,0)),wipe); t=2; f()" ++ read,
+        setup ++ "f:=[wipe][0]; transform.mapped(path((0,0)),f,tolerance:1pt)" ++ read,
+        setup ++ "fn field(p:vec3,n:vec3)->float; t=none; 0.5; end; " ++ project ++ ",false,field,0.1)" ++ read,
+        "if false then y end; " ++ setup ++ map ++ "; y:type(t):=none; answer:int:=y",
+    };
+    const safe = [_][]const u8{
+        setup ++ "transform.mapped(path((0,0)),transform.scale(2),tolerance:1pt)" ++ read,
+        setup ++ "while false do " ++ project ++ ") end" ++ read,
+        "if false then y end; " ++ setup ++ "z:=transform.scale(2); while false do transform.mapped(path((0,0)),z) end; y:type(t):=2; answer:int:=y",
+        setup ++ "while false do " ++ project ++ ",false,false,0.1) end" ++ read,
+        setup ++ "while false do transform.mapped(path((0,0)),transform.scale(2),tolerance:1pt) end" ++ read,
+        setup ++ "fn plus(x:int)->int; x+1; end; expand_block wrap(); ...; math.plus(); end; for i in 1:1 do wrap() do math:=2 end end",
+        setup ++ project ++ ",false,false,0.1)" ++ read,
+        setup ++ "if t!=none and block " ++ map ++ "; t=2; true end then x:int:=t end",
+        setup ++ "fn local()->int; a:int? :=none; a=3; " ++ map ++ "; a; end",
+    };
+    for ([_]bool{ false, true }) |optimize| {
+        const options: compilation.CompileOptions = .{ .optimize = optimize };
+        for (unsafe) |input| {
+            var diagnostic: ?Diagnostic = null;
+            errdefer std.debug.print("{s}\n", .{input});
+            try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "callback.huak", options, &diagnostic));
+            try std.testing.expectEqualStrings("expected int, found int?", diagnostic.?.text());
+        }
+        for (safe) |input| {
+            var diagnostic: ?Diagnostic = null;
+            errdefer std.debug.print("{s}\n{s}\n", .{ input, diagnostic.?.text() });
+            var program = try compile(std.testing.allocator, input, "callback.huak", options, &diagnostic);
+            defer program.deinit();
+        }
+    }
+}
+
+test "loop effect scans do not preempt earlier diagnostics" {
+    const prefix = "t:int? :=none; t=2; while false do x:int:=\"bad\"; ";
+    for ([_][]const u8{ prefix ++ "math.missing(0) end", prefix ++ "missing() end" }) |input| {
+        var diagnostic: ?Diagnostic = null;
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, input, "order.huak", .{}, &diagnostic));
+        try std.testing.expectEqualStrings("expected int, found string", diagnostic.?.text());
+    }
+}
+
+test "unresolved loop targets cannot revoke an earlier non-null proof" {
+    const start = "t:int? :=none; t=2; while false do a:int:=t; ";
+    for ([_][]const u8{ start ++ "math.missing(0) end", start ++ "missing() end", start ++ "transform.mapped(missing:1) end" }) |body| {
+        var d: ?Diagnostic = null;
+        try std.testing.expectError(error.LanguageError, compile(std.testing.allocator, body, "loop.huak", .{}, &d));
+        try std.testing.expect(std.mem.find(u8, d.?.text(), "missing") != null);
+    }
 }

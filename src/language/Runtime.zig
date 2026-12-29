@@ -236,7 +236,24 @@ pub fn deinit(self: *Runtime) void {
     self.* = undefined;
 }
 
-const host_vtable: Machine.Host.VTable = .{ .callBuiltin = call, .field = field, .binary = binary, .typst = typeset, .typstBatch = typesetBatch, .typstModule = makeTypstModule, .typstMetrics = typstMetrics, .errorMessage = diagnostic };
+fn allowsUnaryReduction(h: Machine.Host) bool {
+    // A copied table can replace callBuiltin. The last ordinary trip
+    // still clears the diagnostic, as does any call on the fallback path.
+    return h.vtable.callBuiltin == &call and !from(h.ptr).outputs_taken;
+}
+
+const host_vtable: Machine.Host.VTable = .{
+    .globals = .vm,
+    .allowsUnaryReduction = allowsUnaryReduction,
+    .callBuiltin = call,
+    .field = field,
+    .binary = binary,
+    .typst = typeset,
+    .typstBatch = typesetBatch,
+    .typstModule = makeTypstModule,
+    .typstMetrics = typstMetrics,
+    .errorMessage = diagnostic,
+};
 const single_host_vtable = blk: {
     var table = host_vtable;
     table.typstBatch = null;
@@ -353,6 +370,9 @@ fn diagnostic(ctx: ?*anyopaque) []const u8 {
 pub fn path(self: *Runtime, value: Value) !Path {
     return self.path_values.items[try checkedIndex(value, .path, self.path_values.items.len)];
 }
+pub fn color(self: *const Runtime, value: Value) !DisplayList.Color {
+    return self.colors.items[try checkedIndex(value, .color, self.colors.items.len)];
+}
 pub fn affineValue(self: *Runtime, value: Value) !Transform {
     return self.transforms.items[try checkedIndex(value, .transform, self.transforms.items.len)];
 }
@@ -378,6 +398,7 @@ pub fn resolveOutline(self: *Runtime, allocator: std.mem.Allocator, reference: u
 test {
     _ = StrokeCache;
     _ = @import("runtime/conversions.zig");
+    _ = @import("runtime/math.zig");
     _ = @import("runtime/formatting.zig");
     _ = @import("runtime/paints.zig");
     _ = @import("runtime/pen.zig");

@@ -1,6 +1,6 @@
 const h = @import("harness.zig");
 
-pub const process_count = 7;
+pub const process_count = 8;
 
 pub fn run(ctx: *h.Harness) !void {
     const folded = try ctx.script("optimization/folded",
@@ -23,6 +23,15 @@ pub fn run(ctx: *h.Harness) !void {
     );
     try h.output(try ctx.command("run", varying, &.{ "--param", "choose=false" }, true), "3\n");
     try h.output(try ctx.command("run", varying, &.{ "--param", "choose=true" }, true), "2\n");
+
+    const loop = try ctx.script("optimization/iteration",
+        \\param n:int=4
+        \\fn id(x:int) -> int; x; end
+        \\for i in 1:n do if 2<id(i) then continue end end
+    );
+    const control = try ctx.command("disassemble", loop, &.{}, true);
+    for ([_][]const u8{ "iterate_test", "iterate_advance", "follow=bind", " + r1..r3", "jump_if_false @", "jump_if_false=", "transfer" }) |word|
+        try h.contains(control.stdout, word);
 
     const overflow = try ctx.script("optimization/overflow", "A:=9223372036854775807\nresult:=A+1");
     try h.contains((try ctx.command("run", overflow, &.{}, false)).stderr, "integer overflow");

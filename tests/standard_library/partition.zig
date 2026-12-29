@@ -5,7 +5,9 @@ const typst = @import("libtypst");
 const options = @import("test_options");
 const harness = @import("harness.zig");
 
-pub fn run(source: []const u8, failure: ?[]const u8) !void {
+const Failure = struct { message: []const u8, site: ?[]const u8 = null };
+
+pub fn run(source: []const u8, failure: ?Failure) !void {
     var library = try typst.Library.open(options.library_path);
     defer library.deinit();
     for ([_]bool{ false, true }) |optimize| {
@@ -15,9 +17,14 @@ pub fn run(source: []const u8, failure: ?[]const u8) !void {
         defer runtime.deinit();
         var machine = try l.Machine.init(t.allocator, &program, runtime.host(), .{});
         defer machine.deinit();
-        if (failure) |message| {
-            if (machine.execute(&.{})) |_| return error.MissingFailure else |_| {}
-            try t.expect(std.mem.find(u8, machine.failure.?.text(), message) != null);
+        if (failure) |expected| {
+            try t.expectError(error.RuntimeFailed, machine.execute(&.{}));
+            const detail = machine.failure.?;
+            try t.expect(std.mem.find(u8, detail.text(), expected.message) != null);
+            if (expected.site) |site| {
+                const span = detail.diagnostic.span;
+                try t.expectEqualStrings(site, source[span.start..span.end]);
+            }
         } else try harness.execute(&machine);
         try t.expectEqual(0, runtime.expressionProgram().nodes.len);
     }
@@ -94,12 +101,12 @@ test "expr.partition surfaces reachable errors separately from unsupported code"
         \\import expr
         \\fn bad(x:float) -> float if x == 0.001 then return 1/0 end; return 0 end
         \\p := expr.partition(bad,0,1)
-    , "division by zero");
+    , .{ .message = "division by zero", .site = "1/0" });
     try run(
         \\import expr
         \\fn f(x:float) -> float return x end
         \\p := expr.partition(f,1,0)
-    , "low <= high");
+    , .{ .message = "low <= high" });
 }
 
 test "expr.partition composes shared expressions and checks unary domains at the selected ends" {
@@ -301,6 +308,37 @@ test "expr.partition differentiates the active arms through second order" {
         \\assert(d["low"]==-1 and d["high"]==1 and d["left"]=="vertical" and d["right"]=="vertical")
         \\assert(partition(jump,-1,2000)["status"]=="limit")
     , null);
+}
+
+test "symbolic expansion results convert before arithmetic in roots, partition and solve" {
+    try run(
+        \\import expr
+        \\import assertions.assert
+        \\expand_block as_float()->float; ...; end
+        \\expand_block plain(); ...; end
+        \\expand_block check()->bool; ...; end
+        \\fn f(x:float)->float
+        \\    n:=9007199254740993
+        \\    a:=as_float() do n end - 9007199254740992
+        \\    b:=plain() do n end - 9007199254740992
+        \\    as_float() do x + a - b*0.5 end
+        \\end
+        \\fn band(x:float)->bool; check() do x<=0.5 end; end
+        \\fn bad(x:float;v:any=true)->float; as_float() do v end; x; end
+        \\r:=expr.roots(f,-1,1)["intervals"]
+        \\p:=expr.partition(f,-1,1)["pieces"]
+        \\s:=expr.solve(band,-1,1)["intervals"]
+        \\assert(f(0.5)==0 and len(r)==1 and r[0]["low"]==0.5 and r[0]["high"]==0.5)
+        \\assert(len(p)==1 and p[0]["first"]==f(-1) and p[0]["last"]==f(1))
+        \\assert(len(s)==1 and s[0]["high"]==0.5 and s[0]["right_closed"]==band(0.5))
+        \\assert(expr.partition(bad,-1,1)["status"]=="unsupported")
+    , null);
+    try run(
+        \\import expr
+        \\expand_block as_float()->float; ...; end
+        \\fn bad(x:float)->float; as_float() do x/0 end; end
+        \\r:=expr.roots(bad,-1,1)
+    , .{ .message = "division by zero", .site = "x/0" });
 }
 
 test "expr.partition, expr.solve, and expr.roots support tail-expression and if-expression functions" {

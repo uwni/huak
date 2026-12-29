@@ -84,47 +84,91 @@ pub fn compile(allocator: std.mem.Allocator, input: []const u8, name: []const u8
     var syntax_arena: std.heap.ArenaAllocator = .init(allocator);
     defer syntax_arena.deinit();
     const syntax = syntax_arena.allocator();
-    const graph = try parseModules(memory, syntax, input, name, options, diagnostic);
-    var build = try lowerGraph(&graph, memory, syntax);
+    var build = lowered: {
+        var parser: std.heap.ArenaAllocator = .init(allocator);
+        defer parser.deinit();
+        const graph = try parseModules(memory, parser.allocator(), input, name, options, diagnostic);
+        break :lowered try lowerGraph(&graph, memory, syntax);
+    };
+    const codes = build.bodies.items(.code);
+    const origins = build.bodies.items(.locations);
     if (options.optimize) {
-        {
-            var pool_index = optimizer.PoolIndex.init(allocator);
-            defer pool_index.deinit();
-            for (build.functions.items, build.locations.items) |*function, locations| function.code = try optimizer.optimize(syntax, function.code, &build.constants, .{
+        var pool_index = optimizer.PoolIndex.init(allocator);
+        defer pool_index.deinit();
+        for (build.functions.items, codes, origins) |function, *code, locations| {
+            code.* = try optimizer.optimizeInPlace(syntax, code.*, &build.constants, .{
                 .locations = locations,
                 .global_types = build.types.items,
                 .local_types = function.local_types,
                 .argument_bindings = build.argument_bindings.items,
+                .bindings = build.bindings.items,
                 .scratch_allocator = allocator,
                 .pool_index = &pool_index,
             });
         }
-        try optimizer.compactConstants(syntax, build.functions.items, &build.constants);
     }
+    if (options.optimize) try optimizer.compactConstants(allocator, codes, &build.constants);
+    for (build.functions.items, codes) |*function, code| function.code = code;
     // Finish every arena allocation before copying its owner into Program.
     // A later allocation can grow the arena and make an earlier owner copy
     // omit the newly allocated block during deinit.
-    // Publish only the final instruction and location columns. No discarded
-    // lowering buffers or pre-compaction constant indices survive in Program.
+    // Publish only the final instruction, location and local type columns.
+    // No discarded lowering buffers or pre-compaction indices survive in Program.
     const functions = try memory.dupe(bc.Function, build.functions.items);
-    for (functions, build.locations.items) |*function, locations| {
-        function.code = try memory.dupe(bc.Instruction, function.code);
-        function.locations = try .init(memory, locations[0..function.code.len]);
-    }
-    const constants = try memory.dupe(bc.Value, build.constants.items);
     const parameters = try build.parameters.toOwnedSlice(memory);
     const records = try build.records.toOwnedSlice(memory);
     const function_types = try build.function_types.toOwnedSlice(memory);
     const argument_bindings = try build.argument_bindings.toOwnedSlice(memory);
-    const groups = try memory.dupe(bc.PrecedenceGroup, build.precedence.groups.items);
-    const global_names = try build.names.toOwnedSlice(memory);
-    const global_types = try build.types.toOwnedSlice(memory);
-    const readonly = try build.readonly.toOwnedSlice(memory);
-    var program: bc.Program = .{ .arena = undefined, .source_text = build.modules[0].source_text, .name = build.modules[0].name, .functions = functions, .constants = constants, .records = records, .function_types = function_types, .argument_bindings = argument_bindings, .parameters = parameters, .exports = build.modules[0].exports, .outputs = build.outputs, .modules = build.modules, .groups = groups, .global_names = global_names, .global_types = global_types, .readonly_globals = readonly, .entry = build.modules[0].entry };
+    const global_names = try memory.alloc([]const u8, build.types.items.len);
+    const global_types = try memory.dupe(bc.Type, build.types.items);
+    const readonly = try memory.alloc(bool, global_types.len);
+    // Global keys borrow stored source or literals. The parser's units are already gone.
+    for (build.environments, build.modules) |*env, *module| for (env.globals.keys(), env.globals.values()) |key, *symbol| {
+        global_names[symbol.index] = if (env.module_index == 0) key else try memory.print("{s}::{s}", .{ module.name, key });
+        readonly[symbol.index] = symbol.readonly;
+    };
+    // Planning borrows the compacted constants from syntax. Allocate code
+    // and source maps first so the pools do not split those large columns
+    // across additional arena blocks that would live as long as the program.
+    var program: bc.Program = .{
+        .arena = undefined,
+        .source_text = build.modules[0].source_text,
+        .name = build.modules[0].name,
+        .functions = build.functions.items,
+        .constants = build.constants.items,
+        .records = records,
+        .function_types = function_types,
+        .argument_bindings = argument_bindings,
+        .bindings = try build.bindings.toOwnedSlice(memory),
+        .parameters = parameters,
+        .exports = build.modules[0].exports,
+        .outputs = build.outputs,
+        .modules = build.modules,
+        .global_names = global_names,
+        .global_types = global_types,
+        .readonly_globals = readonly,
+        .entry = build.modules[0].entry,
+    };
     program.argument_names = try build.argument_names.toOwnedSlice(memory);
-    // Planning works in the caller's allocator and releases its state here;
-    // only the regions join Program memory.
-    program.task_regions = try task_plan.build(memory, allocator, &program);
+    // Summarize effects on linked expressions, then share each function's
+    // transient CFG with the planner. Only the regions survive publication.
+    var planner = try task_plan.Builder.init(syntax, allocator, &program);
+    // Functions are assigned serially. Reuse one 1 KiB work buffer
+    // (64 layout rows) across them and spill larger columns to the caller.
+    var buffer: [1024]u8 align(@alignOf(u32)) = undefined;
+    for (functions, origins, 0..) |*function, locations, index| {
+        var work: std.heap.BufferFirstAllocator = .init(&buffer, allocator);
+        const layout = try bc.registers.Layout.init(function, work.allocator());
+        defer layout.deinit(work.allocator());
+        if (planner) |*p| try p.add(index, layout);
+        function.local_types = try memory.dupe(bc.Type, function.local_types);
+        function.locations = try .init(memory, function.module, locations[0..function.code.len]);
+        try layout.publish(function, &program, memory, work.allocator());
+    }
+    program.functions = functions;
+    program.constants = try memory.dupe(bc.Value, build.constants.items);
+    program.groups = try build.precedence.publish(memory);
+    if (planner) |*p| program.task_regions = try p.finish(memory);
     // The regions are allocated in memory; copy the arena owner only afterwards.
     program.arena = arena;
     return program;
@@ -246,14 +290,20 @@ test {
     _ = @import("tests/compiler/calls.zig");
     _ = @import("tests/compiler/comprehensions.zig");
     _ = @import("tests/compiler/defaults.zig");
+    _ = @import("tests/compiler/dependencies.zig");
     _ = @import("tests/compiler/exports.zig");
+    _ = @import("tests/compiler/forward.zig");
+    _ = @import("tests/compiler/script_types.zig");
+    _ = @import("tests/compiler/results.zig");
     _ = @import("tests/compiler/imports.zig");
     _ = @import("tests/compiler/expressions.zig");
+    _ = @import("tests/compiler/references.zig");
     _ = @import("tests/compiler/infix.zig");
     _ = @import("tests/compiler/mixfix.zig");
     _ = @import("tests/compiler/named_params.zig");
     _ = @import("tests/compiler/optional.zig");
     _ = @import("tests/compiler/polymorphism.zig");
+    _ = @import("tests/compiler/specialized_defaults.zig");
     _ = @import("tests/compiler/typst_reads.zig");
     _ = @import("tests/compiler/typst_show.zig");
 }

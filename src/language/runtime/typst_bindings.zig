@@ -19,9 +19,9 @@ pub fn encode(allocator: std.mem.Allocator, bindings: []const Machine.TypstBindi
     const values = try allocator.alloc(c.TypstValueInput, bindings.len);
     const members = try allocator.alloc(c.TypstBinding, bindings.len);
     for (bindings, values, members) |binding, *value, *member| {
-        if (binding.name.len == 0 or !std.unicode.utf8ValidateSlice(binding.name) or !binding.value.isTypstPassable()) return error.InvalidTypstBinding;
+        if (binding.name.len == 0 or !std.unicode.utf8ValidateSlice(binding.name)) return error.InvalidTypstBinding;
         value.* = std.mem.zeroes(c.TypstValueInput);
-        switch (binding.value) {
+        switch (binding.value.typstInput() orelse return error.InvalidTypstBinding) {
             .int => |number| {
                 value.kind = c.TYPST_VALUE_INT;
                 value.integer = number;
@@ -38,20 +38,18 @@ pub fn encode(allocator: std.mem.Allocator, bindings: []const Machine.TypstBindi
                 value.kind = c.TYPST_VALUE_STRING;
                 value.text = .{ .data = string.ptr, .len = string.len };
             },
-            .quantity => |quantity| {
+            .points => |points| {
                 value.kind = c.TYPST_VALUE_LENGTH;
-                value.number = try units.toPoints(quantity);
+                value.number = points;
             },
-            .handle => |handle| if (handle.kind == .typst_module) {
-                value.* = try moduleReference(handle.index, modules);
-            } else {
-                if (handle.index >= colors.len) return error.InvalidTypstBinding;
-                const color = colors[handle.index];
+            .module => |index| value.* = try moduleReference(index, modules),
+            .color => |index| {
+                if (index >= colors.len) return error.InvalidTypstBinding;
+                const color = colors[index];
                 if (!color.valid()) return error.InvalidTypstBinding;
                 value.kind = c.TYPST_VALUE_COLOR;
                 value.color = .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
             },
-            else => unreachable,
         }
         member.* = .{ .name = .{ .data = binding.name.ptr, .len = binding.name.len }, .value = value };
     }
@@ -170,4 +168,26 @@ test "huak is bound without members only for code that uses it as a whole value"
     try std.testing.expectEqualStrings("huak", roots[0].name.data[0..roots[0].name.len]);
     try std.testing.expectEqual(@as(u32, c.TYPST_VALUE_MODULE), roots[0].value.*.kind);
     try std.testing.expectEqual(@as(usize, 0), roots[0].value.*.binding_count);
+}
+
+test "Typst bindings use the float representation of dimensionless quantities" {
+    const types = @import("../types.zig");
+    var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer scratch.deinit();
+    const a = scratch.allocator();
+    const signed: types.Value = .{ .quantity = .{ .value = -0.0, .dimension = .scalar } };
+    try std.testing.expect(signed.isTypstPassable());
+    const root = try encode(a, &.{.{ .name = "n", .value = signed }}, &.{}, &.{}, false);
+    const input = root[0].value.*.bindings[0].value.*;
+    try std.testing.expectEqual(@as(u32, c.TYPST_VALUE_FLOAT), input.kind);
+    try std.testing.expectEqual(@as(u64, 1) << 63, @as(u64, @bitCast(input.number)));
+    for ([_]units.Quantity{
+        .{ .value = std.math.inf(f64), .dimension = .scalar },
+        .{ .value = std.math.floatMax(f64), .dimension = .distance },
+        .{ .value = 1, .dimension = .rotation },
+    }) |q| {
+        const value: types.Value = .{ .quantity = q };
+        try std.testing.expect(!value.isTypstPassable());
+        try std.testing.expectError(error.InvalidTypstBinding, encode(a, &.{.{ .name = "n", .value = value }}, &.{}, &.{}, false));
+    }
 }

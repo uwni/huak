@@ -27,25 +27,25 @@ test "aggregate VM dictionary aliases insertion order and shallow copy" {
     const alias = original;
     try aggregates.setIndex(&machine, alias, .{ .string = "a" }, child);
     try aggregates.setIndex(&machine, alias, .{ .string = "b" }, .{ .int = 3 });
-    const copied = (try builtin_calls.coreBuiltin(&machine, .copy, &.{original})).?;
+    const copied = try builtin_calls.callBuiltin(&machine, .copy, &.{original});
     try std.testing.expect(original.dict != copied.dict);
-    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ alias, original })).?.boolean);
-    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ copied, original })).?.boolean);
-    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ child, copied.dict.entries.get("a").? })).?.boolean);
-    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ child, original })).?.boolean);
+    try std.testing.expect((try builtin_calls.callBuiltin(&machine, .same_ref, &.{ alias, original })).boolean);
+    try std.testing.expect(!(try builtin_calls.callBuiltin(&machine, .same_ref, &.{ copied, original })).boolean);
+    try std.testing.expect((try builtin_calls.callBuiltin(&machine, .same_ref, &.{ child, copied.dict.entries.get("a").? })).boolean);
+    try std.testing.expect(!(try builtin_calls.callBuiltin(&machine, .same_ref, &.{ child, original })).boolean);
     try std.testing.expectEqual(@as(i64, 3), original.dict.entries.get("b").?.int);
     try lists.appendList(&machine, child, .{ .int = 4 });
     try std.testing.expectEqual(@as(usize, 2), copied.dict.entries.get("a").?.list.len());
     try aggregates.setIndex(&machine, copied, .{ .string = "c" }, .{ .int = 5 });
     try std.testing.expect(!original.dict.entries.contains("c"));
-    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .dict_remove, &.{ alias, .{ .string = "a" } })).?.boolean);
-    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .dict_remove, &.{ alias, .{ .string = "a" } })).?.boolean);
+    try std.testing.expect((try builtin_calls.callBuiltin(&machine, .dict_remove, &.{ alias, .{ .string = "a" } })).boolean);
+    try std.testing.expect(!(try builtin_calls.callBuiltin(&machine, .dict_remove, &.{ alias, .{ .string = "a" } })).boolean);
     try aggregates.setIndex(&machine, alias, .{ .string = "a" }, child);
-    const keys = (try builtin_calls.coreBuiltin(&machine, .dict_keys, &.{original})).?.list;
+    const keys = (try builtin_calls.callBuiltin(&machine, .dict_keys, &.{original})).list;
     try std.testing.expectEqualStrings("b", keys.get(0).string);
     try std.testing.expectEqualStrings("a", keys.get(1).string);
-    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .dict_contains, &.{ original, .{ .string = "b" } })).?.boolean);
-    try std.testing.expectEqual(@as(i64, 2), (try builtin_calls.coreBuiltin(&machine, .len, &.{original})).?.int);
+    try std.testing.expect((try builtin_calls.callBuiltin(&machine, .dict_contains, &.{ original, .{ .string = "b" } })).boolean);
+    try std.testing.expectEqual(@as(i64, 2), (try builtin_calls.callBuiltin(&machine, .len, &.{original})).int);
 }
 
 fn copyListExercise(allocator: std.mem.Allocator, program: *const bytecode.Program) !void {
@@ -58,7 +58,7 @@ fn copyListExercise(allocator: std.mem.Allocator, program: *const bytecode.Progr
     // nested identities and receives an independently mutable outer list.
     var foreign: types.Ownership = .{};
     original.list.owned.owner = &foreign;
-    const copied = try aggregates.copyValue(&machine, original);
+    const copied = try builtin_calls.callBuiltin(&machine, .copy, &.{original});
     try std.testing.expect(copied.list.owned != original.list.owned);
     try std.testing.expectEqual(machine.identity, copied.list.owned.owner.?);
     try std.testing.expect(copied.list.get(0).list.owned == child.list.owned);
@@ -86,13 +86,14 @@ test "aggregate VM shallow list copy validates once and preserves cycles through
     const previous = machine.gpa;
     machine.gpa = counter.allocator();
     defer machine.gpa = previous;
+    machine.inputs = .external;
     try validation.checkFinite(&machine, original);
     const one_validation = counter.allocations;
     try std.testing.expect(one_validation > 0);
-    _ = try aggregates.copyValue(&machine, original);
+    _ = try builtin_calls.callBuiltin(&machine, .copy, &.{original});
     try std.testing.expectEqual(one_validation * 2, counter.allocations);
     try child.list.owned.values.set(machine.arena.allocator(), 0, .{ .number = std.math.nan(f64) });
-    try std.testing.expectError(error.RuntimeFailed, aggregates.copyValue(&machine, original));
+    try std.testing.expectError(error.RuntimeFailed, builtin_calls.callBuiltin(&machine, .copy, &.{original}));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "non-finite") != null);
 }
 
@@ -108,7 +109,8 @@ test "aggregate VM dictionary opcodes validate duplicate and missing keys" {
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 7), machine.getGlobal("result").?.int);
-    try std.testing.expectError(error.RuntimeFailed, aggregates.readIndex(&machine, machine.getGlobal("dict").?, .{ .string = "absent" }));
+    var lookup: aggregates.Lookup = .{};
+    try std.testing.expectError(error.RuntimeFailed, aggregates.readIndex(&machine, machine.getGlobal("dict").?, .{ .string = "absent" }, &lookup));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "has no key 'absent'") != null);
     var duplicate = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer duplicate.deinit();
@@ -133,19 +135,37 @@ test "aggregate VM nominal struct field typing and static slots" {
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 9), machine.getGlobal("result").?.int);
     const state = machine.getGlobal("state").?;
-    const alias = state;
+    const alias = try validation.assign(&machine, .tagged, state, Type.record(0));
+    try std.testing.expectEqual(alias.record, (try validation.bind(&machine, state, .any)).record);
     alias.record.fields[0] = .{ .int = 12 };
     try std.testing.expectEqual(@as(i64, 12), state.record.fields[0].int);
-    const copy = try aggregates.copyValue(&machine, state);
-    try std.testing.expect((try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ state, alias })).?.boolean);
-    try std.testing.expect(!(try builtin_calls.coreBuiltin(&machine, .same_ref, &.{ state, copy })).?.boolean);
+    const copy = try builtin_calls.callBuiltin(&machine, .copy, &.{state});
+    try std.testing.expect((try builtin_calls.callBuiltin(&machine, .same_ref, &.{ state, alias })).boolean);
+    try std.testing.expect(!(try builtin_calls.callBuiltin(&machine, .same_ref, &.{ state, copy })).boolean);
     copy.record.fields[0] = .{ .int = 13 };
     try std.testing.expectEqual(@as(i64, 12), state.record.fields[0].int);
-    try std.testing.expectError(error.RuntimeFailed, validation.coerce(&machine, state, Type.record(1)));
+    try std.testing.expectError(error.RuntimeFailed, validation.bind(&machine, state, Type.record(1)));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "expected Other, received State") != null);
     var wrong = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer wrong.deinit();
     try std.testing.expectError(error.RuntimeFailed, aggregates.makeRecord(&wrong, 0, &.{.{ .string = "wrong" }}));
+}
+
+test "a host writer invalidates exact aggregate bindings even for the current owner" {
+    const t = std.testing;
+    var program = try testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    for ([_]Type{ .list, .any }) |expected| {
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        const list = try lists.makeList(&vm, &.{.{ .number = 1 }});
+        const alias = try validation.bind(&vm, list, expected);
+        try t.expectEqual(list.list.owned, alias.list.owned);
+        vm.inputs = .external;
+        alias.list.owned.values.column.number.items[0] = std.math.nan(f64);
+        try t.expectError(error.RuntimeFailed, validation.bind(&vm, list, expected));
+        try t.expect(std.mem.find(u8, vm.failure.?.text(), "non-finite") != null);
+    }
 }
 
 test "aggregate VM owner checks reject foreign dictionaries lists and structs" {
@@ -164,7 +184,7 @@ test "aggregate VM owner checks reject foreign dictionaries lists and structs" {
     defer list_borrower.deinit();
     try std.testing.expectError(error.RuntimeFailed, aggregates.setIndex(&list_borrower, list, .{ .int = 0 }, .{ .int = 1 }));
     try std.testing.expectEqual(Value.unit, list.list.get(0));
-    const copied = try aggregates.copyValue(&owner, dict);
+    const copied = try builtin_calls.callBuiltin(&owner, .copy, &.{dict});
     try std.testing.expectEqual(owner.identity, copied.dict.owner.?);
     const record_value = try aggregates.makeRecord(&owner, 0, &.{.{ .int = 0 }});
     var record_borrower = try Machine.init(std.testing.allocator, &program, .{}, .{});
@@ -178,12 +198,12 @@ test "aggregate VM owner checks reject foreign dictionaries lists and structs" {
 
 test "aggregate VM malformed struct fields and bindings fail with diagnostics" {
     const cases = [_]struct { code: []const I, message: []const u8 }{
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, ins(.constant, 2), .{ .op = .set_field, .a = 1, .b = 1 } }, .message = "expected int" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 1, .b = 2 } }, .message = "invalid bytecode struct field slot" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 2 } }, .message = "unknown field 'wrong'" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 1, .b = 1 } }, .message = "invalid bytecode struct index" },
-        .{ .code = &.{ ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 1 } }, .message = "argument binding count" },
-        .{ .code = &.{ ins(.constant, 0), ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 2 } }, .message = "argument binding slot" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, ins(.constant, 2), .{ .op = .set_field, .a = 1, .b = 1 }, ins(.halt, 0) }, .message = "expected int" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 1, .b = 2 }, ins(.halt, 0) }, .message = "invalid bytecode struct field slot" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 0, .b = 1 }, .{ .op = .field, .a = 2 }, ins(.halt, 0) }, .message = "unknown field 'wrong'" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .make_record, .a = 1, .b = 1 }, ins(.halt, 0) }, .message = "invalid bytecode struct index" },
+        .{ .code = &.{ ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 1 }, ins(.halt, 0) }, .message = "argument binding count" },
+        .{ .code = &.{ ins(.constant, 0), ins(.constant, 0), .{ .op = .bind_arguments, .a = 0, .b = 2 }, ins(.halt, 0) }, .message = "argument binding slot" },
     };
     for (cases) |case| {
         var program = try testProgram(&.{.{ .name = "script", .code = case.code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{ .{ .int = 1 }, .{ .string = "count" }, .{ .string = "wrong" } }, &.{}, &.{});
@@ -205,16 +225,15 @@ fn aggregateAllocationProbe(allocator: std.mem.Allocator, program: *const byteco
     try aggregates.setIndex(&machine, dict, .{ .string = "self" }, dict);
     const record_value = try aggregates.makeRecord(&machine, 0, &.{dict});
     try aggregates.setIndex(&machine, dict, .{ .string = "record" }, record_value);
-    const copied = try aggregates.copyValue(&machine, dict);
+    const copied = try builtin_calls.callBuiltin(&machine, .copy, &.{dict});
     try std.testing.expect(try operators.valuesEqual(&machine, dict, copied));
-    _ = try builtin_calls.coreBuiltin(&machine, .dict_keys, &.{dict});
-    _ = try builtin_calls.coreBuiltin(&machine, .dict_contains, &.{ dict, .{ .string = "graph" } });
-    _ = try builtin_calls.coreBuiltin(&machine, .dict_remove, &.{ copied, .{ .string = "record" } });
-    try machine.push(dict);
-    try machine.push(record_value);
-    try function_calls.bindArguments(&machine, 0, 2);
-    try std.testing.expect(machine.stack.items[0] == .record);
-    try std.testing.expect(machine.stack.items[1] == .dict);
+    _ = try builtin_calls.callBuiltin(&machine, .dict_keys, &.{dict});
+    _ = try builtin_calls.callBuiltin(&machine, .dict_contains, &.{ dict, .{ .string = "graph" } });
+    _ = try builtin_calls.callBuiltin(&machine, .dict_remove, &.{ copied, .{ .string = "record" } });
+    var args = [_]Value{ dict, record_value };
+    try function_calls.bindArguments(&machine, 0, &args);
+    try std.testing.expect(args[0] == .record);
+    try std.testing.expect(args[1] == .dict);
 }
 
 test "aggregate VM every allocation failure releases mixed graphs and argument buffers" {
@@ -259,7 +278,7 @@ test "typeof returns runtime type names for primitives, collections, and structs
         .{ .val = .{ .handle = .{ .kind = .color, .index = 0 } }, .name = "color" },
     };
     for (cases) |tc| {
-        const res = (try builtin_calls.coreBuiltin(&machine, .typeof, &.{tc.val})).?;
+        const res = try builtin_calls.callBuiltin(&machine, .typeof, &.{tc.val});
         try std.testing.expectEqualStrings(tc.name, res.string);
     }
 }

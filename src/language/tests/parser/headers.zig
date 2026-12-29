@@ -125,14 +125,14 @@ test "header scopes separate sibling branches and leave control headers in their
     try std.testing.expectEqual(first, headers.operators[0].scope);
     try std.testing.expectEqual(drawing, headers.operators[1].scope);
     try std.testing.expectEqual(@as(usize, 2), headers.operators.len);
-    try std.testing.expectEqualStrings("branch_value", headers.scopes[first].ordinary_names[0].name);
+    try std.testing.expectEqualStrings("branch_value", headers.scopes[first].ordinary_names.keys()[0]);
     const names = headers.scopes[function].ordinary_names;
-    try std.testing.expectEqual(@as(usize, 3), names.len);
-    for (names, [_][]const u8{ "argument", "remaining", "later" }) |name, expected| {
-        try std.testing.expectEqualStrings(expected, name.name);
-        try std.testing.expectEqualStrings(expected, input[name.span.start..name.span.end]);
+    try std.testing.expectEqual(@as(usize, 3), names.count());
+    for (names.keys(), names.values(), [_][]const u8{ "argument", "remaining", "later" }) |name, local, expected| {
+        try std.testing.expectEqualStrings(expected, name);
+        try std.testing.expectEqualStrings(expected, input[local.span.start..local.span.end]);
     }
-    try std.testing.expectEqualStrings("root_value", headers.scopes[0].ordinary_names[0].name);
+    try std.testing.expectEqualStrings("root_value", headers.scopes[0].ordinary_names.keys()[0]);
     var parser = try Parser.init(arena.allocator(), input, .{}, &diagnostic);
     parser.headers = headers;
     const script = try parser.parse();
@@ -160,14 +160,14 @@ test "header ordinary names belong to their lexical blocks without reading expre
     var diagnostic: ?source.Diagnostic = null;
     const headers = try scanHeaders(arena.allocator(), input, .{}, &diagnostic);
     const names = headers.scopes[0].ordinary_names;
-    try std.testing.expectEqual(@as(usize, 2), names.len);
-    for (names, [_][]const u8{ "size", "image" }) |name, expected|
-        try std.testing.expectEqualStrings(expected, name.name);
+    try std.testing.expectEqual(@as(usize, 2), names.count());
+    for (names.keys(), [_][]const u8{ "size", "image" }) |name, expected|
+        try std.testing.expectEqualStrings(expected, name);
     const function = headers.scopeAt(std.mem.find(u8, input, "return argument").?);
     try std.testing.expect(headers.scopes[function].kind == .function);
-    try std.testing.expectEqual(@as(usize, 2), headers.scopes[function].ordinary_names.len);
-    try std.testing.expectEqualStrings("argument", headers.scopes[function].ordinary_names[0].name);
-    try std.testing.expectEqualStrings("later", headers.scopes[function].ordinary_names[1].name);
+    try std.testing.expectEqual(@as(usize, 2), headers.scopes[function].ordinary_names.count());
+    try std.testing.expectEqualStrings("argument", headers.scopes[function].ordinary_names.keys()[0]);
+    try std.testing.expectEqualStrings("later", headers.scopes[function].ordinary_names.keys()[1]);
 }
 
 test "record headers ignore fields and opaque Typst while retaining their containing scope" {
@@ -199,10 +199,10 @@ test "record headers ignore fields and opaque Typst while retaining their contai
     try std.testing.expectEqual(@as(ScopeId, 0), headers.records[0].scope);
     try std.testing.expect(headers.records[0].statement.value.structure.exported);
     try std.testing.expect(headers.scopes[headers.records[1].scope].kind == .function);
-    try std.testing.expectEqual(@as(usize, 1), headers.scopes[0].ordinary_names.len);
-    try std.testing.expectEqualStrings("after", headers.scopes[0].ordinary_names[0].name);
-    try std.testing.expectEqual(@as(usize, 1), headers.scopes[headers.records[1].scope].ordinary_names.len);
-    try std.testing.expectEqualStrings("value", headers.scopes[headers.records[1].scope].ordinary_names[0].name);
+    try std.testing.expectEqual(@as(usize, 1), headers.scopes[0].ordinary_names.count());
+    try std.testing.expectEqualStrings("after", headers.scopes[0].ordinary_names.keys()[0]);
+    try std.testing.expectEqual(@as(usize, 1), headers.scopes[headers.records[1].scope].ordinary_names.count());
+    try std.testing.expectEqualStrings("value", headers.scopes[headers.records[1].scope].ordinary_names.keys()[0]);
     try std.testing.expectEqual(@as(usize, 0), headers.imports.len);
     try std.testing.expectEqual(@as(usize, 0), headers.typst_declarations.len);
     var frontend = try Parser.init(arena.allocator(), input, options, &diagnostic);
@@ -218,8 +218,8 @@ test "record headers ignore fields and opaque Typst while retaining their contai
     const pos_headers = try scanHeaders(arena.allocator(), pos_input, options, &diagnostic);
     try std.testing.expectEqual(@as(usize, 1), pos_headers.records.len);
     try std.testing.expectEqual(@as(usize, 2), pos_headers.records[0].statement.value.structure.positional_count);
-    try std.testing.expectEqual(@as(usize, 1), pos_headers.scopes[0].ordinary_names.len);
-    try std.testing.expectEqualStrings("outer", pos_headers.scopes[0].ordinary_names[0].name);
+    try std.testing.expectEqual(@as(usize, 1), pos_headers.scopes[0].ordinary_names.count());
+    try std.testing.expectEqualStrings("outer", pos_headers.scopes[0].ordinary_names.keys()[0]);
 }
 
 test "scanner scope ordering supports indexed lookup at every source byte" {

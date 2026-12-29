@@ -6,7 +6,6 @@ const Runtime = @import("../../Runtime.zig");
 const Function = @import("../../color/function.zig").ColorFunction(1);
 const Interval = @import("drawing").expr.partition.Interval;
 const Color = @import("drawing").style.Color;
-const conversions = @import("../../runtime/conversions.zig");
 const unit: Interval = .{ .low = 0, .high = 1 };
 
 const Pieces = struct {
@@ -42,8 +41,8 @@ fn check(source: []const u8, comptime verify: anytype) !void {
         const size = runtime.colors.items.len;
         const prepared = Function.bind(arena.allocator(), &runtime, &machine, f.function, unit, &ip) catch |err| {
             if (f.function.target() == .bytecode) {
-                const code = program.functions[f.function.target().bytecode].code;
-                std.debug.print("color analysis at {d} {any}\n", .{ ip, code[ip] });
+                const function = &program.functions[f.function.target().bytecode];
+                std.debug.print("color analysis at {d} {any}\n", .{ ip, function.logicalEvent(ip) });
             }
             return err;
         };
@@ -56,7 +55,7 @@ fn check(source: []const u8, comptime verify: anytype) !void {
         for (0..65) |i| {
             const x = @as(f64, @floatFromInt(i)) / 64;
             const actual = try prepared.sample(x);
-            const expected = try conversions.color(&runtime, try machine.invokeFunction(f, &.{.{ .number = x }}));
+            const expected = try runtime.color(try machine.invokeFunction(f, &.{.{ .number = x }}));
             try t.expectEqual(expected, actual);
         }
     }

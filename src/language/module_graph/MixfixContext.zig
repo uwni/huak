@@ -52,10 +52,11 @@ pub fn enterBlock(ptr: *anyopaque, definition: Parser.BlockLookup.Definition, sc
     while (remaining != 0) {
         remaining -= 1;
         const id = scopes.items[remaining];
-        for (owner.headers.scopes[id].ordinary_names) |name| {
+        const names = owner.headers.scopes[id].ordinary_names;
+        for (names.keys(), names.values()) |name, local| {
             const symbol_ = try context.graph.syntax.create(lexical.Symbol);
-            symbol_.* = .{ .local = .{ .span = name.span, .module = owner.index } };
-            try injected.put(context.graph.syntax, name.name, symbol_);
+            symbol_.* = .{ .local = .{ .span = local.span, .module = owner.index } };
+            try injected.put(context.graph.syntax, name, symbol_);
         }
         var bound = owner.scopes[id].iterator();
         const resolver_ = owner.resolverAt(insertion);

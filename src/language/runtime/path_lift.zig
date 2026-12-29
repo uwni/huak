@@ -24,7 +24,7 @@ fn index(v: Value) !usize {
 fn location(v: Value) !Lift.Branch {
     const list = try convert.sequence(v);
     if (list.len() != 3) return error.InvalidParameter;
-    return .{ .path = try index(list.get(0)), .contour = try index(list.get(1)), .time = try convert.numeric(list.get(2)) };
+    return .{ .path = try index(list.get(0)), .contour = try index(list.get(1)), .time = try types.asNumber(list.get(2)) };
 }
 
 fn sourcePairs(self: *Runtime, a: Allocator, curves: types.List, orders: types.List, signed: bool, tolerance: f64) ![]Lift.Pair {
@@ -160,7 +160,7 @@ fn regions(self: *Runtime, out: Allocator, a: Allocator, arg: builtin.Arguments(
     if (arg.stroke_clips) |v| if (try convert.boolean(v)) {
         options.output = .stroke_clips;
     };
-    if (arg.depth_tolerance) |v| options.depth_tolerance = try convert.numeric(v);
+    if (arg.depth_tolerance) |v| options.depth_tolerance = try types.asNumber(v);
     var policy: Visibility.Policy = .{};
     if (arg.layers) |v| policy.mode = if (try convert.boolean(v)) .layers else .front;
     defer if (policy.grants) |list| a.free(list);

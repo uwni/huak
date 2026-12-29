@@ -20,7 +20,7 @@ const TypstShow = Machine.TypstShow;
 const Error = Machine.Error;
 
 ptr: ?*anyopaque = null,
-vtable: *const VTable = &.{},
+vtable: *const VTable = &.{ .globals = .vm },
 tasks: ?Tasks = null,
 
 /// Optional entries describe host capabilities. Callers check availability
@@ -50,15 +50,42 @@ pub fn errorMessage(self: Host) []const u8 {
     return if (self.vtable.errorMessage) |message| message(self.ptr) else "";
 }
 
+/// By default a callback can replace globals through its context, even
+/// when the signature does not receive a Machine. A VM-only implementation
+/// publishes through checked stores, including during synchronous re-entry.
+/// Both kinds of host must return fully valid values to the VM.
+pub const GlobalAccess = enum {
+    direct,
+    vm,
+
+    /// A registered callback has no effects before its first invocation.
+    /// Revoke the proof before a writer can re-enter the interpreter.
+    pub fn expose(access: GlobalAccess, machine: *Machine) void {
+        if (access == .direct) machine.inputs = .external;
+    }
+};
+
 pub const VTable = struct {
+    globals: GlobalAccess = .direct,
+    /// A pure query about the current callback and host state. For every
+    /// builtin.unary operation where applyFinite succeeds on a finite
+    /// number, true promises that ordinary argument adaptation (including
+    /// conversion to radians) and the call return the identical rounded
+    /// number without error. Omitting calls before the last ordinary trip
+    /// must have no observable effect.
+    allowsUnaryReduction: ?*const fn (Host) bool = null,
     /// Arguments are borrowed until the first reentrant call. A host that
     /// invokes a script function must copy the values it still needs first.
     callBuiltin: ?*const fn (?*anyopaque, std.mem.Allocator, builtin.Id, []const Value, ?*Machine) anyerror!Value = null,
     field: ?*const fn (?*anyopaque, std.mem.Allocator, Value, []const u8) anyerror!Value = null,
     binary: ?*const fn (?*anyopaque, std.mem.Allocator, bytecode.Op, Value, Value) anyerror!Value = null,
     typst: ?*const fn (?*anyopaque, std.mem.Allocator, TypstRequest) anyerror!Value = null,
-    /// Success initializes every output. Errors initialize only the diagnostic's
-    /// completed prefix. Neither descriptor slice may be retained by the host.
+    /// All requests use one snapshot of their captures. The VM publishes
+    /// bindings in source order after the whole batch returns. Hosts that
+    /// need each binding published before the next request must use only
+    /// the single-request typst hook. Success initializes every output.
+    /// Errors initialize only the diagnostic's completed prefix. Neither
+    /// descriptor slice may be retained by the host.
     typstBatch: ?*const fn (?*anyopaque, std.mem.Allocator, []const TypstRequest, []Value, *TypstBatchDiagnostic) anyerror!void = null,
     /// Makes a typ.module from the content of a Typst file, snapshotting
     /// the bindings its code reads. Inputs are borrowed.
@@ -76,11 +103,15 @@ pub const Tasks = struct {
     vtable: *const Tasks.VTable,
 
     pub inline fn dispatch(self: Tasks, machine: *Machine, region: *const bytecode.TaskRegion) Error!bool {
+        self.vtable.globals.expose(machine);
         return self.vtable.dispatch(self.ptr, machine, region);
     }
 
     pub const VTable = struct {
-        /// False leaves execution untouched and uses the ordinary instruction loop.
+        globals: GlobalAccess = .direct,
+        /// False leaves execution untouched and uses the ordinary instruction
+        /// loop. True publishes the entire straight-line region, charges the
+        /// actual work and advances the same frame to its exclusive end.
         dispatch: *const fn (?*anyopaque, *Machine, *const bytecode.TaskRegion) Error!bool,
     };
 };

@@ -11,6 +11,13 @@ const State = effects.State;
 const Value = effects.Value;
 const supportedType = effects.supportedType;
 
+/// A declared type refines a store without losing the value's provenance.
+pub fn storeLocal(self: *Analysis, state: *State, index: usize) void {
+    state.locals[index] = state.pop(self);
+    const kind = self.local_types[index];
+    if (!kind.is(.any)) state.locals[index].kind = kind;
+}
+
 /// Constants, loads and stores, stack shuffles and argument binding.
 pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
     switch (op) {
@@ -23,9 +30,8 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
             try self.push(state, value);
         },
         .load_global => {
-            if (instruction_.a >= self.program.global_types.len) return self.invalid();
+            const kind = op.contract().outputs.declared.resolve(self.program, null, instruction_, 0) orelse return self.invalid();
             self.reads[instruction_.a] = true;
-            const kind = self.program.global_types[instruction_.a];
             if (!supportedType(kind)) self.safe = false;
             try self.push(state, Value.ordinary(kind));
         },
@@ -37,8 +43,7 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
         },
         .store_local => {
             if (instruction_.a >= state.locals.len) return self.invalid();
-            state.locals[instruction_.a] = state.pop(self);
-            if (!self.local_types[instruction_.a].is(.any)) state.locals[instruction_.a].kind = self.local_types[instruction_.a];
+            storeLocal(self, state, instruction_.a);
         },
         .pop => _ = state.pop(self),
         .duplicate => {
@@ -47,6 +52,21 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
             try self.push(state, value);
         },
         .bind_arguments => try bindArguments(self, state, instruction_),
+        .bind_parameters => {
+            if (instruction_.a >= self.program.bindings.len) return self.invalid();
+            const decl = self.program.bindings[instruction_.a];
+            if (!decl.valid(self.local_types, instruction_.b) or instruction_.b > state.stack.items.len) return self.invalid();
+            const fixed = decl.fixed;
+            for (fixed.len..instruction_.b) |_| self.observe(state.pop(self));
+            state.locals[fixed.base + fixed.len] = Value.ordinary(.list);
+            for (0..fixed.len) |i| storeLocal(self, state, fixed.base + fixed.len - i - 1);
+        },
+        .finish_result => {
+            var result = state.pop(self);
+            const kind = op.contract().outputs.declared.resolve(self.program, null, instruction_, 0) orelse return self.invalid();
+            if (!kind.is(.any)) result.kind = kind;
+            try self.push(state, result);
+        },
         .store_global => {
             _ = state.pop(self);
             self.safe = false;
@@ -57,6 +77,12 @@ pub fn variable(self: *Analysis, state: *State, instruction_: bc.Instruction, co
 
 /// Arithmetic, the unary operators and comparisons.
 pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
+    const contract = comptime op.contract();
+    if (comptime contract.outputs == .fixed) {
+        const n = instruction_.arity() orelse return self.invalid();
+        for (0..n.consumed) |_| self.observe(state.pop(self));
+        return self.push(state, Value.ordinary(contract.fixedResult()));
+    }
     switch (op) {
         .add, .subtract, .multiply, .divide, .remainder, .power => {
             const right = state.pop(self);
@@ -65,32 +91,25 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
             self.observe(right);
             const l = left.kind.unwrap();
             const r = right.kind.unwrap();
-            const ordinary = (l.isScalar() and r.isScalar()) or
-                (l.isVector() and (r.isVector() or r.isScalar())) or
-                (r.isVector() and l.isScalar()) or
-                (instruction_.op == .add and l.is(.string) and r.is(.string));
-            if (!ordinary) self.safe = false; // Native arithmetic can allocate solver or expr IDs.
-            const kind: Type = if (l.isVector()) l else if (r.isVector()) r else if (l.is(.string) and r.is(.string)) .string else Type.join(l, r);
+            const kind: Type = if (l.isScalar() and r.isScalar())
+                @import("../../numeric.zig").scalarBinaryType(op, l, r) catch .any
+            else if (l.isVector() and (r.isVector() or r.isScalar()))
+                l
+            else if (r.isVector() and l.isScalar())
+                r
+            else if (op == .add and l.is(.string) and r.is(.string))
+                .string
+            else
+                .any;
+            if (kind.is(.any)) self.safe = false; // Native arithmetic can allocate solver or expr IDs.
             try self.push(state, Value.ordinary(kind));
         },
-        .positive, .negate, .logical_not => {
-            var operand = state.pop(self);
+        .positive, .negate => {
+            const operand = state.pop(self);
             self.observe(operand);
             const inner = operand.kind.unwrap();
-            if (instruction_.op == .logical_not) {
-                operand = Value.ordinary(.boolean);
-            } else {
-                if (!inner.isScalar() and !inner.isVector()) self.safe = false;
-                operand = Value.ordinary(inner);
-            }
-            try self.push(state, operand);
-        },
-        .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => {
-            const right = state.pop(self);
-            const left = state.pop(self);
-            self.observe(left);
-            self.observe(right);
-            try self.push(state, Value.ordinary(.boolean));
+            if (!inner.isScalar() and !inner.isVector()) self.safe = false;
+            try self.push(state, Value.ordinary(inner));
         },
         else => comptime unreachable,
     }
@@ -99,35 +118,23 @@ pub fn operator(self: *Analysis, state: *State, instruction_: bc.Instruction, co
 /// Appends to lists, writes by index and field, vectors, lists,
 /// dictionaries and records, and reads by index, slice and field.
 pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
+    const contract = comptime op.contract();
     switch (op) {
-        .list_append => {
-            _ = state.pop(self);
-            _ = state.pop(self);
-            self.safe = false;
-        },
-        .list_append_items => {
-            const arguments = self.args(state, instruction_.a);
-            if (self.malformed) return;
-            state.stack.items.len -= arguments.len;
-            _ = state.pop(self);
-            self.safe = false;
-        },
-        .set_index => {
-            for (0..3) |_| _ = state.pop(self);
-            self.safe = false;
-        },
-        .set_field => {
-            if (instruction_.a >= self.program.constants.len or self.program.constants[instruction_.a] != .string) return self.invalid();
-            _ = state.pop(self);
-            _ = state.pop(self);
+        .list_append, .list_append_items, .list_collect, .set_index, .set_field => {
+            if (op.info().pool == .string and (instruction_.a >= self.program.constants.len or self.program.constants[instruction_.a] != .string)) return self.invalid();
+            const count = (instruction_.arity() orelse return self.invalid()).consumed;
+            if (count > state.stack.items.len) return self.invalid();
+            state.stack.items.len -= count;
             self.safe = false;
         },
         .make_vec2, .make_vec3 => {
-            const is_three = instruction_.op == .make_vec3;
-            for (0..@as(usize, if (is_three) 3 else 2)) |_| {
-                if (!state.pop(self).kind.unwrap().isScalar()) self.safe = false;
+            const n = (instruction_.arity() orelse return self.invalid()).consumed;
+            const required = comptime op.fixedInput(0);
+            for (0..n) |_| {
+                const kind = state.pop(self).kind.unwrap();
+                if (kind.is(.any) or !required.accepts(kind)) self.safe = false;
             }
-            try self.push(state, Value.ordinary(if (is_three) .vec3 else .vec2));
+            try self.push(state, Value.ordinary(contract.fixedResult()));
         },
         .make_list => {
             const arguments = self.args(state, instruction_.a);
@@ -136,18 +143,16 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
                 self.observe(arg);
             }
             state.stack.items.len -= instruction_.a;
-            try self.push(state, Value.ordinary(.list));
+            try self.push(state, Value.ordinary(contract.fixedResult()));
         },
         .make_dict, .make_record => {
-            const effect = instruction_.stackEffect();
-            const count = std.math.cast(u32, effect.consumed) orelse return self.invalid();
+            const count = (instruction_.arity() orelse return self.invalid()).consumed;
             const arguments = self.args(state, count);
             if (self.malformed) return;
-            var kind: Type = .dict;
-            if (instruction_.op == .make_record) {
-                if (instruction_.a >= self.program.records.len or self.program.records[instruction_.a].fields.len != instruction_.b) return self.invalid();
-                kind = Type.record(instruction_.a);
-            }
+            const kind = if (comptime contract.outputs == .declared)
+                contract.outputs.declared.resolve(self.program, null, instruction_, 0) orelse return self.invalid()
+            else
+                contract.fixedResult();
             state.stack.items.len -= arguments.len;
             self.safe = false;
             try self.push(state, Value.ordinary(kind));
@@ -155,24 +160,23 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
         .index => {
             const index = state.pop(self);
             const list = state.pop(self);
-            if (!list.kind.unwrap().is(.list) or !index.kind.unwrap().is(.int)) self.safe = false;
+            const owner = list.kind.unwrap();
+            const required = @import("../../TypeContract.zig").keyType(owner) orelse Type.any;
+            if (!owner.is(.list) or !index.kind.unwrap().eql(required)) self.safe = false;
             // A list can contain aliases. Never promote its element to fresh.
-            try self.push(state, Value.ordinary(.any));
+            try self.push(state, Value.ordinary(contract.fixedResult()));
         },
         .slice => {
-            const step = state.pop(self);
-            const stop = state.pop(self);
-            const start = state.pop(self);
-            const list = state.pop(self);
-            const end_matches = switch (instruction_.a) {
-                0 => stop.kind.unwrap().is(.int),
-                1 => stop.kind.is(.unit),
-                else => false,
-            };
-            if ((!list.kind.unwrap().is(.list) and !list.kind.is(.any)) or !start.kind.unwrap().is(.int) or
-                !step.kind.unwrap().is(.int) or !end_matches) self.safe = false;
+            const count = (instruction_.arity() orelse return self.invalid()).consumed;
+            for (self.args(state, count), 0..) |arg, slot| {
+                const required = contract.input(instruction_, slot) orelse return self.invalid();
+                if (slot == 0 and arg.kind.is(.any)) continue;
+                if (!arg.kind.unwrap().is(required.kind)) self.safe = false;
+            }
+            if (self.malformed) return;
+            state.stack.items.len -= count;
             // The container is new; its elements can still alias inputs.
-            try self.push(state, Value.ordinary(.list));
+            try self.push(state, Value.ordinary(contract.fixedResult()));
         },
         .field => {
             const object = state.pop(self);
@@ -197,34 +201,30 @@ pub fn aggregate(self: *Analysis, state: *State, instruction_: bc.Instruction, c
 
 /// Typst blocks, modules and text metrics.
 pub fn typst(self: *Analysis, state: *State, instruction_: bc.Instruction, comptime op: bc.Op) !void {
-    switch (op) {
-        // Workers read the modules made before their group; a module made
-        // in a task stays in the worker, since only the task's picture escapes.
-        .typst, .typst_module, .typst_metrics => {
-            self.uses_typst = true;
-            // A module's name precedes its captured pairs.
-            const named = instruction_.op == .typst_module;
-            const count = @as(u32, instruction_.typstCaptures().pairs) * 2 + @intFromBool(named);
-            const operands = self.args(state, count);
-            if (operands.len != count) return self.invalid();
-            if (named and !operands[0].kind.unwrap().is(.string)) self.safe = false;
-            const captures = operands[@intFromBool(named)..];
-            var index: usize = 0;
-            while (index < captures.len) : (index += 2) {
-                if (!captures[index].kind.unwrap().is(.string)) self.safe = false;
-                if (!captures[index + 1].kind.unwrap().isTypstPassable()) self.safe = false;
-            }
-            state.stack.shrinkRetainingCapacity(state.stack.items.len - operands.len);
-            const result: Type = switch (op) {
-                .typst => .text,
-                .typst_module => .typst_module,
-                .typst_metrics => .font_metrics,
-                else => comptime unreachable,
-            };
-            try self.push(state, Value.ordinary(result));
-        },
-        else => comptime unreachable,
+    // Modules made in a task stay in the worker. Only its picture escapes.
+    self.uses_typst = true;
+    const contract = comptime op.contract();
+    const count = (instruction_.arity() orelse return self.invalid()).consumed;
+    const operands = self.args(state, count);
+    if (operands.len != count) return self.invalid();
+    for (operands, 0..) |arg, slot| {
+        const required = contract.input(instruction_, slot) orelse return self.invalid();
+        const kind = arg.kind.unwrap();
+        switch (required) {
+            .kind => |expected| {
+                // Capture names are compiler-generated strings. A show
+                // module can be dynamic, with its handle checked at use.
+                const allowed = if (expected == .typst_module) Type.accepts(.typst_module, kind) else kind.is(expected);
+                if (!allowed) self.safe = false;
+            },
+            .capture, .binding => if (!kind.isTypstPassable()) {
+                self.safe = false;
+            },
+            else => return self.invalid(),
+        }
     }
+    state.stack.shrinkRetainingCapacity(state.stack.items.len - operands.len);
+    try self.push(state, Value.ordinary(contract.fixedResult()));
 }
 
 fn bindArguments(self: *Analysis, state: *State, instruction_: bc.Instruction) !void {

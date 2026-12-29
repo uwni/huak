@@ -13,6 +13,53 @@ const testing = @import("testing.zig");
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
+test "slicing a preloaded column validates only the paid selection despite matching ownership" {
+    const code = [_]I{
+        ins(.load_global, 0), ins(.constant, 0), ins(.constant, 1), ins(.constant, 1),
+        ins(.slice, 0),       ins(.pop, 0),      ins(.halt, 0),
+    };
+    var program = try testProgram(&.{.{
+        .name = "script",
+        .code = &code,
+        .parameters = &.{},
+        .local_types = &.{},
+        .result = .unit,
+    }}, &.{ .{ .int = 0 }, .{ .int = 1 } }, &.{"input"}, &.{.list});
+    defer program.deinit();
+    for ([_]usize{ 0, 1, 2 }) |invalid| {
+        const due = 6 + invalid;
+        for ([_]u64{ due - 1, 10 }) |limit| for ([_]bool{ false, true }) |mixed| {
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{ .instructions = limit });
+            defer vm.deinit();
+            const arena = vm.arena.allocator();
+            if (mixed) {
+                const values = try arena.dupe(Value, &.{ .{ .int = 1 }, .{ .string = "a" }, .{ .number = 2 } });
+                values[invalid] = .{ .vec2 = .{ .x = 1, .y = std.math.nan(f64) } };
+                vm.globals[0] = try types.ownedList(arena, null, values);
+            } else {
+                const values = try arena.dupe(f64, &.{ 1, 2, 3 });
+                values[invalid] = std.math.nan(f64);
+                vm.globals[0] = try types.ownedList(arena, .number, values);
+            }
+            vm.globals[0].list.owned.owner = vm.identity;
+            vm.initialized[0] = true;
+            if (limit < due) {
+                try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try std.testing.expectEqual(limit, vm.steps);
+                try std.testing.expect(std.mem.startsWith(u8, vm.failure.?.text(), "instruction limit"));
+            } else if (invalid < 2) {
+                try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+                try std.testing.expectEqual(due, vm.steps);
+                const expected = if (mixed) "arithmetic produced a non-finite vector" else "arithmetic produced a non-finite value";
+                try std.testing.expectEqualStrings(expected, vm.failure.?.text());
+            } else {
+                _ = try vm.execute(&.{});
+                try std.testing.expectEqual(9, vm.steps);
+            }
+        };
+    }
+}
+
 test "list slices use inclusive range progression in both directions" {
     var program = try testProgram(&.{}, &.{}, &.{}, &.{});
     defer program.deinit();
@@ -42,6 +89,24 @@ test "list slices use inclusive range progression in both directions" {
     const empty_range = try lists.sliceList(&machine, types.listView(&.{}), .{ .int = 0 }, .{ .int = -1 }, .{ .int = 1 });
     try std.testing.expectEqual(@as(usize, 0), empty_range.list.len());
     try std.testing.expect(empty.list.owned != empty_range.list.owned);
+}
+
+test "single-element column slices never narrow an unused stride to usize" {
+    const t = std.testing;
+    var program = try testProgram(&.{}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    var vm = try Machine.init(t.allocator, &program, .{}, .{});
+    defer vm.deinit();
+    const source_list = try lists.makeList(&vm, &.{ .{ .number = 1 }, .{ .number = -0.0 } });
+    for ([_]Value{ source_list, .{ .list = .{ .template = &source_list.list.owned.values } } }) |input| {
+        for ([_]i64{ std.math.minInt(i64), std.math.maxInt(i64) }) |step| {
+            const result = try lists.sliceList(&vm, input, .{ .int = 1 }, .{ .int = 1 }, .{ .int = step });
+            try t.expectEqual(1, result.list.len());
+            try t.expect(std.math.signbit(result.list.get(0).number));
+            try t.expect(result.list.owned != source_list.list.owned);
+        }
+    }
+    try t.expectEqual(4, vm.steps);
 }
 
 test "list slices reject invalid selected indices and validate empty range operands" {
@@ -93,17 +158,18 @@ test "explicit dynamically void slice endpoints are not treated as omitted" {
 
 test "slice endpoint modes reject malformed bytecode before interpreting a sentinel" {
     const constants = [_]Value{ types.listView(&.{.{ .int = 1 }}), .{ .int = 0 }, .{ .int = 1 } };
-    const codes = [_][]const I{
-        &.{ins(.slice, 2)},
-        &.{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 1), ins(.constant, 2), ins(.slice, 1) },
-    };
-    for (codes) |code| {
-        var program = try testProgram(&.{.{ .name = "script", .code = code, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{}, &.{});
+    const invalid_mode = [_]I{.{ .op = .slice, .a = 2, .mode = .tagged }};
+    const bad_sentinel = [_]I{ ins(.constant, 0), ins(.constant, 1), ins(.constant, 1), ins(.constant, 2), ins(.slice, 1), ins(.halt, 0) };
+    for ([_]bool{ true, false }) |mode| {
+        var program = if (mode)
+            try testing.registerProgram(&.{.{ .name = "script", .code = &invalid_mode, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{}, &.{})
+        else
+            try testProgram(&.{.{ .name = "script", .code = &bad_sentinel, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &constants, &.{}, &.{});
         defer program.deinit();
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
-        try std.testing.expect(std.mem.startsWith(u8, machine.failure.?.text(), "invalid bytecode"));
+        try std.testing.expectEqualStrings(if (mode) "invalid bytecode slice endpoint mode" else "invalid bytecode open slice endpoint", machine.failure.?.text());
     }
 }
 

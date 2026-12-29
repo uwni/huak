@@ -6,14 +6,14 @@ const bc = @import("../bytecode.zig");
 const expr = @import("drawing").expr;
 const logic = @import("boolean.zig");
 const frame = @import("block_frame.zig");
+const Parameters = @import("Parameters.zig");
 const numeric = @import("../numeric.zig");
 const builtins = @import("../builtin.zig");
 pub const Context = frame.Context;
 const Allocator = std.mem.Allocator;
 
-// Forward targets, offsets and ordinals are bounded by the instruction
-// count and at most two successors per instruction. Keep both edges in
-// the space of a scalar return, even when a block has no parameters.
+// A paid jump can start two blocks (target and fallthrough) and add
+// one extra successor. A free result check cannot branch.
 pub const Transfer = struct { target: u16, ordinal: u16 };
 pub const Branch = struct { test_id: logic.Id, yes: Transfer, no: Transfer };
 const Jump = struct { condition: logic.Predicate, yes: usize, no: usize };
@@ -36,11 +36,9 @@ const Layout = struct {
     scalar_capacity: usize,
     color_capacity: usize,
 
-    fn init(a: Allocator, f: *const bc.Function, comptime has_colors: bool) !Layout {
-        // A block executes at most once. A comparison can emit an ordered
-        // test or an eager check; stores and discarded values can also
-        // emit checks. Native calls have a second result graph only in
-        // color analysis. Fold all operand-independent counts here.
+    fn init(a: Allocator, program: *const bc.Program, f: *const bc.Function, comptime has_colors: bool) !Layout {
+        // A block executes at most once. Count potential observations
+        // here, bounding untrusted argument counts before reserving.
         const Sites = struct { scalar: u8, operation: u8 };
         const sites = comptime table: {
             var counts: std.EnumArray(bc.Op, Sites) = undefined;
@@ -66,35 +64,47 @@ const Layout = struct {
         var stores: usize = 0;
         var redefinitions: usize = 0;
         var operations: usize = 0;
-        for (code, 0..) |ins, i| {
-            const counts = sites.get(ins.op);
-            scalars += counts.scalar;
-            operations += counts.operation;
-            if ((ins.op == .load_local or ins.op == .store_local) and ins.a < last.len) {
-                if (ins.op == .store_local) {
-                    stores += 1;
-                    redefinitions += @intFromBool(last[ins.a] != unseen);
-                    // Storing a predicate records a binding but cannot
-                    // require evaluation of a scalar or color.
-                    operations += @intFromBool(!f.local_types[ins.a].is(.boolean));
+        for (code, 0..) |instruction, i| {
+            var offset: u32 = 0;
+            while (instruction.event(offset)) |ins| : (offset += 1) {
+                const counts = sites.get(ins.op);
+                scalars += counts.scalar;
+                operations +|= counts.operation;
+                const locals: bc.Instruction.Window = switch (ins.op) {
+                    .load_local, .store_local => .{ .base = ins.a, .len = @intFromBool(ins.a < last.len) },
+                    .bind_parameters => blk: {
+                        const fixed = (try Parameters.declaration(program, f, ins)).fixed;
+                        operations +|= ins.b - fixed.len;
+                        break :blk .{ .base = fixed.base, .len = fixed.len + 1 };
+                    },
+                    else => .{ .base = 0, .len = 0 },
+                };
+                for (locals.base..locals.base + locals.len) |slot| {
+                    if (ins.op != .load_local) {
+                        stores += 1;
+                        redefinitions += @intFromBool(last[slot] != unseen);
+                        operations +|= @intFromBool(!f.local_types[slot].is(.boolean));
+                    }
+                    last[slot] = @intCast(i);
                 }
-                last[ins.a] = @intCast(i);
+                if (has_colors) switch (ins.op) {
+                    .make_list => operations +|= ins.a,
+                    .call_builtin => if (builtins.idAt(ins.a)) |id| {
+                        const ink = builtins.signature(id).result.is(.color);
+                        colors += @intFromBool(ink);
+                        scalars += @intFromBool(!ink);
+                    },
+                    .call_value => colors += 1,
+                    else => {},
+                };
             }
-            if (has_colors) switch (ins.op) {
-                .call_builtin => if (builtins.idAt(ins.a)) |id| {
-                    const ink = builtins.signature(id).result.is(.color);
-                    colors += @intFromBool(ink);
-                    scalars += @intFromBool(!ink);
-                },
-                .call_value => colors += 1,
-                else => {},
-            };
         }
         var branches: usize = 0;
         for (entries) |entry| {
             const ip = entry.end - 1;
-            branches += @intFromBool(code[ip].op == .jump_if_false);
-            for (code[ip].successors(ip)) |next| {
+            const exits = code[ip].successors(ip);
+            branches += @intFromBool(exits[1] != null);
+            for (exits) |next| {
                 const to = next orelse continue;
                 if (to > ip and to < code.len) entries[indices[to]].len += 1;
             }
@@ -120,7 +130,7 @@ const Layout = struct {
                 .branches = branches,
             },
             .capacity = capacity,
-            .operation_capacity = operations,
+            .operation_capacity = @min(operations, code.len),
             .scalar_capacity = scalars + joins,
             .color_capacity = colors + joins,
         };
@@ -130,9 +140,9 @@ const Layout = struct {
 pub fn Blocks(comptime Engine: type) type {
     const Observation = Engine.Observation;
     const Frame = Context(Engine);
-    if (2 * Engine.max_work > std.math.maxInt(u16) or @import("Parameters.zig").max_slots > std.math.maxInt(u16))
+    if (3 * Engine.max_work + 1 > std.math.maxInt(u16) or Parameters.max_slots > std.math.maxInt(u16))
         @compileError("block and input offsets must cover the execution budgets");
-    if (Engine.max_work + @import("Parameters.zig").max_slots / 2 > std.math.maxInt(logic.Id))
+    if (Engine.max_work + Parameters.max_slots / 2 > std.math.maxInt(logic.Id))
         @compileError("boolean definition IDs must cover instructions and parameter rows");
     const Failure = numeric.NumericError || bc.types.units.Error ||
         (if (Observation == expr.Id) error{} else Observation.Errors);
@@ -165,7 +175,6 @@ pub fn Blocks(comptime Engine: type) type {
         };
 
         const Block = struct {
-            // At most one operation per instruction.
             first: u16 = 0,
             len: u16 = 0,
             first_id: logic.Id = 0,
@@ -201,6 +210,7 @@ pub fn Blocks(comptime Engine: type) type {
             ops: std.ArrayList(Operation),
 
             fn append(self: *Builder, op: Operation) !void {
+                if (self.ops.items.len == std.math.maxInt(u16)) return error.ExpressionLimit;
                 try self.ops.append(self.arena, op);
                 if (op.kind != .eager) self.frame.next_id += 1;
             }
@@ -259,9 +269,9 @@ pub fn Blocks(comptime Engine: type) type {
         pub fn analyze(work: Allocator, engine: *Engine, ip: *usize) !Self {
             const a = engine.terms.arena;
             const f = engine.function;
-            if (f.code.len > engine.remaining) return error.ExpressionLimit;
-            const layout = try Layout.init(work, f, Observation != expr.Id);
-            const capacity = @import("Parameters.zig").max_slots - f.local_types.len;
+            try frame.Layout.checkWork(engine);
+            const layout = try Layout.init(work, engine.program, f, Observation != expr.Id);
+            const capacity = Parameters.max_slots - f.local_types.len;
             const context = try Frame.init(engine, work, layout.frame, capacity);
             const incoming = try work.alloc(Frame.Incoming, layout.capacity);
 
@@ -281,7 +291,8 @@ pub fn Blocks(comptime Engine: type) type {
             for (layout.entries, 0..) |*entry, index| {
                 if (index != 0 and entry.len == 0) continue;
                 engine.pc = entry.start;
-                ip.* = entry.start;
+                engine.offset = 0;
+                ip.* = f.firstStep(entry.start);
                 b.frame.end = entry.end;
                 const first = b.ops.items.len;
                 const first_id = b.frame.next_id;

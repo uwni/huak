@@ -1,0 +1,23 @@
+param n: int = 144
+out := []
+for j in 0:(n - 1) do
+    cy := (j + 0.5) * 3.0 / n - 1.5
+    for i in 0:(n - 1) do
+        cx := (i + 0.5) * 3.0 / n - 2.0
+        x := 0.0
+        y := 0.0
+        count := 0
+        while count < 100 do
+            xx := x * x
+            yy := y * y
+            if xx + yy > 4.0 then break end
+            y = 2.0 * x * y + cy
+            x = xx - yy + cx
+            count = count + 1
+        end
+        out += count
+    end
+end
+sum := 0
+for v in out do sum = sum + v end
+result := sum

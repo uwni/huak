@@ -1,0 +1,10 @@
+param n: int = 200000
+fn poly(x: float) -> float
+    ((2.0 * x - 3.0) * x + 4.0) * x - 1.0
+end
+s := 0.0
+for i in 1:n do
+    x := i / n
+    s = s + (poly(x))
+end
+result := s

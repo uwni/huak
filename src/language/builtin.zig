@@ -1,7 +1,9 @@
 //! Builtin names and signatures shared by the compiler and native runtime.
 const std = @import("std");
 const Type = @import("types.zig").Type;
+const ParameterSlot = @import("types.zig").ParameterSlot;
 const Value = @import("types.zig").Value;
+const Unary = @import("types.zig").units.Unary;
 
 /// Native API ownership. These namespaces do not load source standard modules.
 pub const Namespace = enum {
@@ -107,6 +109,10 @@ pub const Signature = struct {
     pub fn acceptsCount(self: Signature, count: usize) bool {
         return count >= self.minimum and (self.variadic != null or count <= self.args.len);
     }
+
+    pub fn parameter(self: *const Signature, slot: usize) ?ParameterSlot {
+        return ParameterSlot.resolve(self.args, self.variadic, self.minimum, slot);
+    }
 };
 
 fn entryType(comptime value: anytype) Type {
@@ -164,6 +170,41 @@ pub const signatures = build: {
     break :build result;
 };
 
+/// Only native entries that can re-enter the VM have callback slots.
+/// Derive their callback slots from the same names the runtime receives.
+pub const Callbacks = struct {
+    mask: u16 = 0,
+
+    pub fn of(id: Id) Callbacks {
+        @setEvalBranchQuota(10000);
+        inline for (signatures) |s| {
+            const entry = comptime @field(table(s.namespace), @tagName(s.id));
+            if (comptime @hasField(@TypeOf(entry), "callbacks")) {
+                if (id == s.id) return comptime slots(s.id, entry.callbacks);
+            }
+        }
+        return .{};
+    }
+
+    fn slots(comptime id: Id, comptime names: anytype) Callbacks {
+        var result: Callbacks = .{};
+        for (names) |name| {
+            const slot = std.meta.fieldIndex(Arguments(id), name) orelse @compileError("unknown callback: " ++ name);
+            result.mask |= 1 << slot;
+        }
+        return result;
+    }
+
+    pub fn mayInvoke(self: Callbacks, slot: usize, kind: Type) bool {
+        if (slot >= @bitSizeOf(u16) or self.mask & (@as(u16, 1) << @intCast(slot)) == 0) return false;
+        return callable(kind);
+    }
+
+    pub fn callable(kind: Type) bool {
+        return kind.unwrap().isCallable() or kind.accepts(.function);
+    }
+};
+
 pub fn lookup(name: []const u8) ?Signature {
     for (signatures) |item| if (std.mem.eql(u8, name, item.name)) return item;
     return null;
@@ -211,6 +252,13 @@ pub fn idAt(index: usize) ?Id {
     return @as(Id, @fromBackingInt(@intCast(index)));
 }
 
+pub fn unary(id: Id) ?Unary {
+    return switch (id) {
+        inline .sin, .cos, .sqrt, .abs, .log, .log10, .floor, .ceil, .round => |tag| @field(Unary, @tagName(tag)),
+        else => null,
+    };
+}
+
 pub fn signature(id: Id) Signature {
     return signatures[@backingInt(id)];
 }
@@ -224,7 +272,7 @@ pub fn Arguments(comptime id: Id) type {
     @setEvalBranchQuota(100_000);
     const parameters = signature(id);
     var kinds: [parameters.parameter_names.len]type = undefined;
-    for (&kinds, 0..) |*kind, index| kind.* = if (index < parameters.minimum) Value else ?Value;
+    for (&kinds, 0..) |*kind, index| kind.* = if (parameters.parameter(index).?.allows_omitted) ?Value else Value;
     const attributes: [kinds.len]std.lang.Type.Struct.FieldAttributes = @splat(.{});
     return @Struct(.auto, null, parameters.parameter_names, &kinds, &attributes);
 }
@@ -235,7 +283,7 @@ pub fn arguments(comptime id: Id, values: []const Value) Arguments(id) {
     var result: Arguments(id) = undefined;
     inline for (parameters.parameter_names, 0..) |name, index| {
         const given = index < values.len and values[index] != .omitted;
-        @field(result, name) = if (index < parameters.minimum) (if (given) values[index] else .omitted) else if (given) values[index] else null;
+        @field(result, name) = if (comptime parameters.parameter(index).?.allows_omitted) (if (given) values[index] else null) else if (given) values[index] else .omitted;
     }
     return result;
 }

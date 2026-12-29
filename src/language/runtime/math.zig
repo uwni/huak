@@ -10,7 +10,7 @@ const Value = types.Value;
 const conversions = @import("conversions.zig");
 const angular = conversions.angular;
 const number = conversions.number;
-const numeric = conversions.numeric;
+const numeric = types.asNumber;
 
 /// The math namespace and vectors.
 pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
@@ -18,7 +18,7 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         .tan => return number(@tan(try angular(arg.angle))),
         .sin, .cos, .abs, .sqrt => {
             const input = if (id == .sin or id == .cos) arg.angle else arg.value;
-            const op = @field(units.Unary, @tagName(id));
+            const op = comptime builtin.unary(id).?;
             return types.fromQuantity(try op.apply(try types.asQuantity(input)));
         },
         .gamma, .lgamma => {
@@ -32,9 +32,10 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         .log, .log10, .floor, .ceil, .round => {
             const x = try numeric(arg.value);
             if ((id == .log or id == .log10) and x <= 0) return error.DomainError;
-            return number(try @field(units.Unary, @tagName(id)).scalar(x));
+            const op = comptime builtin.unary(id).?;
+            return .{ .number = try op.scalar(x) };
         },
-        .min, .max => return numeric_ops.extremum(if (id == .min) .min else .max, arg.a, arg.b),
+        .min, .max => return numeric_ops.extremum(if (id == .min) .min else .max, arg.a, arg.b, .unchecked),
         .pow => return types.fromQuantity(try units.arithmetic(.power, try types.asQuantity(arg.base), try types.asQuantity(arg.exponent))),
         .atan2 => {
             const y = try types.asQuantity(arg.y);
@@ -42,8 +43,8 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
             _ = try units.compare(y, x);
             return .{ .quantity = .{ .value = std.math.atan2(y.value, x.value), .dimension = .rotation } };
         },
-        .vec2 => return numeric_ops.makeVec2(arg.x, arg.y),
-        .vec3 => return numeric_ops.makeVector(3, .{ arg.x, arg.y, arg.z }),
+        .vec2 => return numeric_ops.makeVector(2, .{ arg.x, arg.y }, .unchecked),
+        .vec3 => return numeric_ops.makeVector(3, .{ arg.x, arg.y, arg.z }, .unchecked),
         .dot, .norm, .unit => switch (if (id == .dot) arg.a else arg.value) {
             inline .vec2, .vec3 => |v, tag| {
                 if (!v.isFinite()) return error.NonFinite;
@@ -71,8 +72,29 @@ pub fn invoke(comptime id: builtin.Id, arg: builtin.Arguments(id)) !Value {
         },
         .lerp => {
             const difference = try numeric_ops.valueArithmetic(.subtract, arg.b, arg.a);
-            return numeric_ops.valueArithmetic(.add, arg.a, try numeric_ops.valueArithmetic(.multiply, difference, arg.t));
+            try numeric_ops.checkScalar(arg.t);
+            const scaled = try numeric_ops.arithmetic(.multiply, difference, arg.t, .finite);
+            return numeric_ops.arithmetic(.add, arg.a, scaled, .finite);
         },
         else => comptime unreachable,
     }
+}
+
+test "interpolation checks the weight and every newly computed component" {
+    const t = std.testing;
+    const a: Value = .{ .vec3 = .{ .x = 0, .y = 2, .z = -4, .dimension = .distance } };
+    var b: Value = .{ .vec3 = .{ .x = 4, .y = 0, .z = 8, .dimension = .distance } };
+    const half: Value = .{ .number = 0.5 };
+    const vector = (try invoke(.lerp, .{ .a = a, .b = b, .t = half })).vec3;
+    try t.expectEqualDeep(types.Vec3{ .x = 2, .y = 1, .z = 2, .dimension = .distance }, vector);
+    try t.expectError(error.NonFinite, invoke(.lerp, .{ .a = a, .b = b, .t = .{ .number = std.math.nan(f64) } }));
+    b.vec3.z = std.math.floatMax(f64);
+    try t.expectError(error.NonFinite, invoke(.lerp, .{ .a = a, .b = b, .t = .{ .int = 2 } }));
+    b.vec3.z = std.math.inf(f64);
+    try t.expectError(error.NonFinite, invoke(.lerp, .{ .a = a, .b = b, .t = half }));
+    b.vec3.dimension = .rotation;
+    try t.expectError(error.DimensionMismatch, invoke(.lerp, .{ .a = a, .b = b, .t = .{ .number = std.math.inf(f64) } }));
+    const low: Value = .{ .vec2 = .{ .x = 0, .y = std.math.floatMax(f64) / 2 } };
+    const high: Value = .{ .vec2 = .{ .x = 0, .y = std.math.floatMax(f64) } };
+    try t.expectError(error.NonFinite, invoke(.lerp, .{ .a = low, .b = high, .t = .{ .int = 2 } }));
 }

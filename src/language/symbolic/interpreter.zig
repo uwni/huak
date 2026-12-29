@@ -26,6 +26,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         pub const Root = if (ordinary) Number else Extra.Root;
         const Terms = expressions.Terms(Analysis);
         const partitioned = Analysis.plan == .intervals;
+        const exact = Analysis.plan == .formula and Analysis.exact;
         const Domain = Analysis.Domain;
         const Parts = if (ordinary) Analysis.Parts else Extra.Parts;
         pub const Observation = if (ordinary) expr.Id else Extra.Observation;
@@ -50,8 +51,13 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
         // the whole local table before the operand stack.
         frame: std.ArrayList(Value) = .empty,
         pc: usize = 0,
-        remaining: usize = max_work,
+        offset: u32 = 0,
+        observed: if (ordinary) void else u32 = if (ordinary) {} else 0,
+        budget: @import("bindings.zig").Budget = .{ .remaining = max_work },
         slots: if (partitioned) usize else void,
+        // Exact arithmetic is deferred. Keep its logical steps beside the DAG,
+        // including any literal nodes inserted together with an operator.
+        origins: if (exact) std.ArrayList(u32) else void = if (exact) .empty else {},
 
         pub inline fn stackBase(f: *const bc.Function) usize {
             return if (conditional) f.parameters.len else f.local_types.len;
@@ -107,10 +113,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                 };
             }
             if (args.len != 1) return error.Unsupported;
-            const op: bc.types.units.Unary = switch (id) {
-                inline .sin, .cos, .sqrt, .abs, .log, .log10, .floor, .ceil, .round => |tag| @field(bc.types.units.Unary, @tagName(tag)),
-                else => return error.Unsupported,
-            };
+            const op = builtins.unary(id) orelse return error.Unsupported;
             return self.terms.unary(op, try number(args[0]), domain);
         }
 
@@ -164,15 +167,26 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             const f = self.function;
             const a = self.terms.arena;
             while (self.pc < (if (conditional) context.end else f.code.len)) {
-                if (self.remaining == 0) return error.ExpressionLimit;
-                self.remaining -= 1;
-                ip.* = self.pc;
-                const ins = f.code[self.pc];
-                self.pc += 1;
-                const consumed = @call(.always_inline, bc.Instruction.stackEffect, .{ins}).consumed;
-                if (consumed > self.frame.items.len - stackBase(f)) return error.Unsupported;
+                const physical = f.code[self.pc];
+                var budget = self.budget;
+                try budget.charge(physical.fetchCost());
+                ip.* = f.firstStep(self.pc) + self.offset;
+                // A logical expression can only absorb a suffix of
+                // its arguments, in the original evaluation order.
+                if (physical.address.left != .register and physical.address.right == .register) return error.Unsupported;
+                const ins = physical.event(self.offset) orelse return error.Unsupported;
+                const consumed = (@call(.always_inline, bc.Instruction.arity, .{ins}) orelse return error.Unsupported).consumed;
+                const base = stackBase(f);
+                if (consumed > self.frame.items.len - base) return error.Unsupported;
                 const first = self.frame.items.len - consumed;
                 const args = self.frame.items[first..];
+                if (!ordinary) if (self.extra.observe(ins.op, self.frame.items[base..], first - base, &self.observed)) |v| return .{ .eager = v };
+                self.budget = budget;
+                self.offset += 1;
+                if (self.offset == physical.address.steps()) {
+                    self.pc += 1;
+                    self.offset = 0;
+                }
                 // Refine consumed copies only, preserving the definition
                 // in locals and unconsumed aliases on the stack.
                 if (conditional) switch (ins.op) {
@@ -194,6 +208,12 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                         try self.program.argument_bindings[ins.a].apply(Value, a, args);
                         continue;
                     },
+                    .bind_parameters => {
+                        if (ordinary) return error.Unsupported;
+                        try Parameters.expand(self, context, ins, args);
+                        self.frame.items.len = first;
+                        continue;
+                    },
                     .duplicate => {
                         try self.frame.append(a, args[0]);
                         continue;
@@ -201,15 +221,8 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                     .store_local, .pop => {
                         const v = args[0];
                         self.frame.items.len = first;
-                        if (ins.op == .store_local) {
-                            if (ins.a >= f.local_types.len or (if (conditional) ins.a < f.parameters.len else self.frame.items[ins.a] != .unset)) return error.Unsupported;
-                            if (conditional) {
-                                try context.locals.put(@intCast(ins.a), try v.store(f.local_types[ins.a]));
-                            } else self.frame.items[ins.a] = try v.store(f.local_types[ins.a]);
-                        }
-                        if (ordinary) {
-                            if (v == .scalar) return .{ .eager = v.scalar };
-                        } else if (v.observation()) |term| return .{ .eager = term };
+                        if (ins.op == .store_local) try Parameters.storeLocal(self, context, ins.a, v);
+                        if (ordinary and v == .scalar) return .{ .eager = v.scalar };
                         continue;
                     },
                     .jump, .jump_if_false => {
@@ -226,6 +239,9 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                         self.frame.items.len = first;
                         continue;
                     },
+                    .finish_result => .{ .value = try args[0].store(
+                        bc.Op.finish_result.contract().outputs.declared.resolve(self.program, f, ins, 0) orelse return error.Unsupported,
+                    ) },
                     .return_value => {
                         self.frame.items.len = first;
                         const result = try args[0].store(f.result);
@@ -233,6 +249,10 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                     },
                     else => try self.apply(ins, args, d),
                 };
+                if (exact) {
+                    const count = self.terms.builder.nodes.items.len - self.origins.items.len;
+                    try self.origins.appendNTimes(a, @intCast(ip.*), count);
+                }
                 if (partitioned and outcome == .regions) {
                     self.frame.items.len = first;
                     return .{ .split = outcome.regions };
@@ -272,7 +292,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
 
         /// A whole formula has one return and no interval stack. Real-valued
         /// execution must retain discarded computations in order. Exact
-        /// polynomial extraction only needs the returned expression.
+        /// extraction visits the entire DAG, so it needs no separate checks.
         pub const Formula = struct {
             root: Root,
             checks: []const Observation,
@@ -283,7 +303,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             var checks: std.ArrayList(Observation) = .empty;
             while (true) {
                 switch (try self.advance({}, ip, {})) {
-                    .eager => |item| if (Analysis.keep_eager) try checks.append(self.terms.arena, item),
+                    .eager => |item| if (!exact) try checks.append(self.terms.arena, item),
                     .returned => |v| return .{ .root = v, .checks = checks.items },
                     .split => unreachable,
                 }
@@ -297,6 +317,8 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
             const Facts = @TypeOf(consumer.*).Facts;
             const Fork = struct {
                 pc: usize,
+                offset: u32,
+                observed: @FieldType(Interpreter, "observed"),
                 saved: []const Value,
                 rest: Parts,
                 facts: Facts,
@@ -332,7 +354,7 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                                 if (@hasDecl(@TypeOf(consumer.*), "reserve")) try consumer.reserve(pending + n);
                                 self.slots -= slots;
                                 pending += n - 1;
-                                try forks.append(a, .{ .pc = self.pc, .saved = try a.dupe(Value, self.frame.items[fixed..]), .rest = parts, .facts = facts });
+                                try forks.append(a, .{ .pc = self.pc, .offset = self.offset, .observed = self.observed, .saved = try a.dupe(Value, self.frame.items[fixed..]), .rest = parts, .facts = facts });
                             }
                             try self.frame.append(a, first);
                             continue;
@@ -343,6 +365,8 @@ pub fn With(comptime Analysis: type, comptime Extra: type) type {
                 if (forks.items.len == 0) return;
                 const fork = &forks.items[forks.items.len - 1];
                 self.pc = fork.pc;
+                self.offset = fork.offset;
+                self.observed = fork.observed;
                 self.frame.items.len = fixed + fork.saved.len;
                 @memcpy(self.frame.items[fixed..], fork.saved);
                 facts = fork.facts;

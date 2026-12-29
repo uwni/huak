@@ -79,9 +79,14 @@ pub const Found = struct {
 
 /// A function includes eagerly evaluated locals, even when the returned
 /// polynomial does not refer to them. A domain test only owns its own DAG.
-pub const Scope = union(enum) { function, formula: algebra.sturm.Detail };
+pub const Scope = union(enum) {
+    /// On an extraction error, identify the first failing node in program order.
+    function: *?usize,
+    formula: algebra.sturm.Detail,
+};
 
 pub fn isolate(gpa: Allocator, program: expr.Program, x: expr.Id, root: expr.Operand, domain: Interval, remaining: *usize, scope: Scope) !Found {
+    if (scope == .function) scope.function.* = null;
     try program.checkVariable(x);
     var budget: algebra.Budget = .{ .child = gpa, .remaining = 8 * 1024 * 1024 };
     const allocator = budget.allocator();
@@ -97,7 +102,10 @@ pub fn isolate(gpa: Allocator, program: expr.Program, x: expr.Id, root: expr.Ope
 
 fn compute(c: *Compiler, root: expr.Operand, d: Interval, gpa: Allocator, scope: Scope) !Found {
     if (scope == .function) {
-        for (0..c.program.nodes.len) |i| _ = try c.visit(@intCast(i));
+        for (0..c.program.nodes.len) |i| {
+            errdefer scope.function.* = i;
+            _ = try c.visit(@intCast(i));
+        }
     }
     const node = try root.resolve(c.program);
     if (!node.dimension.eql(.scalar)) return error.Unsupported;

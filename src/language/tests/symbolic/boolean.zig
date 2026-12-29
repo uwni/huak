@@ -124,7 +124,7 @@ fn checkLogic(_: void, _: *Runtime, vm: *Machine) !void {
     const eager = vm.getGlobal("discarded").?.function;
     var stats: Stats = .{};
     try t.expectError(error.DivisionByZero, predicate(2, vm, eager, .{ 0, 1 }, &stats));
-    try t.expectEqual(.greater, vm.program.functions[eager.target().bytecode].code[stats.ip].op);
+    try t.expectEqual(.greater, vm.program.functions[eager.target().bytecode].logicalEvent(stats.ip).?.op);
 }
 
 test "symbolic boolean locals, equality, negation, short circuit and eager comparisons agree with VM" {
@@ -165,7 +165,7 @@ fn checkReturns(_: void, _: *Runtime, vm: *Machine) !void {
     const v = flow.blocks[0].exit.returned;
     var values: [1]?bool = undefined;
     try t.expectEqual(1, flow.definitions);
-    try t.expectEqual(.less, engine.function.code[flow.operations[0].ip].op);
+    try t.expectEqual(.less, engine.function.logicalEvent(flow.operations[0].ip).?.op);
     try t.expectError(error.Unsupported, v.operand());
     try t.expectError(error.Unsupported, v.store(.number));
     const condition = try v.truth();
@@ -209,7 +209,7 @@ fn checkInk(_: void, rt: *Runtime, vm: *Machine) !void {
         try values.start(.{ x, y });
         const root = (try flow.run(&values, results, &ip)).?;
         const expected = try vm.invokeFunction(f, &.{ .{ .number = x }, .{ .number = y } });
-        try t.expectEqual(try @import("../../runtime/conversions.zig").color(rt, expected), try values.evaluate(root));
+        try t.expectEqual(try rt.color(expected), try values.evaluate(root));
     };
 }
 
@@ -282,15 +282,47 @@ fn checkBudget(_: void, _: *Runtime, vm: *Machine) !void {
     var engine = (try Engine.bind(arena.allocator(), vm.program, vm.module_states, f, .boolean, .{}, {})).?;
     var ip: usize = 0;
     const saved_len = engine.frame.items.len;
-    engine.remaining = 0;
-    try t.expectError(error.ExpressionLimit, Engine.Blocks.analyze(arena.allocator(), &engine, &ip));
-    try t.expectEqual(0, engine.pc);
-    try t.expectEqual(saved_len, engine.frame.items.len);
-    engine.remaining = Engine.max_work;
+    const physical = engine.function.code.len;
+    const logical = engine.function.firstStep(physical);
+    try t.expect(physical < logical);
+    for ([_]usize{ 0, physical, logical - 1 }) |budget| {
+        engine.budget.remaining = budget;
+        try t.expectError(error.ExpressionLimit, Engine.Blocks.analyze(t.failing_allocator, &engine, &ip));
+        try t.expectEqual(budget, engine.budget.remaining);
+        try t.expectEqual(0, ip);
+        try t.expectEqual(0, engine.pc);
+        try t.expectEqual(saved_len, engine.frame.items.len);
+    }
+    engine.budget.remaining = Engine.max_work;
     const flow = try Engine.Blocks.analyze(arena.allocator(), &engine, &ip);
     try t.expect(flow.work > 0);
 }
 
 test "symbolic boolean block analysis charges work before mutating a frame" {
     try withVm(source, false, {}, checkBudget);
+}
+
+fn resultBudget(_: void, _: *Runtime, vm: *Machine) !void {
+    const Engine = interpreter.With(analysis.Formula(2, .conditional), void);
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const f = vm.getGlobal("guard").?.function;
+    var engine = (try Engine.bind(arena.allocator(), vm.program, vm.module_states, f, .boolean, .{}, {})).?;
+    var ip: usize = 0;
+    engine.budget.remaining = 3;
+    try t.expectError(error.ExpressionLimit, Engine.Blocks.analyze(t.failing_allocator, &engine, &ip));
+    engine.budget.remaining = 4; // Two loads, comparison, return. The result check has a location only.
+    const flow = try Engine.Blocks.analyze(arena.allocator(), &engine, &ip);
+    try t.expectEqual(0, engine.budget.remaining);
+    try t.expectEqual(.less, engine.function.logicalEvent(flow.operations[0].ip).?.op);
+    try t.expectEqual(.return_value, engine.function.logicalEvent(ip).?.op);
+}
+
+test "symbolic expansion checks retain locations without charging the result twice" {
+    const script =
+        \\expand_block check()->bool; ...; end
+        \\fn below(x:float,y:float)->bool; check() do x<y end; end
+        \\guard:=below
+    ;
+    for ([_]bool{ false, true }) |optimize| try withVm(script, optimize, {}, resultBudget);
 }

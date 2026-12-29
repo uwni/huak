@@ -17,6 +17,91 @@ const TypstRequest = Machine.TypstRequest;
 const TypstBatchDiagnostic = Machine.TypstBatchDiagnostic;
 
 pub fn testProgram(functions: []const bytecode.Function, constants: []const Value, names: []const []const u8, global_types: []const Type) !bytecode.Program {
+    var program = try registerProgram(&.{}, constants, names, global_types);
+    errdefer program.deinit();
+    try assign(&program, functions, std.testing.allocator);
+    return program;
+}
+
+pub fn assign(program: *bytecode.Program, functions: []const bytecode.Function, scratch: std.mem.Allocator) !void {
+    const storage = program.arena.allocator();
+    const result = try storage.dupe(bytecode.Function, functions);
+    for (result) |*function| {
+        const layout = try assemble(function, null, storage, scratch);
+        defer layout.deinit(scratch);
+    }
+    program.functions = result;
+}
+
+/// Handwritten fixtures supply only operations and immediates. Give them
+/// explicit window bases from the independently verified edge heights.
+pub fn assemble(function: *bytecode.Function, program: ?*const bytecode.Program, storage: std.mem.Allocator, scratch: std.mem.Allocator) !bytecode.registers.Layout {
+    const layout = try bytecode.registers.Layout.init(function, scratch);
+    errdefer layout.deinit(scratch);
+    const code = try storage.dupe(I, function.code);
+    defer storage.free(code);
+    for (code, layout.heights()) |*instruction, depth| {
+        if (depth) |h| instruction.dst = h - instruction.arity().?.consumed;
+    }
+    var linked = function.*;
+    linked.code = code;
+    try layout.publish(&linked, program, storage, scratch);
+    function.* = linked;
+    return layout;
+}
+
+/// Recover the logical events before register assignment. The source map
+/// still names every step, including branches inside comparison PCs.
+pub fn logicalFunction(a: std.mem.Allocator, f: *const bytecode.Function) !bytecode.Function {
+    const code = try a.alloc(I, f.firstStep(f.code.len));
+    for (f.code, 0..) |physical, pc| {
+        var offset: u32 = 0;
+        while (physical.event(offset)) |event| : (offset += 1) {
+            const op = &code[f.firstStep(pc) + offset];
+            op.* = event;
+            if (op.op == .store_local) op.b = if (op.mode.narrowsLocal(f.local_types[op.a])) @backingInt(I.Mode.to_number) else 0;
+            op.mode = .unallocated;
+            if (op.op.info().flow.hasTarget()) op.a = @intCast(f.firstStep(op.a));
+            if (op.op == .list_collect) op.a = event.dst;
+        }
+    }
+    var result = f.*;
+    result.code = code;
+    result.extra_pcs = &.{};
+    result.unit_plans = &.{};
+    result.frame_len = 0;
+    return result;
+}
+
+pub fn taggedReference(f: *const bytecode.Function) !bytecode.Function {
+    const a = std.testing.allocator;
+    var result = try logicalFunction(a, f);
+    const code = result.code;
+    defer a.free(code);
+    const layout = try assemble(&result, null, a, a);
+    defer layout.deinit(a);
+    return result;
+}
+
+/// Compare the observable state of two failed, single-frame scripts. Each
+/// layout owns its temporaries, so only named locals and globals correspond.
+pub fn expectSameEntryFailure(expected: *const Machine, actual: *const Machine) !void {
+    const t = std.testing;
+    try t.expectEqual(expected.steps, actual.steps);
+    try t.expectEqualDeep(expected.failure.?.trace, actual.failure.?.trace);
+    try t.expectEqualStrings(expected.failure.?.text(), actual.failure.?.text());
+    try t.expectEqualDeep(expected.initialized, actual.initialized);
+    try t.expectEqualDeep(expected.globals, actual.globals);
+    const locals = expected.program.functions[expected.program.entry].local_types.len;
+    for (0..locals) |i| {
+        const status = expected.registers.status.items[i];
+        try t.expectEqual(status, actual.registers.status.items[i]);
+        if (status == .value) try t.expectEqualDeep(expected.registers.values.items[i], actual.registers.values.items[i]);
+    }
+}
+
+/// Explicit registers for malformed code and control-flow probes.
+pub fn registerProgram(functions: []const bytecode.Function, constants: []const Value, names: []const []const u8, global_types: []const Type) !bytecode.Program {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer arena.deinit();
     const readonly = try arena.allocator().alloc(bool, names.len);

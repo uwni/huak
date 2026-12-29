@@ -7,6 +7,33 @@ const Machine = @import("../../Machine.zig");
 const Diagnostic = source.Diagnostic;
 const compile = compilation.compile;
 
+test "parameter slots preserve fixed order and put the variadic argument last" {
+    const ast = @import("../../ast.zig");
+    const t = std.testing;
+    var params: [8]ast.Parameter = undefined;
+    for (0..params.len + 1) |rest| {
+        var fixed: usize = 0;
+        for (&params, 0..) |*param, i| {
+            param.* = .{
+                .name = "p",
+                .annotation = null,
+                .span = .{ .start = i, .end = i + 1 },
+                .variadic = i == rest,
+                .named = i > rest,
+            };
+        }
+        const layout = ast.ParameterLayout.init(&params);
+        try t.expectEqual(rest, layout.positional);
+        for (params, 0..) |param, i| {
+            const expected = if (param.variadic) params.len - 1 else fixed;
+            try t.expectEqual(expected, layout.slot(i));
+            try t.expectEqual(param.span, layout.at(expected).span);
+            fixed += @intFromBool(!param.variadic);
+        }
+        try t.expectEqual(fixed, layout.fixed());
+    }
+}
+
 test "required and optional named parameters work in any order with punning and fresh defaults" {
     const input =
         \\events := []
@@ -144,6 +171,8 @@ test "strict positional-only and named-only rules are enforced at compile time a
         .{ .input = "fn f(a:int; b:int) -> int return a+b end; mixfix(f) f _ in unary", .message = "required named parameter 'b'" },
         .{ .input = "fn f(a:int; b:int = 1) -> int return a+b end; mixfix(f) _ f _ in addition", .message = "does not accept 2 arguments" },
         .{ .input = "expand_block g(a:int; b:int) ... end; g(a: 1, b: 2) do end", .message = "positional-only" },
+        .{ .input = "expand_block g(a:int; b:int) ... end; g(false, bad: 2) do end", .message = "expected int" },
+        .{ .input = "expand_block g(a:int; b:int) ... end; g(1, bad: 2) do end", .message = "unknown argument 'bad'" },
         .{ .input = "expand_block g(a:int; b:int) ... end; g(1) do end", .message = "missing required named argument 'b'" },
         .{ .input = "expand_block g(a:int; b:int = 1) ... end; g(1, 2) do end", .message = "too many positional arguments" },
         .{ .input = "fn f(; b:int) end; f(b:)", .message = "unknown name 'b'" },
@@ -212,5 +241,105 @@ test "worker task planning preserves parallelism for named parameters and partia
         defer program.deinit();
         try std.testing.expectEqual(@as(usize, 1), program.task_regions.len);
         try std.testing.expectEqual(@as(usize, 2), program.task_regions[0].tasks.len);
+    }
+}
+
+test "expansion boundary converts typed rest elements as a function does" {
+    const source_text =
+        \\fn via_call(args:float...)->list; args; end
+        \\expand_block take(args:float...); ...; args; end
+        \\z:any:=2
+        \\a:=via_call(1,z)
+        \\b:=take(1,z) do end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, source_text, "rest.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        for ([_][]const u8{ "a", "b" }) |name| {
+            const values = vm.getGlobal(name).?.list;
+            try std.testing.expect(values.get(0) == .number);
+            try std.testing.expectEqual(1.0, values.get(0).number);
+            try std.testing.expect(values.get(1) == .number);
+            try std.testing.expectEqual(2.0, values.get(1).number);
+        }
+    }
+}
+
+test "expansion boundary rejects dynamic incompatible rest elements and results" {
+    const cases = [_][]const u8{
+        "fn take(args:float...)->list; args; end; x:=take(z)",
+        "expand_block take(args:float...); ...; args; end; x:=take(z) do end",
+        "expand_block take()->float; ...; end; x:=take() do z end",
+    };
+    for ([_]bool{ false, true }) |optimize| for (cases) |body| {
+        const input = try std.mem.concat(std.testing.allocator, u8, &.{ "z:any:=\"bad\"; ", body });
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "bad.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try std.testing.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try std.testing.expectEqualStrings("expected number, received string", vm.failure.?.text());
+    };
+}
+
+test "expansion boundary returns its declared type" {
+    const input = "expand_block take()->float; ...; end; x:=take() do 1 end";
+    var diagnostic: ?Diagnostic = null;
+    var program = try compile(std.testing.allocator, input, "contract.huak", .{}, &diagnostic);
+    defer program.deinit();
+    try std.testing.expect(@import("testing.zig").testGlobalType(&program, "x").is(.number));
+}
+
+test "expansion boundary keeps argument evaluation order and checks fixed slots before rest" {
+    const t = std.testing;
+    for ([_]bool{ false, true }) |optimize| {
+        const input =
+            \\events:=[]
+            \\fn mark(i:int)->any; events+=i; "bad"; end
+            \\expand_block wrap(x:int, rest:float...; other:bool); ...; end
+            \\wrap(mark(1),mark(2),other:mark(3)) do events+=4 end
+        ;
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator, input, "order.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        try t.expectError(error.RuntimeFailed, vm.execute(&.{}));
+        try t.expectEqualStrings("expected int, received string", vm.failure.?.text());
+        const events = vm.getGlobal("events").?.list;
+        try t.expectEqual(3, events.len());
+        for (0..3) |i| try t.expectEqual(@as(i64, @intCast(i + 1)), events.get(i).int);
+    }
+}
+
+test "expansion boundary returns respect nested joins, aliases and omitted variadic arguments" {
+    const t = std.testing;
+    const input =
+        \\expand_block pack(items:list...); ...; items; end
+        \\expand_block widen()->float; ...; end
+        \\expand_block points()->length; ...; end
+        \\fn via(x)->list; pack(x,x) do end; end
+        \\z:=[1]
+        \\v:=via(z); z[0]=2
+        \\empty:=pack() do end
+        \\n:=points() do widen() do if true then 3 else 1.5 end end end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(t.allocator, input, "joined.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(t.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        try t.expectEqual(0, vm.getGlobal("empty").?.list.len());
+        const v = vm.getGlobal("v").?.list;
+        for (0..2) |i| try t.expectEqual(2, v.get(i).list.get(0).int);
+        try t.expectEqual(@import("drawing").units.fromPoints(3), vm.getGlobal("n").?.quantity);
     }
 }

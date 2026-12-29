@@ -11,10 +11,18 @@ const Budget = effects.Budget;
 
 pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, arguments: []const Value) Value {
     const id = signature.id;
-    for (arguments) |arg| {
+    const callbacks = builtin.Callbacks.of(id);
+    for (arguments, 0..) |arg, slot| {
         // Unknown elements can be consumed by a fixed read-only signature;
         // dynamic arithmetic and mutable targets need stronger provenance.
         if (!arg.initialized) self.safe = false;
+        if (callbacks.mayInvoke(slot, arg.kind)) {
+            if (arg.callable) |function| switch (function) {
+                // Host-supplied arguments can leave defaults to execute.
+                .bytecode => |index| self.mergeCall(index, 0, null),
+                .native, .bound => self.safe = false,
+            } else self.safe = false;
+        }
     }
     var result = Value.ordinary(signature.result);
     switch (id) {
@@ -96,17 +104,6 @@ pub fn builtinResult(self: *Analysis, signature: *const builtin.Signature, argum
                 // generic wrappers whose input type is checked at runtime.
                 result.fresh_owner = result.kind.isObject() or result.kind.is(.any);
                 if (!result.kind.is(.path) and !result.kind.is(.path_or_shape) and !result.kind.isObject() and !result.kind.is(.any)) self.safe = false;
-                if (id == .mapped) {
-                    for (arguments[1..], 1..) |arg, i| {
-                        if (i == 1) {
-                            if (arg.kind.unwrap().is(.transform)) continue;
-                        } else if (!signature.args[i].is(.function)) continue;
-                        if (arg.callable) |function| switch (function) {
-                            .bytecode => |index| _ = self.mergeCall(index),
-                            .native, .bound => self.safe = false,
-                        } else self.safe = false;
-                    }
-                }
             }
         },
         else => {},

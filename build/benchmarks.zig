@@ -12,7 +12,7 @@ const runProgram = executables.runProgram;
 const desktopExecutable = executables.desktopExecutable;
 const runInstalled = executables.runInstalled;
 
-const Bench = enum { algebra, precision, lift, ribbon, visibility, expr, scalar, conditions, symbolic, colors, subdivision, color_function, color_math, color_graph, regions, regions_compare, path_storage, offset, compare, drawing, typst, language, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
+const Bench = enum { algebra, precision, lift, ribbon, visibility, expr, scalar, conditions, symbolic, colors, subdivision, color_function, color_math, color_graph, regions, regions_compare, path_storage, offset, compare, drawing, typst, language, vm, vm_dispatch, pen_motion, brushes, plot, brushes_process, workers, typst_parallel, outlines, animation, pen_envelope, pen_compare, copies, build_copies, outputs, space };
 
 fn wants(selected: []const Bench, target: Bench) bool {
     return std.mem.findScalar(Bench, selected, target) != null;
@@ -44,6 +44,7 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
         .{ .id = .drawing, .source = "bench/drawing.zig", .imports = &.{ modules.native, fixtures.drawing_workflow, modules.options, metrics } },
         .{ .id = .typst, .source = "bench/typst.zig", .imports = &.{ modules.native, fixtures.sample, fixtures.typst_workflow, modules.options, metrics } },
         .{ .id = .language, .source = "bench/language.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
+        .{ .id = .vm, .source = "bench/vm.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .expr, .source = "bench/expr.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .colors, .source = "bench/colors.zig", .imports = &.{ modules.native, modules.huak, modules.options, metrics } },
         .{ .id = .subdivision, .source = "bench/subdivision.zig", .imports = &.{ modules.drawing, metrics } },
@@ -63,6 +64,11 @@ pub fn addBenchmarks(b: *std.Build, config: Configuration, modules: Modules, fix
     for (programs) |spec| if (wants(selected, spec.id)) {
         step.dependOn(&runProgram(b, config, b.fmt("bench-{s}", .{@tagName(spec.id)}), spec.source, spec.imports).step);
     };
+    if (wants(selected, .vm_dispatch)) {
+        const imports = module_graph.profiledImports(b, config, modules.options);
+        const run = runProgram(b, config, "bench-vm_dispatch", "bench/vm_dispatch.zig", &imports);
+        step.dependOn(&run.step);
+    }
     if (wants(selected, .copies) or wants(selected, .build_copies)) {
         const copies = b.addInstallArtifact(desktopExecutable(b, config, "bench-copies", "bench/copies.zig", &.{ modules.native, modules.huak, desktop, metrics }), .{});
         if (wants(selected, .build_copies)) step.dependOn(&copies.step);

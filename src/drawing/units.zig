@@ -31,6 +31,10 @@ pub const Dimension = struct {
 
     pub fn poweredByNumber(self: Dimension, exponent: f64) Error!Dimension {
         if (!std.math.isFinite(exponent)) return error.NonFinite;
+        return self.poweredByFinite(exponent);
+    }
+
+    fn poweredByFinite(self: Dimension, exponent: f64) Error!Dimension {
         if (exponent != @trunc(exponent) or exponent < -0x1p63 or exponent >= 0x1p63) return error.InvalidPower;
         return self.powered(@intFromFloat(exponent));
     }
@@ -38,7 +42,7 @@ pub const Dimension = struct {
 pub const Quantity = struct {
     value: f64,
     dimension: Dimension = .scalar,
-    pub fn checked(self: Quantity) Error!Quantity {
+    pub fn checked(self: Quantity) error{NonFinite}!Quantity {
         if (!std.math.isFinite(self.value)) return error.NonFinite;
         return self;
     }
@@ -111,7 +115,9 @@ pub const Arithmetic = enum {
         return op.applyFinite(a, b);
     }
 
-    fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
+    /// The operands already crossed a finite-value boundary. The operation
+    /// must still check its domain and the newly produced magnitude.
+    pub fn applyFinite(op: Arithmetic, a: f64, b: f64) error{ NonFinite, DivisionByZero }!f64 {
         if ((op == .divide or op == .remainder) and b == 0) return error.DivisionByZero;
         const result = switch (op) {
             .add => a + b,
@@ -129,8 +135,14 @@ pub const Arithmetic = enum {
 pub fn arithmetic(op: Arithmetic, a: Quantity, b: Quantity) Error!Quantity {
     _ = try a.checked();
     _ = try b.checked();
+    return arithmeticFinite(op, a, b, null);
+}
+
+/// A supplied dimension is the result of resultDimension for these
+/// operands and operation. Dynamic powers still use the exponent value.
+pub fn arithmeticFinite(op: Arithmetic, a: Quantity, b: Quantity, known: ?Dimension) Error!Quantity {
     if (op == .divide and b.value == 0) return error.DivisionByZero;
-    const dimension = try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByNumber(b.value);
+    const dimension = known orelse (try op.resultDimension(a.dimension, b.dimension) orelse try a.dimension.poweredByFinite(b.value));
     if (op == .power and a.value == 0 and b.value < 0) return error.DivisionByZero;
     return .{ .value = try op.applyFinite(a.value, b.value), .dimension = dimension };
 }
@@ -163,6 +175,10 @@ pub const Unary = enum {
 
     pub fn scalar(op: Unary, x: f64) error{NonFinite}!f64 {
         if (!std.math.isFinite(x)) return error.NonFinite;
+        return op.applyFinite(x);
+    }
+
+    pub fn applyFinite(op: Unary, x: f64) error{NonFinite}!f64 {
         const y = switch (op) {
             .negate => -x,
             .abs => @abs(x),
@@ -187,6 +203,10 @@ pub const Unary = enum {
 pub fn compare(a: Quantity, b: Quantity) Error!std.math.Order {
     _ = try a.checked();
     _ = try b.checked();
+    return compareFinite(a, b);
+}
+
+pub fn compareFinite(a: Quantity, b: Quantity) Error!std.math.Order {
     if (!a.dimension.eql(b.dimension)) return error.DimensionMismatch;
     return std.math.order(a.value, b.value);
 }
@@ -247,6 +267,9 @@ test "static dimensions agree with arithmetic and defer only exponent-dependent 
     try t.expectEqual(Dimension{ .length = 2 }, area.dimension);
     try t.expectEqual(area.dimension, (try Arithmetic.multiply.resultDimension(.distance, .distance)).?);
     try t.expectError(error.InvalidPower, arithmetic(.power, distance, .{ .value = 0.5 }));
+    try t.expectError(error.InvalidPower, arithmeticFinite(.power, distance, .{ .value = 0x1p63 }, null));
+    try t.expectError(error.DimensionOverflow, arithmeticFinite(.power, distance, .{ .value = 128 }, null));
+    try t.expectError(error.NonFinite, distance.dimension.poweredByNumber(std.math.nan(f64)));
     try t.expectError(error.DimensionMismatch, Arithmetic.power.resultDimension(.distance, .rotation));
     try t.expectError(error.DimensionMismatch, Arithmetic.remainder.resultDimension(.distance, .scalar));
     try t.expectError(error.DimensionOverflow, Arithmetic.multiply.resultDimension(.{ .length = 127 }, .distance));

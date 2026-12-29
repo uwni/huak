@@ -7,6 +7,7 @@ const Span = source.Span;
 const typst = @import("typst.zig");
 const expressions = @import("expressions.zig");
 const blocks = @import("blocks.zig");
+const assignments = @import("assignments.zig");
 const modules = @import("modules.zig");
 const control = @import("control.zig");
 const symbols = @import("symbols.zig");
@@ -30,83 +31,57 @@ pub fn isValueStatement(stmt: *const ast.Stmt) bool {
 
 /// Compile a statement body in value context (used by `block`, `if` expression
 /// branches, and `expand_block` templates/tail insertions).
-pub fn compileBodyValue(self: *Compiler, context: *Context, body: []const *ast.Stmt, expected: ?bc.Type, span: Span) anyerror!bc.Type {
+pub fn compileBodyValue(self: *Compiler, context: *Context, body: []const *ast.Stmt, expected: ?bc.Type, span: Span) anyerror!Context.Ref {
     context.block_depth += 1;
     defer context.block_depth -= 1;
     if (definitelyExits(body)) {
         for (body) |stmt| try compileStatement(self, context, stmt);
-        try context.constant(.unit, span);
-        return .any;
+        return (try context.constant(.unit, span)).as(.any);
     }
-    if (body.len == 0) {
-        try context.constant(.unit, span);
-        return .unit;
-    }
+    if (body.len == 0) return context.constant(.unit, span);
     for (body[0 .. body.len - 1]) |stmt| try compileStatement(self, context, stmt);
     const last = body[body.len - 1];
     if (last.value == .insertion) return blocks.compileInsertion(self, context, expected, true, last.span);
     if (isValueStatement(last)) return expressions.compileExpressionWithExpected(self, context, last.value.expression, expected);
     try compileStatement(self, context, last);
-    try context.constant(.unit, span);
-    return .unit;
-}
-
-fn setBindingType(self: *Compiler, context: *Context, binding: *symbols.Binding, name: []const u8, kind: bc.Type) void {
-    binding.symbol.kind = kind;
-    binding.symbol.inferable = false;
-    if (binding.local) {
-        const entry = context.locals.getPtr(binding.declaration).?;
-        entry.kind = kind;
-        entry.inferable = false;
-        context.local_types.items[binding.symbol.index] = kind;
-    } else if (!context.type_only) {
-        const entry = self.environment.globals.getPtr(name).?;
-        entry.kind = kind;
-        entry.inferable = false;
-        self.global_types.items[binding.symbol.index - self.global_base] = kind;
-    }
-}
-
-fn compileAssignment(self: *Compiler, context: *Context, name: []const u8, annotation: ?ast.Annotation, value: *ast.Expr, declaration: bool, span: Span) !void {
-    var binding = context.resolve(name, span) orelse return self.fail(span, "name '{s}' is not an assignable value", .{name});
-    if (!declaration and binding.local and span.start < binding.symbol.available_after)
-        return self.fail(span, "local variable assigned before its declaration", .{});
-    if (binding.symbol.readonly) return self.fail(span, "cannot assign readonly parameter '{s}'", .{name});
-    if (declaration and annotation != null and symbols.hasTypeOfAnnotation(annotation.?)) {
-        setBindingType(self, context, &binding, name, try self.typeOfInContext(context, annotation.?));
-    }
-    const expected: ?bc.Type = if (binding.symbol.inferable) null else binding.symbol.kind;
-    // A module assigned to a name is named after it, like a file.
-    const actual = if (value.value == .typst_module)
-        try typst.compileTypstModule(self, context, value.value.typst_module, value.span, name)
-    else
-        try expressions.compileExpressionWithExpected(self, context, value, expected);
-    if (binding.symbol.inferable) {
-        setBindingType(self, context, &binding, name, actual);
-    } else try self.require(binding.symbol.kind, actual, value.span);
-    try context.store(binding, span);
-    try context.type_env.onAssign(self.build.syntax_allocator, binding, actual, declaration);
+    return context.constant(.unit, span);
 }
 
 fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+    const parent = context.suspendResult();
+    defer parent.restore(context);
+    // Only the script indexes writes. A type query borrows its caller's
+    // demand for local definitions inside the queried expression.
+    if (context.entry) context.demand = .effects;
+    const start = Compiler.Checkpoint.save(context);
+    lowerStatement(self, context, statement_) catch |err| {
+        if (err != error.BlockedOutput or !context.entry or context.type_only) return start.recover(context, err);
+        try self.checkBlocked(statement_.span.start);
+        start.unwind(context);
+    };
+}
+
+fn lowerStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
     const span = statement_.span;
     switch (statement_.value) {
         .expression => |expression| {
             if (expression.value == .conditional) {
-                _ = try control.compileConditional(self, context, expression.value.conditional, null, .statement, span);
+                try control.compileConditional(self, context, expression.value.conditional, null, .statement, span);
             } else {
-                _ = try expressions.compileExpression(self, context, expression);
-                _ = try context.emit(.pop, 0, 0, span);
+                context.demand = .effects;
+                const discarded = try expressions.compileExpression(self, context, expression);
+                _ = try context.effect(.{ .op = .pop }, discarded.window(), span);
             }
         },
         .expand_block, .default_output, .exported, .parameter, .function, .structure, .precedence_group => try compileDeclaration(self, context, statement_),
-        .insertion => _ = try blocks.compileInsertion(self, context, null, false, span),
-        .assignment => |assignment| try compileAssignment(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, span),
+        .insertion => try blocks.compileInsertion(self, context, null, false, span),
+        .assignment => |assignment| try assignments.compile(self, context, assignment.name, assignment.annotation, assignment.value, assignment.declaration, statement_),
         .set, .list_append, .append_to => try compileMutation(self, context, statement_),
         .imported => |imp| {
-            if (modules.importInitializer(self, span)) |module| _ = try context.emit(.import_module, module, 0, span);
+            if (modules.importInitializer(self, span)) |module| _ = try context.effect(.{ .op = .import_module, .a = module }, context.window(), span);
             if (imp.exported) {
                 if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
+                if (context.type_only) return;
                 switch (imp.form) {
                     .namespace => |alias| try modules.exportNameAt(self, alias, span, span, span.end, null),
                     .selected => |bindings| for (bindings) |binding| try modules.exportNameAt(self, binding.alias, span, binding.span, binding.span.end, null),
@@ -119,11 +94,14 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
             }
         },
         .mixfix_binding => |binding| {
-            if (binding.target.namespace == null) if (context.resolve(binding.target.name, span)) |value| {
+            if (context.effectsOnly() or binding.target.namespace != null) return;
+            const name = binding.target.name;
+            if (!@import("groups.zig").bindsValue(self, name, span)) return;
+            if (try context.resolve(name, span)) |value| {
                 try self.require(.function, value.symbol.kind, span);
                 if (value.local and span.start < value.symbol.available_after)
                     return self.fail(span, "mixfix function used before its declaration is complete", .{});
-            };
+            }
         },
         // A show path is lexical metadata, not an evaluated statement. It
         // is checked here, where template bodies still see the expansion's
@@ -135,6 +113,9 @@ fn compileStatement(self: *Compiler, context: *Context, statement_: *ast.Stmt) a
 
 /// Assignments through a member or an index, and list appends.
 fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) anyerror!void {
+    // Container updates preserve the type of the binding. A nested
+    // assignment still establishes its own demand while lowering.
+    context.demand = .effects;
     const span = statement_.span;
     switch (statement_.value) {
         .set => |assignment| {
@@ -142,37 +123,39 @@ fn compileMutation(self: *Compiler, context: *Context, statement_: *ast.Stmt) an
             switch (target.value) {
                 .member => |member| {
                     const object = try expressions.compileExpression(self, context, member.object);
-                    const field_index = try self.recordField(object, member.name, target.span);
-                    if (field_index == null and !object.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object), member.name });
-                    const expected_field: ?bc.Type = if (field_index) |index| self.build.records.items[object.recordIndex().?].fields[index].kind else null;
-                    const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, expected_field);
-                    if (expected_field) |kind| try self.require(kind, actual, assignment.value.span);
-                    _ = try context.emit(.set_field, try context.addConstant(.{ .string = member.name }, target.span), if (field_index) |index| try self.narrow(index + 1, target.span) else 0, span);
+                    const field = try self.recordField(context, object.kind, member.name, target.span);
+                    if (field == null and !object.kind.is(.any)) return self.fail(target.span, "type {f} has no writable field '{s}'", .{ self.fmtType(object.kind), member.name });
+                    const actual = try expressions.compileExpressionWithExpected(self, context, assignment.value, if (field) |f| f.kind else null);
+                    if (field) |f| try self.requireValue(f.kind, actual, assignment.value.span);
+                    const name = if (field) |f| f.name else member.name;
+                    const index = try context.addConstant(.{ .string = name }, target.span);
+                    _ = try context.effect(.{ .op = .set_field, .a = index, .b = if (field) |f| f.slot else 0 }, .of(&.{ object, actual }), span);
                 },
                 .index => |index| {
                     const object = try expressions.compileExpression(self, context, index.object);
-                    if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
+                    const key_type = @import("../TypeContract.zig").keyType(object.kind);
+                    if (key_type == null and !object.kind.is(.any)) return self.fail(target.span, "indexed assignment requires a list or dictionary", .{});
                     const key = try expressions.compileExpression(self, context, index.index);
-                    if (object.is(.list)) try self.require(.int, key, index.index.span);
-                    if (object.is(.dict)) try self.require(.string, key, index.index.span);
-                    _ = try expressions.compileExpression(self, context, assignment.value);
-                    _ = try context.emit(.set_index, 0, 0, span);
+                    if (key_type) |expected_key| try self.requireValue(expected_key, key, index.index.span);
+                    const actual = try expressions.compileExpression(self, context, assignment.value);
+                    _ = try context.effect(.{ .op = .set_index }, .of(&.{ object, key, actual }), span);
                 },
                 else => return self.fail(target.span, "invalid assignment target", .{}),
             }
         },
         .list_append => |append| {
-            const binding = context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
+            const binding = try context.resolve(append.name, span) orelse return self.fail(span, "unknown list variable '{s}'", .{append.name});
             if (binding.symbol.readonly and binding.module == null) return self.fail(span, "cannot modify readonly parameter '{s}'", .{append.name});
-            try self.require(.list, context.type_env.typeOf(binding), span);
-            try context.load(binding, span);
-            _ = try expressions.compileExpression(self, context, append.value);
-            _ = try context.emit(.list_append, 0, 0, span);
+            const list = try context.load(binding, span);
+            try self.require(bc.Op.list_append.fixedInput(0), list.kind, span);
+            const value = try expressions.compileExpression(self, context, append.value);
+            _ = try context.effect(.{ .op = .list_append }, .of(&.{ list, value }), span);
         },
         .append_to => |append| {
-            try self.require(.list, try expressions.compileExpression(self, context, append.target), append.target.span);
-            _ = try expressions.compileExpression(self, context, append.value);
-            _ = try context.emit(.list_append, 0, 0, span);
+            const list = try expressions.compileExpression(self, context, append.target);
+            try self.require(bc.Op.list_append.fixedInput(0), list.kind, append.target.span);
+            const value = try expressions.compileExpression(self, context, append.value);
+            _ = try context.effect(.{ .op = .list_append }, .of(&.{ list, value }), span);
         },
         else => unreachable,
     }
@@ -185,6 +168,7 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
         .expand_block => |definition| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "expand_block declarations must be at script top level", .{});
             var check = struct {
+                allocator: @import("std").mem.Allocator,
                 found: ?Span = null,
                 pub fn enter(visitor: *@This(), node: ast_walk.Node) !bool {
                     if (visitor.found != null) return false;
@@ -198,45 +182,55 @@ fn compileDeclaration(self: *Compiler, context: *Context, statement_: *ast.Stmt)
                     };
                     return true;
                 }
-            }{};
+            }{ .allocator = context.localAllocator() };
             try ast_walk.walkStatements(&check, definition.body);
             if (check.found) |ret_span| return self.fail(ret_span, "return is not allowed in an expand_block definition; use a tail expression instead", .{});
-            if (definition.exported) try modules.exportName(self, definition.name, span, span, .block);
+            if (definition.exported and !context.type_only) try modules.exportName(self, definition.name, span, span, .block);
         },
         .default_output => |value| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "default output must be at script top level", .{});
-            if (self.default_output != null) return self.fail(span, "duplicate default output", .{});
-            try self.require(.picture, try expressions.compileExpression(self, context, value), value.span);
+            if (!context.type_only and self.default_output != null) return self.fail(span, "duplicate default output", .{});
+            const picture = try expressions.compileExpression(self, context, value);
+            try self.require(.picture, picture.kind, value.span);
+            if (context.type_only) {
+                _ = try context.effect(.{ .op = .pop }, picture.window(), span);
+                return;
+            }
             try symbols.declareGlobal(self, "<default>", .picture, false, false, span);
             const slot = self.environment.globals.get("<default>").?.index;
             self.default_output = .{ .name = bc.Output.default_name, .global = slot, .span = span };
-            _ = try context.emit(.store_global, slot, 0, span);
+            _ = try context.effect(.{ .op = .store_global, .a = slot }, picture.window(), span);
         },
         .exported => |exported| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "export declarations must be at script top level", .{});
-            if (exported.value) |value| try compileAssignment(self, context, exported.names[0].name, exported.annotation, value, true, span);
+            if (exported.value) |value| try assignments.compile(self, context, exported.names[0].name, exported.annotation, value, true, statement_);
+            if (context.type_only) return;
             for (exported.names) |name| try modules.exportName(self, name.name, span, name.span, null);
         },
         .parameter => |parameter| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "param declarations must be at script top level", .{});
-            const binding = self.environment.globals.get(parameter.name).?;
+            if (context.type_only) return;
+            const binding = &self.parameters.items[self.next_parameter];
+            self.next_parameter += 1;
+            if (self.blocked != null and self.global_annotations.contains(binding.global)) return error.BlockedOutput;
             if (!binding.kind.isCliParameter()) return self.fail(if (parameter.annotation) |annotation| annotation.span else span, "command-line parameters support int, float, bool, string, length, and angle", .{});
-            const default = if (parameter.default) |expression| try evaluation.constantValue(self, expression, null) else null;
-            if (default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
-            if (self.environment.module_index != 0 and default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});
-            try self.parameters.append(self.allocator, .{ .name = parameter.name, .kind = binding.kind, .default = default, .global = binding.index, .span = span, .module = self.environment.module_index });
+            if (parameter.annotation != null) {
+                if (parameter.default) |expr| binding.default = try evaluation.constantValue(self, self.allocator, expr, null);
+            }
+            if (binding.default) |value| try self.require(binding.kind, value.valueType(), parameter.default.?.span);
+            if (self.environment.module_index != 0 and binding.default == null) return self.fail(span, "imported module parameter '{s}' requires a default", .{parameter.name});
         },
         .function => |function| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "functions must be declared at script top level", .{});
-            if (function.exported) try modules.exportName(self, function.name, span, span, .function);
+            if (function.exported and !context.type_only) try modules.exportName(self, function.name, span, span, .function);
         },
         .structure => |structure| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "struct declarations must be at script top level", .{});
-            if (structure.exported) try modules.exportName(self, structure.name, span, span, .record);
+            if (structure.exported and !context.type_only) try modules.exportName(self, structure.name, span, span, .record);
         },
         .precedence_group => |group| {
             if (!context.entry or context.block_depth != 1) return self.fail(span, "precedence declarations must be at script top level", .{});
-            if (group.exported) try modules.exportName(self, group.name, span, span, null);
+            if (group.exported and !context.type_only) try modules.exportName(self, group.name, span, span, null);
         },
         else => unreachable,
     }

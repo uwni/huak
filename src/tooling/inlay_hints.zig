@@ -16,13 +16,13 @@ pub const Hint = struct {
 /// Returned labels, parts and hints belong to the request arena. The range is
 /// in UTF-8 byte offsets after the LSP layer has validated UTF-16 coordinates.
 pub fn collect(arena: std.mem.Allocator, input: []const u8, statements: []const *ast.Stmt, uri: []const u8, range: ast.Span) ![]const Hint {
-    var collector: Collector = .{ .arena = arena, .input = input, .uri = uri, .range = range };
+    var collector: Collector = .{ .allocator = arena, .input = input, .uri = uri, .range = range };
     try ast_walk.walkStatements(&collector, statements);
     return collector.hints.toOwnedSlice(arena);
 }
 
 const Collector = struct {
-    arena: std.mem.Allocator,
+    allocator: std.mem.Allocator,
     input: []const u8,
     uri: []const u8,
     range: ast.Span,
@@ -33,35 +33,38 @@ const Collector = struct {
     pub fn enter(self: *Collector, node: ast_walk.Node) anyerror!bool {
         const span = switch (node) {
             .statement => |value| value.span,
-            .expression => |value| value.span,
+            .expression => |value| switch (value.value) {
+                .block, .conditional, .expansion => value.span,
+                else => return true,
+            },
         };
         const start = self.starts.at(self.input, span.start);
         try ast_walk.walkChildren(self, node);
         const label: []const u8 = switch (node) {
             .statement => |statement| switch (statement.value) {
-                .function => |value| try self.arena.print("fn {s}", .{value.name}),
-                .expand_block => |value| try self.arena.print("expand_block {s}", .{value.name}),
-                .for_loop => |value| try self.arena.print("for {s}", .{value.name}),
+                .function => |value| try self.allocator.print("fn {s}", .{value.name}),
+                .expand_block => |value| try self.allocator.print("expand_block {s}", .{value.name}),
+                .for_loop => |value| try self.allocator.print("for {s}", .{value.name}),
                 .while_loop => "while",
-                .precedence_group => |value| try self.arena.print("precedence {s}", .{value.name}),
-                .structure => |value| try self.arena.print("struct {s}", .{value.name}),
+                .precedence_group => |value| try self.allocator.print("precedence {s}", .{value.name}),
+                .structure => |value| try self.allocator.print("struct {s}", .{value.name}),
                 else => return false,
             },
             .expression => |expression| switch (expression.value) {
                 .block => "block",
                 .conditional => "if",
                 .expansion => |value| if (value.args.len == 1 and value.args[0].value == .name)
-                    try self.arena.print("{s} {s}", .{ value.name.name, value.args[0].value.name })
+                    try self.allocator.print("{s} {s}", .{ value.name.name, value.args[0].value.name })
                 else
                     value.name.name,
-                else => return false,
+                else => unreachable,
             },
         };
         const end = self.ends.at(self.input, span.end);
         if (start.line == end.line or span.end < self.range.start or span.end > self.range.end) return false;
-        const parts = try self.arena.alloc(LabelPart, 1);
+        const parts = try self.allocator.alloc(LabelPart, 1);
         parts[0] = .{ .value = label, .location = .{ .uri = self.uri, .range = .{ .start = start, .end = start } } };
-        try self.hints.append(self.arena, .{ .position = end, .label = parts });
+        try self.hints.append(self.allocator, .{ .position = end, .label = parts });
         return false;
     }
 };

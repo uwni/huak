@@ -14,6 +14,37 @@ const testing = @import("testing.zig");
 const testProgram = testing.testProgram;
 const ins = testing.ins;
 
+test "a failed status allocation leaves a register window unpublished" {
+    const t = std.testing;
+    var p = try testing.registerProgram(&.{.{
+        .name = "script",
+        .code = &.{.{ .op = .halt, .mode = .tagged }},
+        .frame_len = 1,
+        .parameters = &.{},
+        .result = .unit,
+        .local_types = &.{},
+    }}, &.{}, &.{}, &.{});
+    defer p.deinit();
+    var failing = t.FailingAllocator.init(t.allocator, .{ .resize_fail_index = 0 });
+    var vm = try Machine.init(failing.allocator(), &p, .{}, .{});
+    defer vm.deinit();
+    const file = &vm.registers;
+    file.values = try .initCapacity(vm.gpa, 1);
+    file.status = try .initCapacity(vm.gpa, 1);
+    _ = try file.reserve(&vm, &p.functions[0], 0, null);
+    file.put(0, .{ .int = 42 });
+    failing.fail_index = failing.alloc_index + 1;
+    try t.expectError(error.OutOfMemory, file.reserve(&vm, &p.functions[0], 0, null));
+    try t.expect(file.values.capacity > 1 and file.status.capacity == 1);
+    try t.expectEqual(1, file.values.items.len);
+    try t.expectEqual(1, file.status.items.len);
+    try t.expectEqual(.value, file.status.items[0]);
+    try t.expectEqual(42, file.values.items[0].int);
+    failing.fail_index = std.math.maxInt(usize);
+    try t.expectEqual(1, try file.reserve(&vm, &p.functions[0], 0, null));
+    try t.expectEqual(.empty, file.status.items[1]);
+}
+
 test "aggregate VM default mixed graphs clone cycles and aliases freshly per call" {
     var dict: types.Dict = .{};
     defer dict.entries.deinit(std.testing.allocator);
@@ -167,12 +198,12 @@ test "default collections and rest lists are owned independently per call and ex
 
 test "default metadata is validated for external bytecode before entering a function" {
     const cases = [_]bytecode.Function{
-        .{ .name = "mismatched_defaults", .parameters = &.{.int}, .defaults = &.{}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
-        .{ .name = "wrong_defaults_length", .parameters = &.{.int}, .defaults = &.{ .{ .int = 1 }, .{ .int = 2 } }, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
-        .{ .name = "wrong_default_type", .parameters = &.{.int}, .defaults = &.{.{ .boolean = true }}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
-        .{ .name = "wrong_default_order", .parameters = &.{ .int, .int }, .defaults = &.{ .{ .int = 1 }, null }, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{ .int, .int } },
-        .{ .name = "rest_default", .parameters = &.{.list}, .defaults = &.{types.listView(&.{})}, .variadic = .int, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.list} },
-        .{ .name = "bad_positional_count", .parameters = &.{.int}, .positional_count = 3, .defaults = &.{.{ .int = 1 }}, .code = &.{ins(.return_value, 0)}, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "mismatched_defaults", .parameters = &.{.int}, .defaults = &.{}, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "wrong_defaults_length", .parameters = &.{.int}, .defaults = &.{ .{ .int = 1 }, .{ .int = 2 } }, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "wrong_default_type", .parameters = &.{.int}, .defaults = &.{.{ .boolean = true }}, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
+        .{ .name = "wrong_default_order", .parameters = &.{ .int, .int }, .defaults = &.{ .{ .int = 1 }, null }, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{ .int, .int } },
+        .{ .name = "rest_default", .parameters = &.{.list}, .defaults = &.{types.listView(&.{})}, .variadic = .int, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.list} },
+        .{ .name = "bad_positional_count", .parameters = &.{.int}, .positional_count = 3, .defaults = &.{.{ .int = 1 }}, .code = &.{ ins(.load_local, 0), ins(.return_value, 0) }, .result = .unit, .local_types = &.{.int} },
     };
     for (cases, 0..) |function, index| {
         const code: []const I = if (index == 3)
@@ -187,6 +218,9 @@ test "default metadata is validated for external bytecode before entering a func
         var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
+        try std.testing.expectEqual(@as(u64, if (index == 3) 3 else 1), machine.steps);
+        try std.testing.expectEqual(1, machine.failure.?.trace.len);
+        try std.testing.expectEqualStrings("script", machine.failure.?.trace[0].function);
     }
 }
 
@@ -201,10 +235,10 @@ test "runtime checks function arguments and returns even for externally construc
     defer machine.deinit();
     try std.testing.expectError(error.RuntimeFailed, machine.execute(&.{}));
     try std.testing.expect(std.mem.find(u8, machine.failure.?.text(), "expected int") != null);
-    program.functions = &.{
+    try testing.assign(&program, &.{
         .{ .name = "script", .code = &.{ ins(.constant, 0), .{ .op = .call, .a = 1, .b = 1 }, ins(.halt, 0) }, .parameters = &.{}, .result = .unit, .local_types = &.{} },
         .{ .name = "int_argument", .code = function_code, .parameters = &.{.int}, .result = .boolean, .local_types = &.{.int} },
-    };
+    }, std.testing.allocator);
     var arguments_machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
     defer arguments_machine.deinit();
     try std.testing.expectError(error.RuntimeFailed, arguments_machine.execute(&.{}));

@@ -59,22 +59,27 @@ pub fn push(self: *Analysis, state: *State, value: Value) !void {
 pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction) !void {
     if (!self.budget.consume(1)) return self.invalid();
     switch (instruction_.op) {
-        inline .constant, .load_global, .load_local, .store_local, .store_global, .pop, .duplicate, .bind_arguments => |op| try values.variable(self, state, instruction_, op),
+        inline .constant, .load_global, .load_local, .store_local, .store_global, .pop, .duplicate, .bind_arguments, .bind_parameters, .finish_result => |op| try values.variable(self, state, instruction_, op),
         inline .add, .subtract, .multiply, .divide, .remainder, .power, .positive, .negate, .logical_not, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal => |op| try values.operator(self, state, instruction_, op),
-        inline .list_append, .list_append_items, .set_index, .set_field, .make_vec2, .make_vec3, .make_list, .make_dict, .make_record, .index, .slice, .field => |op| try values.aggregate(self, state, instruction_, op),
+        inline .list_append, .list_append_items, .list_collect, .set_index, .set_field, .make_vec2, .make_vec3, .make_list, .make_dict, .make_record, .index, .slice, .field => |op| try values.aggregate(self, state, instruction_, op),
         inline .typst, .typst_module, .typst_metrics => |op| try values.typst(self, state, instruction_, op),
         inline .call, .call_value, .bind_function, .call_builtin => |op| try calls.call(self, state, instruction_, op),
         .jump_if_false => {
             const condition = state.pop(self);
             self.observe(condition);
         },
-        .iterate_init, .iterate_test, .iterate_advance => {
-            if (instruction_.op == .iterate_init and instruction_.a == 1) {
+        .iterate_init => {
+            const contract = comptime bc.Op.iterate_init.contract();
+            const source = contract.input(instruction_, 0) orelse return self.invalid();
+            const n = instruction_.arity() orelse return self.invalid();
+            if (source.kind == .list) {
                 const collection = state.pop(self);
                 self.observe(collection);
-                try self.push(state, Value.ordinary(.int));
-                try self.push(state, collection);
-                try self.push(state, Value.ordinary(.int));
+                for (0..n.produced) |slot| {
+                    const kind = contract.output(instruction_, slot).?.fixed;
+                    // Keep the original collection's provenance and type.
+                    try self.push(state, if (kind == .list) collection else Value.ordinary(.fromBuiltin(kind)));
+                }
                 return;
             }
             const step = state.pop(self);
@@ -84,18 +89,23 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
                 if (!value.kind.unwrap().isScalar() or !value.initialized) self.safe = false;
             }
             const kind = Type.join(Type.join(start.kind.unwrap(), stop.kind.unwrap()), step.kind.unwrap());
-            switch (instruction_.op) {
-                .iterate_init => for (0..3) |_| try self.push(state, Value.ordinary(kind)),
-                .iterate_test => {
-                    try self.push(state, Value.ordinary(if (stop.kind.unwrap().is(.list)) .any else kind));
-                    try self.push(state, Value.ordinary(.boolean));
-                },
-                .iterate_advance => {
-                    try self.push(state, Value.ordinary(kind));
-                    try self.push(state, Value.ordinary(.boolean));
-                },
-                else => unreachable,
+            for (0..n.produced) |_| try self.push(state, Value.ordinary(kind));
+        },
+        .iterate_test, .iterate_advance => {
+            const window = instruction_.iterator();
+            if (!window.fits(state.locals.len)) return self.invalid();
+            const slots = state.locals[window.base..][0..window.len];
+            if (instruction_.op == .iterate_test) {
+                for (0..slots.len) |i| values.storeLocal(self, state, window.base + slots.len - 1 - i);
             }
+            // A dynamically typed collection also has an integer cursor.
+            // Only a proven scalar range yields that cursor as its item.
+            // Identity observation still matters even for serial callees.
+            for (slots) |value| if (!value.initialized or !value.kind.unwrap().isScalar()) {
+                self.safe = false;
+                return self.push(state, Value.ordinary(.any));
+            };
+            try self.push(state, Value.ordinary(slots[0].kind));
         },
         .check_module, .jump => {},
         .return_value => {
@@ -111,30 +121,29 @@ pub fn instruction(self: *Analysis, state: *State, instruction_: bc.Instruction)
     }
 }
 
-pub fn mergeCall(self: *Analysis, index: u32) Summary {
-    if (index >= self.summaries.len) {
-        self.invalid();
-        return .{};
-    }
-    return self.mergeSummary(self.summaries[index]);
+pub fn mergeCall(self: *Analysis, index: u32, supplied: usize, specialized: ?Summary) void {
+    if (index >= self.summaries.len or index >= self.program.functions.len) return self.invalid();
+    self.mergeSummary(specialized orelse self.summaries[index]);
+    const defaults = self.program.functions[index].default_functions;
+    for (defaults[@min(supplied, defaults.len)..]) |default| if (default) |callee| {
+        if (callee >= self.summaries.len) return self.invalid();
+        self.mergeSummary(self.summaries[callee]);
+    };
 }
 
-pub fn mergeSummary(self: *Analysis, summary: Summary) Summary {
+fn mergeSummary(self: *Analysis, summary: Summary) void {
     if (!self.budget.consume(summary.reads.len)) {
-        self.invalid();
-        return .{};
+        return self.invalid();
     }
     self.safe = self.safe and summary.safe;
     self.uses_typst = self.uses_typst or summary.uses_typst;
     self.observes_identity = self.observes_identity or summary.observes_identity;
     for (summary.reads) |global| {
         if (global >= self.reads.len) {
-            self.invalid();
-            return .{};
+            return self.invalid();
         }
         self.reads[global] = true;
     }
-    return summary;
 }
 
 pub fn invalid(self: *Analysis) void {

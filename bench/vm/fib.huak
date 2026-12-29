@@ -1,0 +1,13 @@
+param n: int = 2200
+s := 0
+for j in 1:n do
+    a := 0
+    b := 1
+    for i in 1:90 do
+        t := a + b
+        a = b
+        b = t
+    end
+    s = a
+end
+result := s

@@ -18,7 +18,7 @@ test "drawing prefix operands include native paths and their word styles" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     var context: FixityResolver = .{ .prefix = builtinId(.logical_or), .infix = builtinId(.path) };
     var diagnostic: ?source.Diagnostic = null;
@@ -36,7 +36,7 @@ test "custom prefixes bind arithmetic with the same unary rules and lower to ord
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     var context: TestResolver = .{ .id = builtinId(.unary) };
     var diagnostic: ?source.Diagnostic = null;
@@ -61,7 +61,7 @@ test "nested prefixes associate right and explicit grouping limits their operand
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     var context: TestResolver = .{ .id = builtinId(.addition) };
     var diagnostic: ?source.Diagnostic = null;
@@ -90,7 +90,7 @@ test "prefix and infix roles resolve independently and unrelated groups require 
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     const isolated = try table.add("isolated", 0, .none, .{ .start = 0, .end = 0 });
     var context: FixityResolver = .{ .prefix = builtinId(.unary), .infix = builtinId(.addition) };
@@ -114,7 +114,7 @@ test "qualified prefix lowering retains its exported namespace and a single oper
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(std.testing.allocator);
+    var table = Table.init(std.testing.allocator);
     defer table.deinit();
     var context: TestResolver = .{ .id = builtinId(.unary) };
     var diagnostic: ?source.Diagnostic = null;
@@ -151,7 +151,7 @@ fn mixfixBindingExercise(allocator: Allocator) !void {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(a);
+    var table = Table.init(a);
     defer table.deinit();
     var diagnostic: ?source.Diagnostic = null;
     const original = try testExpression(a,
@@ -196,7 +196,7 @@ test "mixfix binding retains namespace calls and reports unrelated outer groups"
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var table = try Table.init(a);
+    var table = Table.init(a);
     defer table.deinit();
     var found: [1]Binding = undefined;
     var diagnostic: ?source.Diagnostic = null;

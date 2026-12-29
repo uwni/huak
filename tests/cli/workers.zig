@@ -3,7 +3,7 @@ const std = @import("std");
 const t = std.testing;
 const h = @import("harness.zig");
 
-pub const process_count = 4;
+pub const process_count = 6;
 
 pub fn run(ctx: *h.Harness) !void {
     _ = try ctx.script("workers/figures",
@@ -64,6 +64,21 @@ pub fn run(ctx: *h.Harness) !void {
     try h.contains(parallel_text, "Worker shared label");
     try h.contains(parallel_text, "Ω");
     try t.expectEqualStrings(serial_text, parallel_text);
+
+    const identity = try ctx.script("workers/identity",
+        \\a:=figure()
+        \\b:=figure()
+        \\fn figure()->picture
+        \\  temporary:=path((0,0),(1,1))
+        \\  return picture(640,480)
+        \\end
+        \\fn dump(xs:any)
+        \\  for x in xs do print(x) end
+        \\end
+        \\dump([path((0,0),(2,2))])
+    );
+    for ([_][]const u8{ "--jobs=1", "--jobs=4" }) |jobs|
+        try h.output(try ctx.command("run", identity, &.{jobs}, true), "<path:2>\n");
 
     const broken = try ctx.script("workers/broken",
         \\import paint.{label, picture};import "figures.huak" as art

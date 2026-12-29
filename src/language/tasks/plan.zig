@@ -7,45 +7,54 @@ const bc = @import("../bytecode.zig");
 const effects = @import("effects.zig");
 const Allocator = std.mem.Allocator;
 
-/// The regions belong to `allocator`. Planning state lives in arenas over
-/// `scratch_allocator` and is released before returning, so none of it stays
-/// with a Program. That allocator must return freed memory; an arena would
-/// keep every analysis until its own end.
-pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const bc.Program) Allocator.Error![]const bc.TaskRegion {
-    // Most scripts contain no user picture builders at all. Avoid constructing
-    // a function CFG (and multiplying allocation-failure test cases) for them.
-    if (!hasCandidate(program)) return &.{};
-    var temporary: std.heap.ArenaAllocator = .init(scratch_allocator);
-    defer temporary.deinit();
-    const scratch = temporary.allocator();
-    const summaries = (try effects.analyze(scratch, scratch_allocator, program)) orelse return &.{};
-    if (try effects.observesIdentity(scratch, scratch_allocator, program, summaries)) return &.{};
-    var regions: std.ArrayList(bc.TaskRegion) = .empty;
-    var remaining: usize = effects.limits.work;
-    for (program.functions, 0..) |function, index| {
-        if (!program.isEntry(index) or function.parameters.len != 0 or function.code.len == 0) continue;
-        const depths = (try stackDepths(scratch, function)) orelse continue;
-        const boundary = try bc.blockStarts(scratch, function.code);
+/// The compiler's temporary arena owns summaries and candidate regions.
+/// Nested effect analyses need a backing allocator that frees their arenas
+/// after each pass. Only finish() allocates in the resulting Program.
+pub const Builder = struct {
+    arena: Allocator,
+    backing: Allocator,
+    program: *const bc.Program,
+    summaries: []const effects.Summary,
+    regions: std.ArrayList(bc.TaskRegion) = .empty,
+    budget: effects.Budget = .{},
+
+    pub fn init(arena: Allocator, backing: Allocator, program: *const bc.Program) Allocator.Error!?Builder {
+        if (!hasCandidate(program)) return null;
+        const summaries = (try effects.analyze(arena, backing, program)) orelse return null;
+        if (try effects.observesIdentity(arena, backing, program, summaries)) return null;
+        return .{ .arena = arena, .backing = backing, .program = program, .summaries = summaries };
+    }
+
+    /// Process functions in index order. Heights describe pending expression
+    /// values even when a register was coalesced with a local binding.
+    pub fn add(self: *Builder, index: usize, layout: bc.registers.Layout) Allocator.Error!void {
+        if (self.budget.exhausted) return;
+        const program = self.program;
+        const function = program.functions[index];
+        if (!program.isEntry(index) or function.parameters.len != 0) return;
+        const scratch = self.arena;
+        const boundary = layout.starts();
+        const depths = layout.heights();
         var tasks: std.ArrayList(bc.Task) = .empty;
+        var region_steps: u32 = 0;
         var ip: usize = 0;
         while (ip < function.code.len) {
-            if (boundary[ip]) try flush(scratch, &regions, &tasks);
-            if (depths[ip] == null or depths[ip].? != 0) {
-                try flush(scratch, &regions, &tasks);
+            if (boundary[ip]) try flush(self, &tasks, &region_steps);
+            if (depths[ip] != 0) {
+                try flush(self, &tasks, &region_steps);
                 ip += 1;
                 continue;
             }
             const start = ip;
             var end = ip;
+            var minimum_steps: u32 = 1; // include the terminal store
             while (end < function.code.len) : (end += 1) {
                 if (end != start and boundary[end]) break;
-                switch (function.code[end].op) {
-                    .jump, .jump_if_false, .return_value, .halt, .import_module, .typst, .typst_module, .typst_metrics, .store_local, .load_local, .list_append, .list_append_items, .make_dict, .make_record, .set_index, .set_field => break,
-                    else => {},
-                }
-                if (function.code[end].op == .store_global or function.code[end].op == .pop) break;
+                const op = function.code[end].op;
+                if (effects.expressionBarrier(op)) break;
+                minimum_steps += function.code[end].baseCost();
             }
-            if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] != null and depths[end].? == 1) {
+            if (end < function.code.len and !boundary[end] and function.code[end].op == .store_global and depths[end] == 1) {
                 const global = function.code[end].a;
                 if (global < program.global_types.len and global < program.readonly_globals.len and
                     (program.global_types[global].is(.picture) or program.global_types[global].is(.object)) and !program.readonly_globals[global])
@@ -53,32 +62,37 @@ pub fn build(allocator: Allocator, scratch_allocator: Allocator, program: *const
                     // Include read-set initialization and duplicate-writer
                     // checks, not only opcode visits, in the planning budget.
                     const cost = end - start + program.global_types.len + tasks.items.len;
-                    if (cost > remaining) return &.{};
-                    remaining -= cost;
-                    const result = try effects.expression(scratch, scratch_allocator, program, summaries, function.code[start..end], &remaining);
-                    if (remaining == 0) return &.{};
+                    if (!self.budget.consume(cost)) return;
+                    const result = try effects.expression(scratch, self.backing, program, self.summaries, function.code[start..end], &self.budget);
+                    if (self.budget.exhausted) return;
                     if (result) |summary| {
-                        if (summary.reads.len > remaining) return &.{};
-                        remaining -= summary.reads.len;
+                        if (!self.budget.consume(summary.reads.len)) return;
                         // This compact contract has no prior-version read slot.
                         // Keep self-rebinding serial rather than creating a cycle.
                         if (std.mem.findScalar(u32, summary.reads, global) == null) {
                             if ((tasks.items.len != 0 and tasks.items[tasks.items.len - 1].end + 1 != start) or containsWrite(tasks.items, global))
-                                try flush(scratch, &regions, &tasks);
+                                try flush(self, &tasks, &region_steps);
                             try tasks.append(scratch, .{ .function = @intCast(index), .start = @intCast(start), .end = @intCast(end), .global = global, .reads = summary.reads, .uses_typst = summary.uses_typst });
+                            region_steps += minimum_steps;
                             ip = end + 1;
                             continue;
                         }
                     }
                 }
             }
-            try flush(scratch, &regions, &tasks);
+            try flush(self, &tasks, &region_steps);
             ip = if (end > start) end else start + 1;
         }
-        try flush(scratch, &regions, &tasks);
+        try flush(self, &tasks, &region_steps);
     }
-    return duplicate(allocator, regions.items);
-}
+
+    pub fn finish(self: *const Builder, allocator: Allocator) ![]const bc.TaskRegion {
+        // Publish a complete plan only. Exactly spending the proof budget
+        // succeeds even if the final expression has no global dependencies.
+        if (self.budget.exhausted) return &.{};
+        return duplicate(allocator, self.program, self.regions.items);
+    }
+};
 
 fn hasCandidate(program: *const bc.Program) bool {
     if (program.entry < program.functions.len and entryCallsBuilder(program, program.entry)) return true;
@@ -102,16 +116,23 @@ fn containsWrite(tasks: []const bc.Task, global: u32) bool {
     return false;
 }
 
-fn flush(allocator: Allocator, regions: *std.ArrayList(bc.TaskRegion), tasks: *std.ArrayList(bc.Task)) !void {
+fn flush(builder: *Builder, tasks: *std.ArrayList(bc.Task), steps: *u32) !void {
     if (tasks.items.len >= 2) {
         const first = tasks.items[0];
         const last = tasks.items[tasks.items.len - 1];
-        try regions.append(allocator, .{ .function = first.function, .start = first.start, .end = last.end + 1, .tasks = try allocator.dupe(bc.Task, tasks.items) });
+        try builder.regions.append(builder.arena, .{ .function = first.function, .start = first.start, .end = last.end + 1, .tasks = try builder.arena.dupe(bc.Task, tasks.items), .minimum_steps = steps.* });
     }
     tasks.clearRetainingCapacity();
+    steps.* = 0;
 }
 
-fn duplicate(allocator: Allocator, regions: []const bc.TaskRegion) ![]const bc.TaskRegion {
+fn boundaryPC(function: *const bc.Function, logical: u32) !u32 {
+    const step = function.addressOf(logical) orelse return error.InvalidBytecode;
+    if (step.offset != 0) return error.InvalidBytecode;
+    return @intCast(step.ip);
+}
+
+fn duplicate(allocator: Allocator, program: *const bc.Program, regions: []const bc.TaskRegion) ![]const bc.TaskRegion {
     const output = try allocator.alloc(bc.TaskRegion, regions.len);
     errdefer allocator.free(output);
     var completed: usize = 0;
@@ -120,49 +141,25 @@ fn duplicate(allocator: Allocator, regions: []const bc.TaskRegion) ![]const bc.T
         allocator.free(region.tasks);
     };
     for (regions, output) |region, *out| {
+        const function = &program.functions[region.function];
         const tasks = try allocator.alloc(bc.Task, region.tasks.len);
         errdefer allocator.free(tasks);
         var task_count: usize = 0;
         errdefer for (tasks[0..task_count]) |task| allocator.free(task.reads);
         for (region.tasks, tasks) |task, *destination| {
             destination.* = task;
+            destination.start = try boundaryPC(function, task.start);
+            destination.end = try boundaryPC(function, task.end);
             destination.reads = try allocator.dupe(u32, task.reads);
             task_count += 1;
         }
         out.* = region;
+        out.start = tasks[0].start;
+        out.end = tasks[tasks.len - 1].end + 1;
         out.tasks = tasks;
         completed += 1;
     }
     return output;
-}
-
-/// Establish actual reachable stack heights before choosing an empty-stack
-/// task entry. This also prevents a jump into the middle of a candidate RHS.
-fn stackDepths(allocator: Allocator, function: bc.Function) !?[]const ?usize {
-    const depths = try allocator.alloc(?usize, function.code.len);
-    @memset(depths, null);
-    depths[0] = 0;
-    var pending: std.ArrayList(usize) = .empty;
-    try pending.append(allocator, 0);
-    while (pending.pop()) |ip| {
-        const instruction = function.code[ip];
-        const effect = instruction.stackEffect();
-        const depth = depths[ip].?;
-        if (depth < effect.consumed) return null;
-        const next = std.math.add(usize, depth - effect.consumed, effect.produced) catch return null;
-        for (instruction.successors(ip)) |successor| if (successor) |destination| {
-            if (!try setDepth(allocator, depths, &pending, destination, next)) return null;
-        };
-    }
-    return depths;
-}
-
-fn setDepth(allocator: Allocator, depths: []?usize, pending: *std.ArrayList(usize), ip: usize, depth: usize) !bool {
-    if (ip >= depths.len) return false;
-    if (depths[ip]) |existing| return existing == depth;
-    depths[ip] = depth;
-    try pending.append(allocator, ip);
-    return true;
 }
 
 const ProofTest = struct {
@@ -212,6 +209,19 @@ const ProofTest = struct {
     }
 };
 
+fn build(allocator: Allocator, backing: Allocator, input: *const bc.Program) ![]const bc.TaskRegion {
+    var temporary: std.heap.ArenaAllocator = .init(backing);
+    defer temporary.deinit();
+    const scratch = temporary.allocator();
+    var planner = (try Builder.init(scratch, backing, input)) orelse return &.{};
+    for (input.functions, 0..) |*function, index| {
+        const layout = try bc.registers.Layout.init(function, backing);
+        defer layout.deinit(backing);
+        try planner.add(index, layout);
+    }
+    return planner.finish(allocator);
+}
+
 fn namedAllocationExercise(allocator: Allocator) !void {
     var program = ProofTest.program(allocator);
     defer program.deinit();
@@ -225,6 +235,63 @@ fn namedAllocationExercise(allocator: Allocator) !void {
 test "named argument permutations preserve picture proofs and every allocation failure cleans up" {
     try namedAllocationExercise(std.testing.allocator);
     try std.testing.checkAllAllocationFailures(std.testing.allocator, namedAllocationExercise, .{});
+}
+
+test "the last proof unit can pay for an expression or its final dependency" {
+    const without_global = ProofTest.builder[0..4].* ++ ProofTest.builder[10..].*;
+    try checkPlanBudget(&without_global);
+    try checkPlanBudget(&ProofTest.builder);
+}
+
+test "proof exhaustion discards even regions already flushed by an earlier barrier" {
+    const gpa = std.testing.allocator;
+    var program = ProofTest.program(gpa);
+    defer program.deinit();
+    const arena = program.arena.allocator();
+    const functions = try arena.dupe(bc.Function, program.functions);
+    program.functions = functions;
+    const barrier = [_]bc.Instruction{ .{ .op = .constant }, .{ .op = .pop } };
+    const root = ProofTest.root[0 .. ProofTest.root.len - 1].* ++ barrier ++ ProofTest.root;
+    functions[0].code = &root;
+    const initial = (try Builder.init(arena, gpa, &program)).?;
+    const layout = try bc.registers.Layout.init(&functions[0], gpa);
+    defer layout.deinit(gpa);
+    var measured = initial;
+    try measured.add(0, layout);
+    try std.testing.expectEqual(2, (try measured.finish(arena)).len);
+    var short = initial;
+    short.budget.remaining = initial.budget.remaining - measured.budget.remaining - 1;
+    try short.add(0, layout);
+    try std.testing.expect(short.budget.exhausted);
+    try std.testing.expectEqual(1, short.regions.items.len);
+    var denied = std.testing.FailingAllocator.init(gpa, .{ .fail_index = 0 });
+    try std.testing.expectEqual(0, (try short.finish(denied.allocator())).len);
+}
+
+fn checkPlanBudget(body: []const bc.Instruction) !void {
+    const gpa = std.testing.allocator;
+    var program = ProofTest.program(gpa);
+    defer program.deinit();
+    const arena = program.arena.allocator();
+    const functions = try arena.dupe(bc.Function, program.functions);
+    program.functions = functions;
+    functions[1].code = body;
+    const initial = (try Builder.init(arena, gpa, &program)).?;
+    const layout = try bc.registers.Layout.init(&functions[0], gpa);
+    defer layout.deinit(gpa);
+    var measured = initial;
+    try measured.add(0, layout);
+    const cost = initial.budget.remaining - measured.budget.remaining;
+    var exact = initial;
+    exact.budget.remaining = cost;
+    try exact.add(0, layout);
+    try std.testing.expectEqual(0, exact.budget.remaining);
+    try std.testing.expectEqual(1, (try exact.finish(arena)).len);
+    var short = initial;
+    short.budget.remaining = cost - 1;
+    try short.add(0, layout);
+    try std.testing.expect(short.budget.exhausted);
+    try std.testing.expectEqual(0, (try short.finish(arena)).len);
 }
 
 test "planning leaves only the regions in the result allocator" {
@@ -292,7 +359,7 @@ test "malformed permutations and exhausted proof budgets fall back to ordered ex
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const summaries = (try effects.analyze(arena.allocator(), std.testing.allocator, &program)).?;
-    var remaining: usize = 1;
-    try std.testing.expect((try effects.expression(arena.allocator(), std.testing.allocator, &program, summaries, ProofTest.root[0..4], &remaining)) == null);
-    try std.testing.expectEqual(@as(usize, 0), remaining);
+    var budget: effects.Budget = .{ .remaining = 1 };
+    try std.testing.expect((try effects.expression(arena.allocator(), std.testing.allocator, &program, summaries, ProofTest.root[0..4], &budget)) == null);
+    try std.testing.expect(budget.exhausted);
 }

@@ -37,6 +37,64 @@ test "parameter defaults infer supported types without changing explicit annotat
     }
 }
 
+test "expansion literals survive syntax storage in direct and pending bodies" {
+    const definitions =
+        \\expand_block wrap(data:dict={"key":["default"]}); ...; data; end
+        \\expand_block word(data:string="text"); ...; data; end
+        \\
+    ;
+    const bodies = [_][]const u8{
+        "result:=wrap() do end; text:=word() do end",
+        "fn f()->_; wrap() do end; end; fn g()->_; word() do end; end; result:=f(); text:=g()",
+        "fn f(x:int)->dict; wrap() do end; end; fn g(x:int)->string; word() do end; end; result:=f(1); text:=g(1)",
+        "fn f(x)->dict; wrap() do end; end; fn g(x)->string; word() do end; end; result:=f(1); text:=g(1)",
+    };
+    for ([_]bool{ false, true }) |optimize| for (bodies) |body| {
+        const input = try std.mem.concat(std.testing.allocator, u8, &.{ definitions, body });
+        defer std.testing.allocator.free(input);
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "wrap.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        const result = vm.getGlobal("result").?.dict.entries.get("key").?.list.get(0);
+        try std.testing.expectEqualStrings("default", result.string);
+        try std.testing.expectEqualStrings("text", vm.getGlobal("text").?.string);
+    };
+}
+
+test "deferred calls share their declaration's immutable defaults" {
+    const input =
+        \\fn pick(a:list=[1,2,3]; k:int=0) -> list; a; end
+        \\fn pair(z) -> list; [pick(k:1), pick(k:2)]; end
+        \\result:=pair(0)
+        \\result[0][0] = 9
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "retained.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        const literal = program.functions[1].defaults[0].?.list;
+        if (!optimize) {
+            var references: usize = 0;
+            for (program.constants) |value| {
+                if (value != .list) continue;
+                try std.testing.expect(value.list.view.ptr == literal.view.ptr);
+                references += 1;
+            }
+            try std.testing.expectEqual(2, references);
+        }
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        const result = machine.getGlobal("result").?.list;
+        try std.testing.expectEqual(9, result.get(0).list.get(0).int);
+        try std.testing.expectEqual(1, result.get(1).list.get(0).int);
+        try std.testing.expectEqual(1, literal.get(0).int);
+    }
+}
+
 test "function defaults retain ordinary dot and both mixfix call forms" {
     const input =
         \\fn combine(a:int,b:int=2)->int return a*10+b end
@@ -173,6 +231,8 @@ test "function defaults validate unused declarations and retain strict arity and
         "fn f(a:int,b:int=1) end; f(1,2,3)",
         "fn f(a:int,b:int=1) end; f(1,\"bad\")",
         "fn f(a:list=[missing]) end",
+        "fn f(x:vec2=(1,2)mm) end",
+        "fn f(points:list=[(1,2,3)rad]) end",
     };
     for ([_]bool{ false, true }) |optimize| for (invalid) |input| {
         var diagnostic: ?Diagnostic = null;
@@ -229,6 +289,11 @@ test "function defaults keep literal constants and explicit units without changi
             \\    return [angle,point,items]
             \\end
             \\result:=constants()
+            \\fn scale(v:vec2=(1,2)*1mm)->vec2; v; end
+            \\d:=scale().y
+            \\fn choose(b:bool=1<2 and (true or 1/0>0))->bool; b; end
+            \\fn project(a,x:float=(1,2).x,s:string="a"+"b")->bool; a==x and s=="ab"; end
+            \\passed:=choose() and not choose(false) and project(1)
             \\cm:=7
             \\fn explicit(cm:float=2,distance:length=1cm)->length return distance end
             \\distance:=explicit()
@@ -237,6 +302,8 @@ test "function defaults keep literal constants and explicit units without changi
         var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
         defer machine.deinit();
         _ = try machine.execute(&.{});
+        try std.testing.expectEqual(@as(f64, 2), machine.getGlobal("d").?.quantity.value);
+        try std.testing.expect(machine.getGlobal("passed").?.boolean);
         const result = @import("../../types.zig").sequence(machine.getGlobal("result").?).?;
         try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(0).quantity.value);
         try std.testing.expectEqual(@as(f64, 2 * std.math.pi), result.get(1).vec2.x);
@@ -290,4 +357,26 @@ test "nested native constants work in defaults without bypassing parameter shado
         \\end
     , "shadowed-namespace-default.huak", .{}, &diagnostic));
     try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), "cannot reference parameter 'std'") != null);
+}
+
+test "an earlier call cannot make an unavailable hidden default depend on a later initializer" {
+    const tail = "g:=f.with(2,\"x\"); n:=\"bad\"; answer:=g()";
+    const read = "fn read(i:int)->_; n; end; fn f(a:int=read(1),b=0)->int; a; end; ";
+    const generic = "fn read(i)->_; n; end; fn f(a:int=read(1),b=0)->int; a; end; ";
+    const first = "if false then read(1) end; ";
+    for ([_]bool{ false, true }) |optimize| for ([_][]const u8{
+        read ++ tail,
+        generic ++ tail,
+        read ++ first ++ tail,
+        generic ++ first ++ tail,
+    }) |input| {
+        var diagnostic: ?Diagnostic = null;
+        var program = try compile(std.testing.allocator, input, "blocked.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        for (program.functions) |f| try std.testing.expect(!std.mem.endsWith(u8, f.name, " default>"));
+        var machine = try @import("../../Machine.zig").init(std.testing.allocator, &program, .{}, .{});
+        defer machine.deinit();
+        _ = try machine.execute(&.{});
+        try std.testing.expectEqual(2, machine.getGlobal("answer").?.int);
+    };
 }

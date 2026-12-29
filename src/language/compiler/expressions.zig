@@ -11,6 +11,8 @@ const Span = source.Span;
 const precedence = @import("../precedence.zig");
 const units = @import("drawing").units;
 const operators = @import("operators.zig");
+const inference = @import("inference.zig");
+const evaluation = @import("evaluation.zig");
 const calls = @import("calls.zig");
 const function_values = @import("function_values.zig");
 const statements = @import("statements.zig");
@@ -21,21 +23,50 @@ const modules = @import("modules.zig");
 const Compiler = @import("Compiler.zig");
 const Context = @import("Context.zig");
 
-pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+pub fn compileExpression(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Context.Ref {
     return compileExpressionWithExpected(self, context, expression_, null);
 }
 
-pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Type {
-    self.expression_depth += 1;
-    defer self.expression_depth -= 1;
-    if (self.expression_depth > ast.max_depth) return self.fail(expression_.span, "expression tree exceeds compilation depth {d}", .{ast.max_depth});
-    if (precedence.hasCustom(expression_)) {
-        const resolved = precedence.resolve(self.build.syntax_allocator, &self.build.precedence, expression_, self, self.diagnostic) catch |err| {
-            if (self.diagnostic.*) |*detail| if (detail.fileName() == null) detail.setSource(self.environment.unit.name, self.environment.unit.source_text);
-            return err;
-        };
-        return compileExpressionWithExpected(self, context, resolved, expected);
+/// Complete a declared result at the already paid expression boundary.
+pub fn finishResult(context: *Context, result: Context.Ref, kind: Type, span: Span) !Context.Ref {
+    const index = try context.immediate(context.code.len, .{ .declaration = .{ .kind = kind } }, span);
+    var checked = try context.define(.{ .op = .finish_result, .a = index }, result.window(), kind, span);
+    checked.facts = result.facts;
+    return checked;
+}
+
+/// No binding derives its type from a predicate or discarded expression.
+/// Its writes, calls and branch effects still participate in control flow.
+pub fn compileForEffects(self: *Compiler, context: *Context, expr: *ast.Expr) anyerror!Context.Ref {
+    const parent = context.suspendResult();
+    defer parent.restore(context);
+    context.demand = .effects;
+    return compileExpression(self, context, expr);
+}
+
+pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
+    const start = Compiler.Checkpoint.save(context);
+    const value = lower(self, context, expression_, expected) catch |err| {
+        if (err == error.DeferredDefault) {
+            try context.deferDefault(err);
+            try start.restore(context);
+        } else try start.recover(context, err);
+        return (try context.constant(.unit, expression_.span)).as(.any);
+    };
+    // An effect projection retains callability, but defers the exact
+    // signature to the binding or argument that consumes the value.
+    if (context.effectsOnly() and value.kind.unwrap().is(.function)) {
+        if (expected) |target| if (target.unwrap().functionIndex() != null)
+            return value.as(if (value.kind.isOptional()) target else target.unwrap());
     }
+    return value;
+}
+
+fn lower(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
+    try self.enterExpression(expression_.span);
+    defer self.expression_depth -= 1;
+    if (precedence.hasCustom(expression_))
+        return compileExpressionWithExpected(self, context, try rebind(self, expression_), expected);
     const span = expression_.span;
     switch (expression_.value) {
         .grouped => |inner| return compileExpressionWithExpected(self, context, inner, expected),
@@ -57,85 +88,64 @@ pub fn compileExpressionWithExpected(self: *Compiler, context: *Context, express
     }
 }
 
+pub fn rebind(self: *Compiler, expression: *ast.Expr) !*ast.Expr {
+    return precedence.resolve(self.build.syntax_allocator, &self.build.precedence, expression, self, self.diagnostic) catch |err| {
+        if (self.diagnostic.*) |*detail| if (detail.fileName() == null) detail.setSource(self.environment.unit.name, self.environment.unit.source_text);
+        return err;
+    };
+}
+
 /// Literals: numbers, quantities, booleans, strings, lists, dictionaries and vectors.
-fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+fn compileLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Context.Ref {
     const span = expression_.span;
     switch (expression_.value) {
-        .integer => |value| {
-            if (value > std.math.maxInt(i64)) return self.fail(span, "integer literal is outside int range", .{});
-            try context.constant(.{ .int = @intCast(value) }, span);
-            return .int;
-        },
-        .float => |value| {
-            try context.constant(.{ .number = value }, span);
-            return .number;
-        },
+        .integer => |value| return context.constant(try evaluation.integer(self, value, span), span),
+        .float => |value| return context.constant(.{ .number = value }, span),
         .quantity => |quantity| {
-            const operand = try compileExpression(self, context, quantity.operand);
-            try self.require(.scalar, operand, quantity.operand.span);
-            const unit = Value{ .quantity = try units.applyUnit(1, quantity.unit) };
-            try context.constant(unit, span);
-            const result = try operators.binaryType(self, .multiply, operand, unit.valueType(), span);
-            _ = try context.emit(.multiply, 0, 0, span);
-            return result;
+            const value = try compileExpression(self, context, quantity.operand);
+            const operand = if (value.kind.is(.any)) try finishResult(context, value, .scalar, quantity.operand.span) else value;
+            const unit = try context.constant(try evaluation.unitFactor(self, quantity, operand.kind), span);
+            return operators.binary(self, context, .multiply, operand, unit, span);
         },
-        .boolean => |value| {
-            try context.constant(.{ .boolean = value }, span);
-            return .boolean;
-        },
-        .none => {
-            try context.constant(.none, span);
-            return .none;
-        },
-        .string => |value| {
-            try context.constant(.{ .string = try self.allocator.dupe(u8, value) }, span);
-            return .string;
-        },
+        .boolean => |value| return context.constant(.{ .boolean = value }, span),
+        .none => return context.constant(.none, span),
+        .string => |value| return context.stringLiteral(value, span),
         .list => |values| {
-            for (values) |value| _ = try compileExpression(self, context, value);
-            _ = try context.emit(.make_list, try self.narrow(values.len, span), 0, span);
-            return .list;
+            var items = context.window();
+            for (values) |value| items.append(try compileExpression(self, context, value));
+            return context.fixed(.{ .op = .make_list, .a = items.len }, items, span);
         },
         .dict => |entries| {
+            var items = context.window();
             for (entries) |entry| {
-                try context.constant(.{ .string = try self.allocator.dupe(u8, entry.key) }, entry.span);
-                _ = try compileExpression(self, context, entry.value);
+                items.append(try context.stringLiteral(entry.key, entry.span));
+                items.append(try compileExpression(self, context, entry.value));
             }
-            _ = try context.emit(.make_dict, try self.narrow(entries.len, span), 0, span);
-            return .dict;
+            return context.fixed(.{ .op = .make_dict, .a = items.len / 2 }, items, span);
         },
         .vector => |v| {
-            var dimension: ?units.Dimension = null;
-            for ([_]?*ast.Expr{ v.x, v.y, v.z }) |coordinate| if (coordinate) |expr| {
-                const kind = try compileExpression(self, context, expr);
-                try self.require(.scalar, kind, expr.span);
-                if (kind.scalarDimension()) |d| {
-                    if (d.eql(.scalar) and zeroLiteral(expr)) continue;
-                    if (dimension) |prior| if (!prior.eql(d))
-                        return self.fail(span, "vector coordinates have incompatible dimensions", .{});
-                    dimension = d;
-                }
-            };
-            _ = try context.emit(if (v.z == null) .make_vec2 else .make_vec3, 0, 0, span);
-            return if (v.z == null) .vec2 else .vec3;
+            const ins: bc.Instruction = .{ .op = if (v.z == null) .make_vec2 else .make_vec3 };
+            var inputs = context.window();
+            const coordinates = [_]?*ast.Expr{ v.x, v.y, v.z };
+            var dimension: Type = .any;
+            for (coordinates[0..ins.arity().?.consumed]) |coordinate| {
+                const expr = coordinate.?;
+                const component = try compileExpression(self, context, expr);
+                try self.requireValue(inputs.nextKind(ins), component, expr.span);
+                try inference.coordinate(self, &dimension, component.observed(), expr, span);
+                inputs.append(component);
+            }
+            return context.fixed(ins, inputs, span);
         },
         else => unreachable,
     }
 }
 
 /// A name: a binding, a named constant, or a callable target as a function value.
-fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?Type, span: Span) anyerror!Type {
-    if (context.resolve(name, span)) |binding| {
-        if (context.type_only and binding.symbol.inferable)
-            return self.fail(span, "cannot take type(...) of '{s}' before its type is known; add an explicit type annotation", .{name});
-        try context.load(binding, span);
-        return context.type_env.typeOf(binding);
-    }
+fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?Type, span: Span) anyerror!Context.Ref {
+    if (try context.resolve(name, span)) |binding| return context.load(binding, span);
     if (modules.imported(self, name, span) != null) return self.fail(span, "module namespace '{s}' is not a readable value", .{name});
-    if (namedConstant(name)) |value| {
-        try context.constant(value, span);
-        return value.valueType();
-    }
+    if (namedConstant(name)) |value| return context.constant(value, span);
     const resolved = self.environment.unit.resolverAt(span.start).callable(self.environment.unit.scopeAt(span.start), name);
     if (!resolved.shadowed) if (modules.callTarget(self, name, resolved.member)) |target| {
         if (resolved.member) |member| if (member.module != self.environment.module_index) try context.checkImport(member.module, member.initializer, span);
@@ -145,38 +155,41 @@ fn compileName(self: *Compiler, context: *Context, name: []const u8, expected: ?
 }
 
 /// Index, slice and member access.
-fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Type {
+fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, expected: ?Type) anyerror!Context.Ref {
     const span = expression_.span;
     switch (expression_.value) {
         .index => |index| {
             const object = try compileExpression(self, context, index.object);
-            if (!object.is(.list) and !object.is(.dict) and !object.is(.any)) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
+            const key_type = @import("../TypeContract.zig").keyType(object.kind);
+            if (key_type == null and !object.kind.is(.any)) return self.fail(index.object.span, "indexing requires a list or dictionary", .{});
             const key = try compileExpression(self, context, index.index);
-            if (object.is(.dict)) try self.require(.string, key, index.index.span) else if (object.is(.list)) try self.require(.int, key, index.index.span);
-            _ = try context.emit(.index, 0, 0, span);
-            return .any;
+            if (key_type) |expected_key| try self.requireValue(expected_key, key, index.index.span);
+            return context.fixed(.{ .op = .index }, .of(&.{ object, key }), span);
         },
         .slice => |slice| {
+            const endpoint: bc.Instruction.SliceEndpoint = if (slice.range.stop == null) .open else .explicit;
+            const ins: bc.Instruction = .{ .op = .slice, .a = @backingInt(endpoint) };
+            var inputs = context.window();
             const object = try compileExpression(self, context, slice.object);
-            if (!object.is(.list) and !object.is(.any)) return self.fail(slice.object.span, "slicing requires a list", .{});
-            try self.require(.int, try compileExpression(self, context, slice.range.start), slice.range.start.span);
+            if (!inputs.nextKind(ins).accepts(object.kind)) return self.fail(slice.object.span, "slicing requires a list", .{});
+            inputs.append(object);
             // Keep the established for-range operand order.
-            if (slice.range.stop) |stop| {
-                try self.require(.int, try compileExpression(self, context, stop), stop.span);
-            } else try context.constant(.unit, span);
-            if (slice.range.step) |step| {
-                try self.require(.int, try compileExpression(self, context, step), step.span);
-            } else try context.constant(.{ .int = 1 }, span);
-            _ = try context.emit(.slice, @intFromBool(slice.range.stop == null), 0, span);
-            return .list;
+            const bounds = [_]?*ast.Expr{ slice.range.start, slice.range.stop, slice.range.step };
+            for (bounds) |bound| {
+                const expected_kind = inputs.nextKind(ins);
+                const value = if (bound) |expr|
+                    try compileExpression(self, context, expr)
+                else
+                    try context.constant(if (expected_kind.is(.unit)) .unit else .{ .int = 1 }, span);
+                try self.requireValue(expected_kind, value, if (bound) |expr| expr.span else span);
+                inputs.append(value);
+            }
+            return context.fixed(ins, inputs, span);
         },
         .member => |member| {
             if (ungroup(member.object).value == .name) {
                 if (modules.defaultNamespace(self, context, ungroup(member.object).value.name, span)) |native| {
-                    if (builtin.namespaceConstant(native, member.name)) |value| {
-                        try context.constant(value, span);
-                        return value.valueType();
-                    }
+                    if (builtin.namespaceConstant(native, member.name)) |value| return context.constant(value, span);
                     if (builtin.namespaceLookup(native, member.name)) |signature| return function_values.functionValue(self, context, .{ .builtin = signature.id }, expected, span);
                     return self.fail(span, "{s} has no readable member '{s}'", .{ native.name(), member.name });
                 }
@@ -185,24 +198,20 @@ fn compileAccess(self: *Compiler, context: *Context, expression_: *ast.Expr, exp
                 const exposed = try modules.importedExport(self, module_index, member.name, span);
                 try context.checkImport(module_index, modules.moduleInitializer(self, member.object), span);
                 if (exposed.target != .global) return function_values.functionValue(self, context, exposed.target, expected, span);
-                _ = try context.emit(.load_global, exposed.target.global, 0, span);
-                return self.build.types.items[exposed.target.global];
+                return context.read(.global, exposed.target.global, self.build.types.items[exposed.target.global], span);
             }
             const object = try compileExpression(self, context, member.object);
-            if (try self.recordField(object, member.name, span)) |index| {
-                _ = try context.emit(.field, try context.addConstant(.{ .string = member.name }, span), try self.narrow(index + 1, span), span);
-                return self.build.records.items[object.recordIndex().?].fields[index].kind;
-            }
-            const result: Type = if (object.is(.any)) .any else object.fieldType(member.name) orelse
-                return self.fail(span, "{f} has no member '{s}'", .{ self.fmtType(object), member.name });
-            _ = try context.emit(.field, try context.addConstant(.{ .string = member.name }, span), 0, span);
-            return result;
+            const field = try self.recordField(context, object.kind, member.name, span);
+            const result: Type = if (field) |f| f.kind else if (object.kind.is(.any)) .any else object.kind.fieldType(member.name) orelse
+                return self.fail(span, "{f} has no member '{s}'", .{ self.fmtType(object.kind), member.name });
+            const name = try context.addConstant(.{ .string = if (field) |f| f.name else member.name }, span);
+            return context.define(.{ .op = .field, .a = name, .b = if (field) |f| f.slot else 0 }, object.window(), result, span);
         },
         else => unreachable,
     }
 }
 
-fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Type {
+fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr) anyerror!Context.Ref {
     var points: std.ArrayList(*ast.Expr) = .empty;
     defer points.deinit(self.build.syntax_allocator);
     var joins: std.ArrayList(ast.PathJoin) = .empty;
@@ -211,18 +220,24 @@ fn compilePathLiteral(self: *Compiler, context: *Context, expression_: *ast.Expr
     try collectPathLiteral(self, expression_, &points, &joins, &closed, 0);
     if (points.items.len < 2) return self.fail(expression_.span, "a path literal needs at least two points", .{});
     var dimension: Type = .any;
+    var items = context.window();
     for (points.items) |point_| {
         const actual = try compileExpression(self, context, point_);
-        try self.require(if (dimension.is(.any)) .vector else dimension, actual, point_.span);
-        if (actual.isVector()) dimension = actual;
+        try self.requireValue(if (dimension.is(.any)) .vector else dimension, actual, point_.span);
+        if (actual.kind.isVector()) dimension = actual.kind;
+        items.append(actual);
     }
-    _ = try context.emit(.make_list, try self.narrow(points.items.len, expression_.span), 0, expression_.span);
-    try context.constant(.{ .boolean = closed }, expression_.span);
-    const values = try self.allocator.alloc(Value, joins.items.len);
-    for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
-    try context.constant(bc.types.listView(values), expression_.span);
-    _ = try context.emit(.call_builtin, @backingInt(builtin.Id.path), 3, expression_.span);
-    return if (dimension.is(.vec2)) .path else if (dimension.is(.vec3)) .shape else .any;
+    const list = try context.fixed(.{ .op = .make_list, .a = items.len }, items, expression_.span);
+    const closure = try context.constant(.{ .boolean = closed }, expression_.span);
+    const segments = if (context.type_only)
+        try context.read(.constant, 0, .list, expression_.span)
+    else blk: {
+        const values = try context.payloadAllocator().alloc(Value, joins.items.len);
+        for (values, joins.items) |*value, join| value.* = .{ .string = @tagName(join) };
+        break :blk try context.constant(bc.types.listView(values), expression_.span);
+    };
+    const result = inference.curveType(dimension) orelse Type.any;
+    return context.define(.{ .op = .call_builtin, .a = @backingInt(builtin.Id.path), .b = 3 }, .of(&.{ list, closure, segments }), result, expression_.span);
 }
 
 fn collectPathLiteral(self: *Compiler, expression_: *ast.Expr, points: *std.ArrayList(*ast.Expr), joins: *std.ArrayList(ast.PathJoin), closed: *bool, depth: usize) anyerror!void {
@@ -246,14 +261,4 @@ fn collectPathLiteral(self: *Compiler, expression_: *ast.Expr, points: *std.Arra
 pub fn namedConstant(name: []const u8) ?Value {
     if (units.unitNamed(name)) |unit| return .{ .quantity = units.applyUnit(1, unit) catch unreachable };
     return null;
-}
-
-fn zeroLiteral(expression: *ast.Expr) bool {
-    return switch (expression.value) {
-        .grouped => |inner| zeroLiteral(inner),
-        .integer => |value| value == 0,
-        .float => |value| value == 0,
-        .unary => |unary| unary.op != .logical_not and zeroLiteral(unary.operand),
-        else => false,
-    };
 }

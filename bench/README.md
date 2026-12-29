@@ -17,6 +17,7 @@ zig build -p "$prefix" bench -Dbench=lift -Doptimize=ReleaseFast
 
 | `-Dbench=` | 验证记录 |
 | --- | --- |
+| `vm` | [编译与执行分项计时、指令、字节码与内存](vm.md) |
 | `scalar` | [点值与包络、共享子式和缓存溢出](scalar.md) |
 | `conditions` | [一维分段与一、二维条件判定](conditions.md) |
 | `color_math`、`colors` | [构造、混色与线性化](color_math.md) |

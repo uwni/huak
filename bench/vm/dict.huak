@@ -1,0 +1,11 @@
+param n: int = 20000
+items := {}
+for i in 1:n do
+    items[str(i)] = i
+end
+s := 0
+for key in keys(items) do
+    items[key] = items[key] + 1
+    s = s + items[key]
+end
+result := s

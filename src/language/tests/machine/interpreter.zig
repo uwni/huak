@@ -24,7 +24,7 @@ test "bytecode calls use separate locals and preserve recursive caller operands"
     defer machine.deinit();
     _ = try machine.execute(&.{});
     try std.testing.expectEqual(@as(i64, 720), machine.getGlobal("answer").?.int);
-    try std.testing.expectEqual(@as(usize, 0), machine.locals.items.len);
+    try std.testing.expectEqual(@as(usize, 0), machine.registers.values.items.len);
     try std.testing.expectEqual(@as(usize, 0), machine.frames.items.len);
 }
 
@@ -70,6 +70,28 @@ test "compiler output runs recursive functions loops short circuits and zero bas
     try std.testing.expect(machine.getGlobal("taken").?.boolean);
     try std.testing.expectEqual(@as(i64, 3), machine.getGlobal("last").?.int);
     try std.testing.expectEqual(@as(f64, 4), machine.getGlobal("px").?.number);
+}
+
+test "mixed numeric branches retain their tag until the inferred number store" {
+    const compiler = @import("../../compiler.zig");
+    const input =
+        \\param flag: bool = true
+        \\direct := typeof(if flag then 1 else 2.0 end)
+        \\x := if flag then 1 else 2.0 end
+        \\stored := typeof(x)
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?source.Diagnostic = null;
+        var program = try compiler.compile(std.testing.allocator, input, "join.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        for ([_]bool{ true, false }) |flag| {
+            var machine = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer machine.deinit();
+            _ = try machine.execute(&.{.{ .name = "flag", .value = if (flag) "true" else "false" }});
+            try std.testing.expectEqualStrings(if (flag) "int" else "number", machine.getGlobal("direct").?.string);
+            try std.testing.expectEqualStrings("number", machine.getGlobal("stored").?.string);
+        }
+    }
 }
 
 test "inline then and do blocks match multiline execution with and without optimization" {
@@ -178,4 +200,39 @@ test "dot calls evaluate the receiver once before arguments and use the builtin 
     try std.testing.expectEqual(@as(i64, 234), machine.getGlobal("answer").?.int);
     try std.testing.expectEqual(@as(usize, 4), log.count);
     for ([_][]const u8{ "receiver", "first", "second", "builtin" }, log.labels) |expected, actual| try std.testing.expectEqualStrings(expected, actual);
+}
+
+test "normalized ranges retain integer tags across joins and convert explicit writes" {
+    const compiler = @import("../../compiler.zig");
+    const input =
+        \\param p:bool=true
+        \\z:int? :=9007199254740994
+        \\xs:=[i for i in 9007199254740993:(if p then 9007199254740994 else 1.0 end)]
+        \\ys:=[]; tags:=[]
+        \\for i in 9007199254740993:(z ?? 1.0) do
+        \\    ys+=i
+        \\    if p then i=1 else i=[false][0] end
+        \\    tags+=typeof(i)
+        \\end
+    ;
+    for ([_]bool{ false, true }) |optimize| {
+        var diagnostic: ?source.Diagnostic = null;
+        var program = try compiler.compile(std.testing.allocator, input, "range-join.huak", .{ .optimize = optimize }, &diagnostic);
+        defer program.deinit();
+        var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer vm.deinit();
+        _ = try vm.execute(&.{});
+        for ([_][]const u8{ "xs", "ys" }) |name| {
+            const values = vm.getGlobal(name).?.list;
+            try std.testing.expectEqual(@as(usize, 2), values.len());
+            try std.testing.expectEqual(@as(i64, 9007199254740993), values.get(0).int);
+            try std.testing.expectEqual(@as(i64, 9007199254740994), values.get(1).int);
+        }
+        const tags = vm.getGlobal("tags").?.list;
+        try std.testing.expectEqualStrings("number", tags.get(0).string);
+        var invalid = try Machine.init(std.testing.allocator, &program, .{}, .{});
+        defer invalid.deinit();
+        try std.testing.expectError(error.RuntimeFailed, invalid.execute(&.{.{ .name = "p", .value = "false" }}));
+        try std.testing.expectEqualStrings("expected number, received boolean", invalid.failure.?.text());
+    }
 }

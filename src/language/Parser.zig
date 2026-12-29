@@ -95,7 +95,6 @@ pub const BlockLookup = struct {
 /// like the AST, belong to the parser arena.
 pub const ScopeId = u32;
 pub const Local = struct {
-    name: []const u8,
     span: source.Span,
     initializer_end: usize = 0,
 
@@ -107,7 +106,7 @@ pub const Scope = struct {
     parent: ?ScopeId,
     kind: enum { module, function, branch, loop, block, expansion },
     body: source.Span,
-    ordinary_names: []Local,
+    ordinary_names: std.array_hash_map.String(Local) = .empty,
     insertion: ?usize = null,
 };
 pub const ScopedHeader = struct { scope: ScopeId, statement: *ast.Stmt };
@@ -249,18 +248,18 @@ test "scope lookup preserves empty equal-start nested sibling and outside bounda
         }
     };
     const scopes = [_]Scope{
-        .{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 40 }, .ordinary_names = &.{} },
-        .{ .parent = 0, .kind = .branch, .body = .{ .start = 0, .end = 10 }, .ordinary_names = &.{} },
-        .{ .parent = 1, .kind = .loop, .body = .{ .start = 0, .end = 0 }, .ordinary_names = &.{} },
-        .{ .parent = 1, .kind = .branch, .body = .{ .start = 0, .end = 5 }, .ordinary_names = &.{} },
-        .{ .parent = 3, .kind = .loop, .body = .{ .start = 2, .end = 2 }, .ordinary_names = &.{} },
-        .{ .parent = 0, .kind = .branch, .body = .{ .start = 10, .end = 10 }, .ordinary_names = &.{} },
-        .{ .parent = 0, .kind = .branch, .body = .{ .start = 10, .end = 30 }, .ordinary_names = &.{} },
-        .{ .parent = 6, .kind = .loop, .body = .{ .start = 10, .end = 30 }, .ordinary_names = &.{} },
-        .{ .parent = 7, .kind = .block, .body = .{ .start = 15, .end = 18 }, .ordinary_names = &.{} },
-        .{ .parent = 6, .kind = .loop, .body = .{ .start = 30, .end = 30 }, .ordinary_names = &.{} },
-        .{ .parent = 0, .kind = .branch, .body = .{ .start = 30, .end = 40 }, .ordinary_names = &.{} },
-        .{ .parent = 10, .kind = .loop, .body = .{ .start = 40, .end = 40 }, .ordinary_names = &.{} },
+        .{ .parent = null, .kind = .module, .body = .{ .start = 0, .end = 40 } },
+        .{ .parent = 0, .kind = .branch, .body = .{ .start = 0, .end = 10 } },
+        .{ .parent = 1, .kind = .loop, .body = .{ .start = 0, .end = 0 } },
+        .{ .parent = 1, .kind = .branch, .body = .{ .start = 0, .end = 5 } },
+        .{ .parent = 3, .kind = .loop, .body = .{ .start = 2, .end = 2 } },
+        .{ .parent = 0, .kind = .branch, .body = .{ .start = 10, .end = 10 } },
+        .{ .parent = 0, .kind = .branch, .body = .{ .start = 10, .end = 30 } },
+        .{ .parent = 6, .kind = .loop, .body = .{ .start = 10, .end = 30 } },
+        .{ .parent = 7, .kind = .block, .body = .{ .start = 15, .end = 18 } },
+        .{ .parent = 6, .kind = .loop, .body = .{ .start = 30, .end = 30 } },
+        .{ .parent = 0, .kind = .branch, .body = .{ .start = 30, .end = 40 } },
+        .{ .parent = 10, .kind = .loop, .body = .{ .start = 40, .end = 40 } },
     };
     var headers: Headers = .{ .scopes = &scopes, .imports = &.{}, .operators = &.{} };
     for (0..42) |offset| try std.testing.expectEqual(Reference.lookup(headers, offset), headers.scopeAt(offset));

@@ -209,19 +209,22 @@ test "shared mutable aliases survive heterogeneous promotion and borrowed task l
     const shared = parent.getGlobal("xs").?;
     try std.testing.expect(shared.list.owned.values.column == .number);
 
-    var worker = try Machine.init(std.testing.allocator, &parent_program, .{}, .{});
-    defer worker.deinit();
-    try worker.inherit(&parent);
-    const borrowed = worker.getGlobal("xs").?;
-    try std.testing.expectEqual(shared.list.owned, borrowed.list.owned);
+    const Mutation = enum { append, promote, replace };
+    for (std.enums.values(Mutation)) |mutation| {
+        var worker = try Machine.init(std.testing.allocator, &parent_program, .{}, .{});
+        defer worker.deinit();
+        try worker.inherit(&parent);
+        const borrowed = worker.getGlobal("xs").?;
+        try std.testing.expectEqual(shared.list.owned, borrowed.list.owned);
 
-    const sliced = try lists.sliceList(&worker, borrowed, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
-    try std.testing.expect(sliced.list.owned.values.column == .number and sliced.list.len() == 2);
-    try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, borrowed, .{ .number = 4.0 }));
-    try std.testing.expect(std.mem.find(u8, worker.failure.?.text(), "cannot modify a borrowed task list") != null);
-    worker.failure = null;
-    try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, borrowed, .{ .string = "promote" }));
-    worker.failure = null;
-    try std.testing.expectError(error.RuntimeFailed, aggregates.setIndex(&worker, borrowed, .{ .int = 0 }, .{ .string = "x" }));
+        const sliced = try lists.sliceList(&worker, borrowed, .{ .int = 0 }, .{ .int = 1 }, .{ .int = 1 });
+        try std.testing.expect(sliced.list.owned.values.column == .number and sliced.list.len() == 2);
+        switch (mutation) {
+            .append => try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, borrowed, .{ .number = 4.0 })),
+            .promote => try std.testing.expectError(error.RuntimeFailed, lists.appendList(&worker, borrowed, .{ .string = "promote" })),
+            .replace => try std.testing.expectError(error.RuntimeFailed, aggregates.setIndex(&worker, borrowed, .{ .int = 0 }, .{ .string = "x" })),
+        }
+        try std.testing.expectEqualStrings("cannot modify a borrowed task list", worker.failure.?.text());
+    }
     try std.testing.expect(shared.list.owned.values.column == .number and shared.list.len() == 3);
 }

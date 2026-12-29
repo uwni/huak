@@ -10,37 +10,123 @@ const validation = @import("validation.zig");
 const failures = @import("failures.zig");
 const templates = @import("templates.zig");
 const aggregates = @import("aggregates.zig");
+const lists = @import("lists.zig");
 const testing = @import("../tests/machine/testing.zig");
 const Error = Machine.Error;
 const ins = testing.ins;
 const testProgram = testing.testProgram;
 
-pub fn callBuiltin(self: *Machine, index_: u32, count: usize) Error!void {
-    const id = builtin.idAt(index_) orelse return self.fail("invalid bytecode builtin", .{});
-    const signature = builtin.signature(id);
-    if (!signature.acceptsCount(count)) return self.fail("invalid argument count for '{s}'", .{signature.name});
-    const args = try self.arguments(count);
-    for (args, 0..) |*arg, index| {
-        if (arg.* == .omitted and index >= signature.minimum) continue;
-        const expected = if (index < signature.args.len) signature.args[index] else signature.variadic.?;
-        arg.* = try validation.coerce(self, arg.*, expected);
+/// Native IDs already index the signature registry. Derive the small
+/// fixed-arity adapters once, with no per-Program descriptors or cache.
+const Adapter = *const fn (*Machine, builtin.Id, []const Value) Error!Value;
+const adapters = table: {
+    @setEvalBranchQuota(20_000);
+    var result: [builtin.signatures.len]Adapter = @splat(general);
+    for (builtin.signatures, &result) |s, *adapter| {
+        if (s.variadic != null or s.minimum != s.args.len or s.args.len == 0) continue;
+        if (s.args.len == 1 and s.args[0].is(.any)) {
+            adapter.* = unaryAny;
+            continue;
+        }
+        if (!s.result.isScalar()) continue;
+        for (s.args) |kind| {
+            if (!kind.isScalar()) break;
+        } else adapter.* = scalar(s.args, s.result);
     }
-    if (try coreBuiltin(self, id, args)) |value| {
-        self.stack.items.len -= count;
-        try validation.checkFinite(self, value);
-        try self.push(try validation.coerceValidated(self, try templates.materializeValidated(self, value), signature.result));
-        return;
-    }
-    if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{signature.name});
-    const value = self.host.callBuiltin(self.arena.allocator(), id, args, self) catch |err| return failures.nativeFailure(self, err);
-    try validation.checkFiniteExternal(self, value);
-    self.stack.items.len -= count;
-    const materialized = try templates.materializeValidated(self, value);
-    try self.push(try validation.coerceValidated(self, materialized, signature.result));
+    break :table result;
+};
+
+/// A direct call's ID and arity were checked when walking the program.
+/// Its register values still go through the ordinary adapter.
+pub inline fn direct(self: *Machine, index: u32, args: []const Value) Error!Value {
+    if (self.program_state != .verified)
+        return callBuiltin(self, builtin.idAt(index) orelse return self.fail("invalid bytecode builtin", .{}), args);
+    return adapters[index](self, builtin.idAt(index).?, args);
 }
 
-/// Language primitives need no geometry/typesetting host.
-pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value {
+pub fn callBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    try checkCount(self, id, args.len);
+    return adapters[@backingInt(id)](self, id, args);
+}
+
+pub fn callback(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    try checkCount(self, id, args.len);
+    return adapt(self, id, args, .validated);
+}
+
+fn scalar(comptime kinds: []const types.Type, comptime result: types.Type) Adapter {
+    return struct {
+        fn call(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+            var checked: [kinds.len]Value = undefined;
+            inline for (kinds, 0..) |kind, i| checked[i] = try validation.scalarArgument(self, args[i], kind);
+            return invoke(self, id, &checked, result);
+        }
+    }.call;
+}
+
+fn checkCount(self: *Machine, id: builtin.Id, count: usize) Error!void {
+    const signature = &builtin.signatures[@backingInt(id)];
+    if (!signature.acceptsCount(count)) return self.fail("invalid argument count for '{s}'", .{signature.name});
+}
+
+const max_fixed = size: {
+    var size: usize = 0;
+    for (builtin.signatures) |s| size = @max(size, s.args.len);
+    break :size size;
+};
+
+/// An unconstrained argument needs validation but never a conversion buffer.
+fn unaryAny(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    try validation.checkInput(self, args[0]);
+    return invoke(self, id, args, builtin.signature(id).result);
+}
+
+fn general(self: *Machine, id: builtin.Id, args: []const Value) Error!Value {
+    return adapt(self, id, args, .operands);
+}
+
+fn adapt(self: *Machine, id: builtin.Id, args: []const Value, source: enum { operands, validated }) Error!Value {
+    const signature = &builtin.signatures[@backingInt(id)];
+    // A hand-built caller may still need a later operand. Borrow the
+    // original window until a conversion requires a private buffer.
+    var fixed: [max_fixed]Value = undefined;
+    var copy: ?[]Value = null;
+    defer if (copy != null and args.len > fixed.len) self.gpa.free(copy.?);
+    for (args, 0..) |arg, index| {
+        const parameter = signature.parameter(index).?;
+        if (arg == .omitted and parameter.allows_omitted) continue;
+        const mode = try validation.conversion(self, arg, parameter.kind);
+        if (source == .operands) try validation.checkInput(self, arg);
+        if (mode == .tagged) continue;
+        if (copy == null) {
+            copy = if (args.len <= fixed.len) fixed[0..args.len] else try self.gpa.alloc(Value, args.len);
+            @memcpy(copy.?, args);
+        }
+        copy.?[index] = try validation.convert(self, arg, mode);
+    }
+    return invoke(self, id, copy orelse args, signature.result);
+}
+
+fn invoke(self: *Machine, id: builtin.Id, args: []const Value, expected: types.Type) Error!Value {
+    const core = try coreBuiltin(self, id, args);
+    const value = core orelse host: {
+        if (self.host.vtable.callBuiltin == null) return self.fail("builtin '{s}' requires a host", .{builtin.signature(id).name});
+        break :host try failures.nativeValue(self, self.native().callBuiltin(self.arena.allocator(), id, args, self));
+    };
+    if (try validation.exactPrimitive(self, &value, expected, .external)) return value;
+    // Core collection primitives only publish checked VM graphs and
+    // cannot call the host between checking their arguments and returning.
+    if (core != null) {
+        try validation.checkFiniteLeaf(self, value);
+        return validation.coerceValidated(self, value, expected);
+    }
+    try validation.checkFiniteExternal(self, value);
+    const materialized = try templates.materializeValidated(self, value);
+    return validation.coerceValidated(self, materialized, expected);
+}
+
+/// Arguments have passed the adapter. A null result delegates to the host.
+fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?Value {
     switch (id) {
         inline .expr_partition, .expr_solve, .expr_roots => |op| return try @import("partition.zig").analyze(self, op, builtin.arguments(op, args)),
         .seed => {
@@ -56,33 +142,25 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
             if (min > max) return self.fail("math.randint requires min <= max", .{});
             return .{ .int = self.random.random().intRangeAtMost(i64, min, max) };
         },
-        .panic => {
-            const cause = self.fail("panic", .{});
-            if (cause == error.OutOfMemory) return error.OutOfMemory;
-            self.failure.?.native_message = try self.arena.allocator().dupe(u8, builtin.arguments(.panic, args).message.string);
-            return cause;
-        },
+        .panic => return failures.report(self, builtin.arguments(.panic, args).message.string, "panic", .{}),
         .len => switch (builtin.arguments(.len, args).value) {
             .string => |text| return .{ .int = @intCast(std.unicode.utf8CountCodepoints(text) catch return self.fail("len requires valid UTF-8", .{})) },
-            .list => |list| return .{ .int = @intCast(list.len()) },
+            .list => |list| return .{ .int = try lists.lengthAsInt(self, list) },
             .dict => |dict| return .{ .int = @intCast(dict.entries.count()) },
             else => {},
         },
         .dict_contains => {
             const arg = builtin.arguments(.dict_contains, args);
-            if (arg.dictionary != .dict or arg.key != .string) return self.fail("dict_contains requires dictionary and string", .{});
             return .{ .boolean = arg.dictionary.dict.entries.contains(arg.key.string) };
         },
         .dict_remove => {
             const arg = builtin.arguments(.dict_remove, args);
-            if (arg.dictionary != .dict or arg.key != .string) return self.fail("dict_remove requires dictionary and string", .{});
             const dict = arg.dictionary.dict;
-            if (dict.owner != self.identity) return self.fail("cannot modify a borrowed dictionary", .{});
+            if (!self.identity.owns(dict.owner)) return self.fail("cannot modify a borrowed dictionary", .{});
             return .{ .boolean = dict.entries.orderedRemove(arg.key.string) };
         },
         .dict_keys => {
             const dictionary = builtin.arguments(.dict_keys, args).dictionary;
-            if (dictionary != .dict) return self.fail("keys requires dictionary", .{});
             const arena = self.arena.allocator();
             const keys = try arena.dupe([]const u8, dictionary.dict.entries.keys());
             const value = try types.ownedList(arena, .string, keys);
@@ -109,7 +187,7 @@ pub fn coreBuiltin(self: *Machine, id: builtin.Id, args: []const Value) Error!?V
         },
         .copy => {
             const original = builtin.arguments(.copy, args).value;
-            if (original != .object) return try aggregates.copyValue(self, original);
+            if (original != .object) return try aggregates.copyValidated(self, original);
         },
         else => {},
     }
@@ -197,4 +275,28 @@ test "host builtin claims fresh ownerless lists in place and checks leaves inlin
     try std.testing.expect(small_allocs > 0);
     try validation.checkFiniteExternal(&machine, types.listView(&large_buf));
     try std.testing.expectEqual(small_allocs * 2, counter.allocations);
+}
+
+test "dictionary primitives receive only checked dictionaries and string keys" {
+    var dict: types.Dict = .{};
+    defer dict.entries.deinit(std.testing.allocator);
+    try dict.entries.put(std.testing.allocator, "key", .unit);
+    var program = try testProgram(&.{.{ .name = "script", .code = &.{ins(.halt, 0)}, .parameters = &.{}, .result = .unit, .local_types = &.{} }}, &.{}, &.{}, &.{});
+    defer program.deinit();
+    for ([_]builtin.Id{ .dict_keys, .dict_contains, .dict_remove }) |id| {
+        const length: usize = if (id == .dict_keys) 1 else 2;
+        for ([_]Value{ .{ .int = 1 }, .{ .handle = .{ .kind = .dict, .index = 0 } }, .{ .handle = .{ .kind = .any, .index = 1 } } }) |bad| {
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            const args = [_]Value{ bad, .{ .string = "key" } };
+            try std.testing.expectError(error.RuntimeFailed, callBuiltin(&vm, id, args[0..length]));
+        }
+        if (length == 1) continue;
+        for ([_]Value{ .{ .int = 3 }, .{ .handle = .{ .kind = .string, .index = 0 } } }) |bad| {
+            var vm = try Machine.init(std.testing.allocator, &program, .{}, .{});
+            defer vm.deinit();
+            try std.testing.expectError(error.RuntimeFailed, callBuiltin(&vm, id, &.{ .{ .dict = &dict }, bad }));
+        }
+        try std.testing.expect(dict.entries.contains("key"));
+    }
 }

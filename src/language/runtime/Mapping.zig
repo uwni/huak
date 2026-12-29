@@ -6,31 +6,24 @@ const types = @import("../types.zig");
 
 const Mapping = @This();
 
-machine: *Machine,
-function: types.Value,
-context: ?types.Value,
+callback: Machine.Callback,
 
 pub fn point(self: Mapping, input: geometry.Point) !geometry.Point {
     return self.project(.{ .vec2 = types.Vec2.fromPoint(input) });
 }
 
-fn call(self: Mapping, f: types.Value, input: types.Value) !types.Value {
-    const args = [_]types.Value{ input, self.context orelse .unit };
-    return self.machine.invokeFunction(f, args[0..if (self.context != null) @as(usize, 2) else 1]);
-}
-
 fn project(self: Mapping, input: types.Value) !geometry.Point {
-    const result = try self.call(self.function, input);
+    const result = try self.callback.invoke(&.{input});
     if (result != .vec2) return error.PointMappingMustReturnVec2;
     return result.vec2.nativePoint();
 }
 
 pub const Parametric = struct {
     mapping: Mapping,
-    argument: types.Value,
+    argument: Machine.Callback,
 
     pub fn parameter(self: Parametric, input: geometry.Point) !f64 {
-        return @import("conversions.zig").numeric(try self.mapping.call(self.argument, .{ .vec2 = types.Vec2.fromPoint(input) }));
+        return types.asNumber(try self.argument.invoke(&.{.{ .vec2 = types.Vec2.fromPoint(input) }}));
     }
 
     pub fn point(self: Parametric, t: f64) !geometry.Point {

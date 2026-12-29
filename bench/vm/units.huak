@@ -1,0 +1,9 @@
+param n: int = 100000
+span := 0mm
+for i in 1:n do
+    angle := i * 0.5rad
+    edge := 1mm * (angle / 1rad) + 0.1cm
+    area := edge * 2mm
+    span = span + area / 4mm
+end
+result := span

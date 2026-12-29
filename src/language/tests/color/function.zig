@@ -7,13 +7,58 @@ const Field = ColorFunction(2);
 const Machine = @import("../../Machine.zig");
 const Runtime = @import("../../Runtime.zig");
 const Color = @import("drawing").style.Color;
-const conversions = @import("../../runtime/conversions.zig");
 
 const unit: Curve.Domain = .{ .low = 0, .high = 1 };
 const square: Field.Domain = @splat(unit);
 const full: Curve.Box = .{ .lo = 0, .hi = 1 };
 const lower: Curve.Box = .{ .lo = 0.125, .hi = 0.25 };
 const upper: Curve.Box = .{ .lo = 0.5, .hi = 0.75 };
+
+fn checkGuard(_: void, rt: *Runtime, vm: *Machine) !void {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var ip: usize = 0;
+    const field = try Field.bind(arena.allocator(), rt, vm, vm.getGlobal("paint").?.function, square, &ip);
+    try t.expectEqual(Color.black, try field.sample(.{ 0, 1 }));
+    try t.expectError(error.InvalidColor, field.sample(.{ 1, 1 }));
+    try t.expectError(error.InvalidColor, Curve.bind(arena.allocator(), rt, vm, vm.getGlobal("line").?.function, unit, &ip));
+    const curve = try Curve.bind(arena.allocator(), rt, vm, vm.getGlobal("split").?.function, unit, &ip);
+    const branches = curve.source.formula.program.plan.branches;
+    try t.expect(branches.len >= 2);
+    for (branches) |branch| try t.expect(branch.checks != null and branch.checks.?.previous == null);
+
+    const joined = try Field.bind(arena.allocator(), rt, vm, vm.getGlobal("joined").?.function, square, &ip);
+    try t.expectError(error.DivisionByZero, joined.sample(.{ 0, 1 }));
+    try t.expectError(error.DivisionByZero, joined.sample(.{ 0, 0 }));
+    try t.expectError(error.InvalidColor, joined.sample(.{ 1, 1 }));
+    try t.expectEqual(Color.black, try joined.sample(.{ 1, 0 }));
+    // The outer argument precedes the test and is not replayed after the join.
+    const ops = joined.source.program.plan.operations;
+    try t.expectEqual(3, ops.len);
+    try t.expect(ops[0].kind.eager == .scalar and ops[1].kind == .relation and ops[2].kind.eager == .ink);
+}
+
+test "symbolic pack observes colors only on the active branch" {
+    const script =
+        \\expand_block shade(cs:color...)->color; ...; end
+        \\fn paint_at(x:float,y:float)->color
+        \\    if x==0 then return color.rgb(0,0,0) end
+        \\    shade(color.rgb(y,0,0),color.rgb(2*y,0,0)) do color.rgb(0,0,0) end
+        \\end
+        \\paint:=paint_at
+        \\line:=paint_at.with(1)
+        \\fn curve(t:float)->color
+        \\    shade(color.rgb(t*t,0,0),if t<0.5 then color.rgb(0,0,0) else color.rgb(1,1,1) end) do color.rgb(0,0,0) end
+        \\end
+        \\split:=curve
+        \\expand_block pass(args:float...)->color; ...; end
+        \\fn choose(x:float,y:float)->color
+        \\    pass(1/x, if y>0.5 then block [color.rgb(2*y,0,0)]; 1 end else 1 end) do color.rgb(0,0,0) end
+        \\end
+        \\joined:=choose
+    ;
+    for ([_]bool{ false, true }) |opt| try withVm(script, opt, {}, checkGuard);
+}
 
 fn contains(channels: anytype, color: Color) !void {
     for (channels, color.values()) |*c, v| try t.expect(c.range.lo <= v and v <= c.range.hi);
@@ -25,6 +70,8 @@ const source =
     \\    return color.rgb(a,x,y,alpha)
     \\end
     \\paint:=surface.with(0.125,alpha:0.5)
+    \\fn bindSurface(a:float) -> function; return surface.with(a,alpha:0.5); end
+    \\binder:=bindSurface
     \\slice:=paint.with(0.5)
     \\fn safe(x:float,y:float)->color
     \\    unused:=x<y
@@ -64,6 +111,9 @@ fn checkSurface(_: void, rt: *Runtime, vm: *Machine) !void {
     try t.expectError(error.Unsupported, Field.bind(a, rt, vm, slice, square, &ip));
     try t.expectError(error.Unsupported, Curve.bind(a, rt, vm, paint.function, unit, &ip));
     const field = try Field.bind(a, rt, vm, paint.function, square, &ip);
+    const captured = try vm.invokeFunction(vm.getGlobal("binder").?, &.{.{ .quantity = .{ .value = 0.125 } }});
+    const same = try Field.bind(a, rt, vm, captured.function, square, &ip);
+    try t.expectEqual(try field.sample(.{ 0.25, 0.5 }), try same.sample(.{ 0.25, 0.5 }));
     const curve = try Curve.bind(a, rt, vm, slice, unit, &ip);
     try t.expectError(error.Subdivide, field.bounds(.{ full, full }));
     // x < y is false throughout the first rectangle, including the
@@ -85,7 +135,7 @@ fn checkSurface(_: void, rt: *Runtime, vm: *Machine) !void {
         const x = @as(f64, @floatFromInt(i)) / 16;
         for (0..17) |j| {
             const y = @as(f64, @floatFromInt(j)) / 16;
-            const expected = try conversions.color(rt, try vm.invokeFunction(paint, &.{ .{ .number = x }, .{ .number = y } }));
+            const expected = try rt.color(try vm.invokeFunction(paint, &.{ .{ .number = x }, .{ .number = y } }));
             try t.expectEqual(expected, try field.sample(.{ x, y }));
             if (x == 0.5) {
                 try t.expectEqual(expected, try curve.sample(y));

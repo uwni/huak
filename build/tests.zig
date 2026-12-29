@@ -14,7 +14,7 @@ const editor_grammar = executables.editor_grammar;
 const editor_configuration = executables.editor_configuration;
 const program = executables.program;
 
-pub const Suite = enum { language, animation, cli, native_binding, typst, language_native, math, language_aggregates, output_batch, workers, typst_parallel, units, standard_library, drawing, pen_envelope, region_render, outlines, animation_native, abi, rust_targets, cli_options, region_benchmark, metapost_benchmark, stdlib_catalog, region, region_operations, geometry, concurrency, backend, tools, hygiene, space_cpp, space, playground, vscode };
+pub const Suite = enum { language, animation, cli, native_binding, typst, language_native, math, language_aggregates, output_batch, workers, typst_parallel, units, standard_library, drawing, pen_envelope, region_render, outlines, animation_native, abi, rust_targets, cli_options, disassemble, region_benchmark, metapost_benchmark, vm_dispatch, stdlib_catalog, region, region_operations, geometry, concurrency, backend, tools, hygiene, space_cpp, space, playground, vscode };
 
 pub fn wantsOptIn(selected: ?[]const Suite, suite: Suite) bool {
     const list = selected orelse return false;
@@ -51,6 +51,7 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
     const cli_options_mod = module(b, config.target, config.optimize, "cli/options.zig", &.{ modules.clap, huak });
     const suites = [_]struct { source: []const u8, id: Suite, imports: []const Import, native: bool = true, group: ?Suite = null }{
         .{ .source = "tests/cli.zig", .id = .cli, .imports = &.{ native, .{ .name = "test_options", .module = cli_options.createModule() }, modules.xml, modules.tooling }, .group = .language },
+        .{ .source = "cli/disassemble.zig", .id = .disassemble, .imports = &.{huak}, .native = false, .group = .cli },
         .{ .source = "tests/native_binding.zig", .id = .native_binding, .imports = &.{ modules.binding, test_options } },
         .{ .source = "tests/typst.zig", .id = .typst, .imports = &.{ native, sample, loader_options } },
         .{ .source = "tests/language.zig", .id = .language_native, .imports = &.{ native, huak, test_options }, .group = .language },
@@ -83,6 +84,11 @@ pub fn addTests(b: *std.Build, config: Configuration, modules: Modules, fixtures
             if (suite.native) config.typst.loadIn(command);
             all_tests.dependOn(&command.step);
         }
+    }
+    if (wants(selected, &.{.vm_dispatch})) {
+        const imports = module_graph.profiledImports(b, config, modules.options);
+        const root = module(b, config.target, config.optimize, "bench/vm_dispatch.zig", &imports);
+        all_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "vm_dispatch", .root_module = root, .use_llvm = config.use_llvm, .filters = filters })).step);
     }
     if (wants(selected, &.{.cli_options})) {
         all_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "cli_options", .root_module = cli_options_mod, .use_llvm = config.use_llvm, .filters = filters })).step);

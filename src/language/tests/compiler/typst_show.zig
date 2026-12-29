@@ -30,6 +30,18 @@ test "typ.show declarations add no runtime work without a typ block" {
     for (future.functions[0].code) |instruction| try std.testing.expect(instruction.op != .load_global and instruction.op != .load_local);
 }
 
+test "forward local shows are checked in the body that declares the module" {
+    inline for (.{
+        "if false then typ.show future.style; future:=",
+        "if false then x:type(block typ.show future.style; 2 end):=1; future:=",
+        "x:type(block typ.show future.style; future:=",
+    }, .{ " end", " end", "; 2 end):=1" }) |prefix, suffix| {
+        try expectTypstFailure(prefix ++ "1" ++ suffix, "typ.show needs a typ.module value; 'future' has type int");
+        var valid = try typstCompile(std.testing.allocator, prefix ++ "typ.module[]" ++ suffix, true);
+        defer valid.deinit();
+    }
+}
+
 test "typ.show paths apply outermost first while typ.module captures reads only" {
     const input =
         \\size:=2pt

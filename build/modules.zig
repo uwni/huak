@@ -43,8 +43,9 @@ pub fn engineModules(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
-    comptime public: bool,
+    comptime kind: enum { public, private, profiled },
 ) EngineModules {
+    const public = kind == .public;
     const loader: Import = .{
         .name = "shared_library",
         .module = b.createModule(.{
@@ -146,6 +147,7 @@ pub fn engineModules(
     });
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", @import("../build.zig.zon").version);
+    build_options.addOption(bool, "profile_vm", kind == .profiled);
     const build_options_import: Import = .{ .name = "build_options", .module = build_options.createModule() };
     engine.module.addImport(build_options_import.name, build_options_import.module);
     return .{
@@ -175,7 +177,7 @@ fn engineModule(
 }
 
 pub fn addModules(b: *std.Build, config: Configuration) Modules {
-    const engine = engineModules(b, config.target, config.optimize, true);
+    const engine = engineModules(b, config.target, config.optimize, .public);
     const clap: Import = .{
         .name = "clap",
         .module = b.dependency("clap", .{
@@ -213,6 +215,13 @@ pub fn addModules(b: *std.Build, config: Configuration) Modules {
         .workers = engine.workers,
         .space_c = engine.space_c,
     };
+}
+
+/// Only the dispatch benchmark and its tests import this engine. Ordinary
+/// benchmarks and installed tools can be built alongside it without probes.
+pub fn profiledImports(b: *std.Build, config: Configuration, options: Import) [3]Import {
+    const traced = engineModules(b, config.target, config.optimize, .profiled);
+    return .{ traced.native, traced.huak, options };
 }
 
 pub fn fixtureModules(b: *std.Build, config: Configuration, modules: Modules) Fixtures {
