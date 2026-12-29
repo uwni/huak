@@ -160,6 +160,11 @@ fn evaluate(self: *Reduction, ins: I) ?Expr {
             const host = self.frame.machine.host;
             const allows = host.vtable.allowsUnaryReduction orelse return null;
             if (!allows(host)) return null;
+            const x = self.nodes[arg.real];
+            if (x == .literal) {
+                const v = op.applyFinite(@bitCast(x.literal)) catch return null;
+                return .{ .real = self.literal(v) orelse return null };
+            }
             return .{ .real = self.intern(.{ .unary = .{ .op = op, .arg = arg.real } }) orelse return null };
         },
         .add, .subtract, .multiply, .divide, .index => {},

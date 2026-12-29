@@ -67,8 +67,10 @@ pub const GlobalAccess = enum {
 
 pub const VTable = struct {
     globals: GlobalAccess = .direct,
-    /// A pure query. When true, successful builtin.unary calls on a
-    /// number can be evaluated by Unary.applyFinite before the last trip.
+    /// A pure query about the current callback and host state. For every
+    /// finite number and builtin.unary operation where applyFinite succeeds,
+    /// true promises the same rounded number, no error and no observable
+    /// effects from omitting the call before the last ordinary trip.
     allowsUnaryReduction: ?*const fn (Host) bool = null,
     /// Arguments are borrowed until the first reentrant call. A host that
     /// invokes a script function must copy the values it still needs first.

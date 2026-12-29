@@ -33,7 +33,7 @@ const Trips = struct {
     }
 };
 
-const Target = enum { pi, fib, poly, mat, mandel };
+const Target = enum { pi, fib, poly, mat, mandel, trig };
 const Goal = struct {
     anchor: []const u8,
     min: u64,
@@ -44,12 +44,14 @@ const Goal = struct {
     }
 };
 
-const goals = std.EnumArray(Target, Goal).init(.{
+const goals = std.EnumArray(Target, ?Goal).init(.{
     .pi = .{ .anchor = "for i in", .min = 8, .max = 12 },
     .fib = .{ .anchor = "for i in", .min = 4, .max = 6 },
     .poly = .{ .anchor = "for i in", .min = 9, .max = 13 },
     .mat = .{ .anchor = "for k in", .min = 9, .max = 14 },
     .mandel = .{ .anchor = "while count", .min = 14, .max = 20 },
+    // The trigonometric sum has a reduction contract but no dispatch cap.
+    .trig = null,
 });
 
 pub const target_count = std.enums.values(Target).len;
@@ -83,7 +85,7 @@ fn edgeStart(entry: *const l.bytecode.Function, pc: usize) usize {
 
 pub fn find(name: []const u8, source: []const u8, entry: *const l.bytecode.Function) !?Loop {
     const target = std.meta.stringToEnum(Target, name) orelse return null;
-    const anchor = goals.get(target).anchor;
+    const anchor = if (target == .trig) "for i in" else goals.get(target).?.anchor;
     const start = std.mem.find(u8, source, anchor) orelse return error.MissingAnchor;
     if (std.mem.find(u8, source[start + anchor.len ..], anchor) != null) return error.AmbiguousAnchor;
     var match: ?Loop = null;
@@ -120,7 +122,7 @@ pub fn visit(self: *Loop, pc: usize, next: ?usize, work: Counts) !void {
     if (pc == self.last) {
         // The last range advance also ran, even when it falls through.
         switch (self.target) {
-            .pi, .poly, .mat => {
+            .pi, .poly, .mat, .trig => {
                 const back = dest == self.first;
                 if ((self.current.absorbed != 0) != back or (self.current.instructions != 0) == back)
                     return error.MissingReductionOrTail;
@@ -144,7 +146,7 @@ pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
     var capped: u64 = 0;
     var escaped: u64 = 0;
     const normal: u64 = switch (self.target) {
-        .pi, .poly => n,
+        .pi, .poly, .trig => n,
         .fib => n * 90,
         .mat => n * n * n,
         .mandel => blk: {
@@ -160,8 +162,9 @@ pub fn verify(self: Loop, n: usize, vm: *const l.Machine) !void {
 }
 
 pub fn passed(self: Loop) bool {
-    const high = goals.get(self.target).max;
-    return self.normal.count != 0 and self.normal.max.dispatches <= high and self.normal.max.instructions <= high;
+    if (self.normal.count == 0) return false;
+    const goal = goals.get(self.target) orelse return true;
+    return self.normal.max.dispatches <= goal.max and self.normal.max.instructions <= goal.max;
 }
 
 pub fn jsonStringify(self: Loop, writer: *std.json.Stringify) !void {
@@ -175,10 +178,24 @@ pub fn jsonStringify(self: Loop, writer: *std.json.Stringify) !void {
         .escaped = self.escaped,
         .capped = self.capped,
         .goal = goal,
-        .dispatches = goal.status(self.normal.max.dispatches),
-        .instructions = goal.status(self.normal.max.instructions),
+        .dispatches = if (goal) |g| g.status(self.normal.max.dispatches) else null,
+        .instructions = if (goal) |g| g.status(self.normal.max.instructions) else null,
         .passed = self.passed(),
     });
+}
+
+test "a trig dispatch exchanged with an absorbed call cannot pass on equal totals" {
+    const dispatched: Counts = .{ .dispatches = 1, .instructions = 1, .vm_steps = 1 };
+    const absorbed: Counts = .{ .absorbed = 1, .vm_steps = 1 };
+    for ([_]bool{ true, false }) |back| {
+        const next: usize = if (back) 1 else 3;
+        const swapped = if (back) dispatched else absorbed;
+        for ([_]Counts{ dispatched, absorbed }) |advance| {
+            var loop: Loop = .{ .target = .trig, .first = 1, .last = 2 };
+            try loop.visit(1, 2, swapped);
+            try std.testing.expectError(error.MissingReductionOrTail, loop.visit(2, next, advance));
+        }
+    }
 }
 
 test "identify the while guard by the branch event after register assignment" {

@@ -90,14 +90,18 @@ test "real reductions respect replacement builtins, budget and domain errors" {
         }
     };
     var library: @import("libtypst").Library = undefined;
-    var runtime = try @import("../Runtime.zig").init(t.allocator, t.allocator, &library, .{});
-    defer runtime.deinit();
-    const host = runtime.host();
-    var plain = host.vtable.*;
-    plain.allowsUnaryReduction = null;
-    var replaced = host.vtable.*;
-    replaced.callBuiltin = Override.call;
-    for ([_][]const u8{ "math.sin(x)*math.cos(x)", "math.sqrt(0.95-x)" }, 0..) |term, i| {
+    for ([_][]const u8{
+        "math.sin(x)*math.cos(x)*math.cos(0.25)",
+        "math.sqrt(0.95-x)",
+        "math.sqrt((x-0.4)*(x-0.6))",
+    }, 0..) |term, i| {
+        var runtime = try @import("../Runtime.zig").init(t.allocator, t.allocator, &library, .{});
+        defer runtime.deinit();
+        const host = runtime.host();
+        var plain = host.vtable.*;
+        plain.allowsUnaryReduction = null;
+        var replaced = host.vtable.*;
+        replaced.callBuiltin = Override.call;
         const text = try t.allocator.print("s:=0.0\nfor j in 1:17 do\n x:=j/17\n s=s+({s})\nend\nresult:=s\n", .{term});
         defer t.allocator.free(text);
         var diagnostic: ?compiler.Diagnostic = null;
@@ -123,6 +127,14 @@ test "real reductions respect replacement builtins, budget and domain errors" {
             }
             try t.expectEqual(b.steps, a.steps);
             try t.expectEqual(b.getGlobal("s").?.number, a.getGlobal("s").?.number);
+        }
+        if (i == 0) {
+            var outputs = try runtime.takeOutputs(&.{});
+            defer outputs.deinit();
+            var closed = try Machine.init(t.allocator, &p, host, .{});
+            defer closed.deinit();
+            try t.expectError(error.RuntimeFailed, closed.execute(&.{}));
+            try t.expectEqual(0.0, closed.getGlobal("s").?.number);
         }
     }
 }
