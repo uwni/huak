@@ -70,6 +70,8 @@ zig build bench -Dbench=vm_dispatch -Doptimize=ReleaseFast -p "$prefix" -- --che
 
 普通模式和 `--check` 都逐轮检查 `pi`、`poly`、`trig` 和 `mat` 的最内层范围循环。推进后跳回循环头的轮次必须有 `absorbed` 事件且没有实际执行指令。推进后退出的末轮必须有实际执行指令且没有 `absorbed` 事件。前三项各有 199999 次回跳和一次退出，矩阵的 4096 个内积各有 63 次回跳和一次退出。同轮混用两种事件，或事件类型与实际出边不符，都会报错。轮数按整个脚本核对。`trig` 的两条内建调用还须各有 199999 次吸收和一次分派。该要求针对这四项固定输入，通用解释器仍允许[归约失败时逐条执行](vm-layout.md)。
 
+`loop.normal`、`loop.escaped` 和 `loop.capped` 分别列出轮数与四项计数的最小值、最大值。`trig` 只核对执行轨迹，未设置指令上限，目标和两种区间标记均为 `null`。其余五项的主分派和执行指令分别按正常轮最大值标记为 `above`、`within` 或 `below`。低于下限也通过。加上 `--check` 时，任一项超过上限会在写完全部结果后报 `InstructionTargetExceeded`。缺失回边、漏记 PC、轮数或结果不符在两种模式下都报错。
+
 ### 首轮验收
 
 下表是 `f1ca3b0` 的执行逻辑在 macOS arm64、Zig 0.17.1 ReleaseFast 下的测量。PC 区间含两端，实际跳过的 PC 不计。五项均未达到原目标。
@@ -83,8 +85,6 @@ zig build bench -Dbench=vm_dispatch -Doptimize=ReleaseFast -p "$prefix" -- --che
 | mandel | 44–81 | 434478 | 30 | 37 | 37 | 14–20 |
 
 `mandel` 正常路径跳过 PC 62。另有 17170 次经 PC 62 逃逸，每次 15 次分派、19 条指令。3566 次在 PC 47 达到上限，每次 3 次分派、4 条指令。退出次数由逐像素核验后的结果独立检查。
-
-`loop.normal`、`loop.escaped` 和 `loop.capped` 分别列出轮数与四项计数的最小值、最大值。`trig` 只核对执行轨迹，未设置指令上限，目标和两种区间标记均为 `null`。其余五项的主分派和执行指令分别按正常轮最大值标记为 `above`、`within` 或 `below`。低于下限也通过。加上 `--check` 时，任一项超过上限会在写完全部结果后报 `InstructionTargetExceeded`。缺失回边、漏记 PC、轮数或结果不符在两种模式下都报错。
 
 ### 本轮验收
 
