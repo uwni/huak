@@ -1,48 +1,71 @@
-// Verify orthogonal projection (vh/hv), anchor-pinned placement, two-point
-// orientation, and upright external labels on Node and Enclosure.
+// Verify orthogonal projections (`|-`, `-|`, `vh`, `hv`), anchor-pinned
+// placement (including `outset`), two-point orientation, upright external
+// labels (cardinal, diagonal, and local-axis `left`/`right`), corner modes,
+// and zero-length (`loop_size: 0pt`) edges.
 import assertions.assert
+import geometry.{arclength, circle, point_at}
 import math.{abs, norm}
 import object.bounds
+import transform.rotate
 import "../../nodegraph.huak" as ng
-import "../../nodegraph.huak".{Anchor, Enclosure, Node, Scene, absolute, between, hv, ortho, port, shift, vh}
+import "../../nodegraph.huak".{Anchor, Scene, absolute, between, grid, hv, vh}
 
 fn near(a:vec2, b:vec2) -> bool
     norm(a-b) < 0.05pt
 end
 
-// 1. Orthogonal projection coordinates (`vh`, `hv`, `ortho`) and shift mixfix.
+// 1. Orthogonal projection coordinates (`|-`, `-|`, `vh`, `hv`), shift mixfix,
+//    `corner "|-"`, `turned`, `on`, and ortho non-snapping.
 d := Scene()
 vh_name := ""
 hv_name := ""
 up_name := ""
+elbow_name := ""
+ortho_edge_name := ""
+turned_name := ""
 ng.drawing d do
-    a := +node typ[A] at absolute((10pt, 20pt))
-    b := +node typ[B] at absolute((80pt, 90pt))
-    p_vh := +junction at a vh b
-    p_hv := +junction at a hv b
+    a := +Node(typ[A], absolute((10pt, 20pt)), width: 12pt, height: 12pt)
+    b := +Node(typ[B], absolute((80pt, 90pt)), width: 12pt, height: 12pt)
+    p_vh := +junction at a |- b
+    p_hv := +junction at a -| b
     p_up := +junction at a up 15pt right 25pt
-    +edge from a to p_vh marked []
-    +edge from p_vh to b marked []
+    e_elbow := +edge from a to b corner "|-" marked []
+    // Ortho endpoint `(a.x, a.y)` must keep its exact position without snapping to `a`'s outline.
+    e_ortho := +edge from (a |- a) to b marked []
+    t_box := +node typ[] at absolute((200pt, 0pt)) turned 90deg labeled typ[T] on "north"
     vh_name = p_vh.name
     hv_name = p_hv.name
     up_name = p_up.name
+    elbow_name = e_elbow.name
+    ortho_edge_name = e_ortho.name
+    turned_name = t_box.name
 end
 assert(near(ng.anchor(d, vh_name), (10pt, 90pt)))
 assert(near(ng.anchor(d, hv_name), (80pt, 20pt)))
 assert(near(ng.anchor(d, up_name), (35pt, 35pt)))
+elbow := ng.route(d, elbow_name)
+assert(len(elbow) == 2)
+assert(near(point_at(elbow, 1), (10pt, 90pt)))
+ortho_curve := ng.route(d, ortho_edge_name)
+assert(near(point_at(ortho_curve, 0), (10pt, 20pt)))
+assert(near(ng.anchor(d, turned_name), (200pt, 0pt)))
 
 g := ng.geometry([
     ng.Node(typ[A], absolute((10pt, 20pt)), name: "a"),
     ng.Node(typ[B], absolute((80pt, 90pt)), name: "b"),
     ng.junction(vh(ng.named("a"), ng.named("b")), name: "p_vh"),
     ng.junction(hv(ng.named("a"), ng.named("b")), name: "p_hv"),
-    ng.junction(ortho(ng.named("a"), ng.named("b")), name: "p_ortho"),
+    ng.Edge(absolute((0pt, 0pt)), absolute((40pt, 30pt)), name: "c_pipe", corner: "|-", snap: false, marks: []),
+    ng.Edge(absolute((0pt, 0pt)), absolute((40pt, 30pt)), name: "c_dash", corner: "-|", snap: false, marks: []),
+    ng.Edge(absolute((5pt, 5pt)), absolute((5pt, 5pt)), name: "zero_edge", loop_size: 0pt, snap: false, marks: []),
 ])
 assert(near(ng.anchor(g, "p_vh"), (10pt, 90pt)))
 assert(near(ng.anchor(g, "p_hv"), (80pt, 20pt)))
-assert(near(ng.anchor(g, "p_ortho"), (10pt, 90pt)))
+assert(near(point_at(ng.route(g, "c_pipe"), 1), (0pt, 30pt)))
+assert(near(point_at(ng.route(g, "c_dash"), 1), (40pt, 0pt)))
+assert(arclength(ng.route(g, "zero_edge")) == 0pt)
 
-// 2. Anchor-pinned placement: named anchor, mirrored named anchor, compass anchor.
+// 2. Anchor-pinned placement: named anchor, mirrored named anchor, compass anchor with outset.
 pin_node := ng.Node(
     typ[],
     absolute((50pt, 60pt)),
@@ -64,16 +87,16 @@ mirrored_pin := ng.mirrored(
     ),
     "x",
 )
-west_box := ng.Node(typ[], absolute((100pt, 0pt)), name: "wbox", width: 30pt, height: 10pt, anchor: "west")
+west_box := ng.Node(typ[], absolute((100pt, 0pt)), name: "wbox", width: 30pt, height: 10pt, outset: 5pt, anchor: "west")
 g2 := ng.geometry([pin_node, mirrored_pin, west_box])
 assert(near(ng.anchor(g2, "p1", "E"), (50pt, 60pt)))
 assert(near(ng.anchor(g2, "p1", "center"), (40pt, 70pt)))
 assert(near(ng.anchor(g2, "p2", "E"), (50pt, 60pt)))
 assert(near(ng.anchor(g2, "p2", "center"), (60pt, 70pt)))
 assert(near(ng.anchor(g2, "wbox", "west"), (100pt, 0pt)))
-assert(near(ng.anchor(g2, "wbox", "center"), (115pt, 0pt)))
+assert(near(ng.anchor(g2, "wbox", "center"), (120pt, 0pt)))
 
-// 3. Two-point orientation (`orient: [a, b]`) on vertical and diagonal pairs.
+// 3. Two-point orientation (`orient: [a, b]`) on vertical, diagonal, grid, and pre-rotated nodes.
 g3 := ng.geometry([
     ng.junction(absolute((0pt, 100pt)), name: "top"),
     ng.junction(absolute((0pt, 0pt)), name: "bot"),
@@ -100,17 +123,69 @@ g3 := ng.geometry([
         anchors: [Anchor("A", (-10pt, 0pt), port: true), Anchor("B", (10pt, 0pt), port: true)],
         orient: [ng.named("d0"), ng.named("d1")],
     ),
+    // Pre-rotated (base_rotation = 90deg) node oriented horizontally along +x:
+    // its `"left"` label must sit ABOVE the path (+y), not along the lead axis.
+    ng.Node(
+        typ[],
+        absolute((200pt, 0pt)),
+        name: "pre_rot",
+        width: 12pt,
+        height: 24pt,
+        transform: rotate(90deg),
+        orient: [absolute((160pt, 0pt)), absolute((240pt, 0pt))],
+        label: typ[5V],
+        label_side: "left",
+        label_sep: 4pt,
+    ),
+    // Diagonal external label `"nw"` sits strictly outside the node outline.
+    ng.Node(
+        typ[],
+        absolute((0pt, -80pt)),
+        name: "nw_node",
+        width: 20pt,
+        height: 20pt,
+        label: typ[Q1],
+        label_side: "nw",
+        label_sep: 4pt,
+    ),
+    // Grid endpoints inside `orient`.
+    ng.Node(
+        typ[],
+        between(grid(0, 0), grid(2, 0)),
+        name: "grid_orient",
+        width: 20pt,
+        height: 8pt,
+        anchors: [Anchor("A", (-10pt, 0pt), port: true), Anchor("B", (10pt, 0pt), port: true)],
+        orient: [grid(0, 0), grid(2, 0)],
+    ),
     ng.Enclosure([ng.named("vert")], typ[], name: "enc", inset: 4pt),
+    ng.Enclosure([ng.named("pre_rot")], typ[], name: "enc_rot", inset: 0pt),
+    ng.Enclosure([ng.named("nw_node")], typ[], name: "enc_nw", inset: 0pt),
 ])
 assert(near(ng.anchor(g3, "vert", "A"), (0pt, 60pt)))
 assert(near(ng.anchor(g3, "vert", "B"), (0pt, 40pt)))
-// Diagonal 45 deg: A is down-left of midpoint (70, 70), B is up-right.
 da := ng.anchor(g3, "diag", "A")
 db := ng.anchor(g3, "diag", "B")
 assert(abs((db.x-da.x)-(db.y-da.y)) < 0.05pt)
 assert(abs(norm(db-da)-20pt) < 0.05pt)
 // Enclosure expands to include `vert`'s upright external label on the east side.
-enc_east := ng.anchor(g3, "enc", "east")
-assert(enc_east.x > 16pt)
+assert(ng.anchor(g3, "enc", "east").x > 16pt)
+// `pre_rot` label sits north (+y > 6pt + 4pt), while its horizontal bounds stay on the body [-12, +12].
+assert(ng.anchor(g3, "enc_rot", "north").y > 10pt)
+assert(abs(ng.anchor(g3, "enc_rot", "west").x-(200pt-12pt)) < 0.1pt)
+// `nw_node` label lies strictly north-west of the 20x20 box centered at (0, -80).
+assert(ng.anchor(g3, "enc_nw", "west").x < -12pt)
+assert(ng.anchor(g3, "enc_nw", "north").y > -68pt)
+// `grid_orient` points rightward along +x.
+assert(ng.anchor(g3, "grid_orient", "B").x > ng.anchor(g3, "grid_orient", "A").x)
+assert(abs(ng.anchor(g3, "grid_orient", "B").y-ng.anchor(g3, "grid_orient", "A").y) < 0.05pt)
+
+// Render zero-length unmarked edge via `diagram` and verify it emits no geometry.
+zero_pic := ng.diagram([ng.Edge(absolute((0pt, 0pt)), absolute((0pt, 0pt)), loop_size: 0pt, snap: false, marks: [])])
+assert(len(bounds(zero_pic)) == 0)
+
+// Explicit `curve` with coincident endpoints and `loop_size: 0pt` must use `curve` without panicking.
+explicit_loop := ng.geometry([ng.Edge(absolute((0pt, 0pt)), absolute((0pt, 0pt)), name: "loop_c", loop_size: 0pt, snap: false, marks: [], curve: circle((10pt, 0pt), 10pt))])
+assert(arclength(ng.route(explicit_loop, "loop_c")) > 60pt)
 
 print("ortho_anchor checks passed")

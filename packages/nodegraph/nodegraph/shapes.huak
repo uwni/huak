@@ -307,6 +307,15 @@ export fn compass_vector(side:string) -> vec2?
     else none end
 end
 
+export fn label_compass(side:string) -> vec2?
+    if side == "n" or side == "above" or side == "up" then return (0, 1)
+    elseif side == "s" or side == "below" or side == "down" then return (0, -1)
+    elseif side == "e" then return (1, 0)
+    elseif side == "w" then return (-1, 0)
+    end
+    compass_vector(side)
+end
+
 export fn compass_direction(side:string, kind:string = "node") -> vec2
     direction := compass_vector(side)
     if direction != none then return direction end

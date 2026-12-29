@@ -1,8 +1,10 @@
-// Verify CircuiTikZ-style schematic DSL: bipole auto-orientation, centered IEC
-// S00016/S00017 pole marks, pin-anchored mirrored devices, orthogonal coordinates,
-// and stage enclosures.
+// Verify CircuiTikZ-style schematic DSL: all 13 bipole shorthands, bipole
+// auto-orientation and `V`/`I` perpendicular labels, centered IEC S00016/S00017
+// pole marks, zero-length bipole leads, `pos`/`called`, pin-anchored mirrored
+// devices, orthogonal coordinates, `corner "|-"`, and stage enclosures.
 import assertions.assert
 import color.rgb
+import geometry.point_at
 import math.{abs, norm}
 import object.bounds
 import "@uwni/nodegraph" as ng
@@ -22,16 +24,18 @@ r1_name := ""
 c1_name := ""
 diag_name := ""
 box_name := ""
+elbow_name := ""
 
 c.schematic(d, style: ink) do
     q1 := +npn(origin) labeled typ[$Q_1$] on "nw"
     q3 := +pnp(q1.port("E") down 2*m) anchored "E" mirrored "x" labeled typ[$Q_3$] on "ne"
     vee := q3.port("C") down 12*m
-    r1 := +R from q3.port("C") to q3.port("C") vh vee labeled typ[1 kΩ] on "right" poles "-*"
+    r1 := +R from q3.port("C") to q3.port("C") |- vee labeled typ[1 kΩ] on "right" poles "-*"
     c1 := +C from q1.port("C") to (q1.port("C") right 10*m) labeled typ[30 pF] poles "*-o"
     diag := +R from (origin right 20*m) to (origin right 30*m up 10*m) labeled typ[$R_d$]
     +wire from q1.port("E") to q3.port("E")
     +wire from q1.port("B") to (q1.port("B") left 4*m) poles "-o"
+    elbow := +wire from (origin down 20*m) to (origin right 8*m down 26*m) corner "|-"
     box := +Enclosure([q1, q3, r1], typ[], fill: rgb(0.92, 0.96, 0.99), stroke: rgb(0.3, 0.5, 0.7), thickness: 0.45pt, cap: "round", join: "round", layer: -1) labeled typ[Stage] on "south"
     q1_name = q1.name
     q3_name = q3.name
@@ -39,13 +43,13 @@ c.schematic(d, style: ink) do
     c1_name = c1.name
     diag_name = diag.name
     box_name = box.name
+    elbow_name = elbow.name
 end
 
 // Q1.E and Q3.E align vertically on the exact same x column.
 p_q1_e := ng.anchor(d, q1_name, "E")
 p_q3_e := ng.anchor(d, q3_name, "E")
-assert(abs(p_q1_e.x-p_q3_e.x) < 0.05pt)
-assert(abs((p_q1_e.y-p_q3_e.y)-2*m) < 0.05pt)
+assert(near(p_q1_e-p_q3_e, (0pt, 2*m)))
 
 // Vertical resistor R1 oriented downward: A above B on Q3.C column.
 p_r1_a := ng.anchor(d, r1_name, "A")
@@ -66,19 +70,109 @@ p_da := ng.anchor(d, diag_name, "A")
 p_db := ng.anchor(d, diag_name, "B")
 assert(abs((p_db.x-p_da.x)-(p_db.y-p_da.y)) < 0.05pt)
 
+// Corner routing `"|-"` bends vertically first.
+elbow_route := ng.route(d, elbow_name)
+assert(len(elbow_route) == 2)
+assert(near(point_at(elbow_route, 1), (0pt, -26*m)))
+
 // Enclosure frames Q1, Q3, R1 and R1's west-side label.
 box_w := ng.anchor(d, box_name, "west")
 assert(box_w.x < p_r1_a.x-2*m)
 
+// All 13 bipole shorthands, `pos`, `called`, and `V`/`I` port & perpendicular label geometry.
+all_scene := ng.Scene()
+v_enc_name := ""
+i_enc_name := ""
+c.schematic(all_scene, style: ink) do
+    a := origin
+    b := origin right 10*m
+    +R from a to b called "r_named" pos 0.3
+    +C from (a down 6*m) to (b down 6*m)
+    +Cp from (a down 12*m) to (b down 12*m) called "cp_named"
+    +L from (a down 18*m) to (b down 18*m)
+    +D from (a down 24*m) to (b down 24*m) called "d_named"
+    +Z from (a down 30*m) to (b down 30*m)
+    +LED from (a down 36*m) to (b down 36*m)
+    v_h := +V from (a down 44*m) to (b down 44*m) called "v_src" labeled typ[5V]
+    i_h := +I from (a down 52*m) to (b down 52*m) called "i_src" labeled typ[1mA]
+    +Bat from (a down 60*m) to (b down 60*m)
+    +Fuse from (a down 68*m) to (b down 68*m)
+    +Lamp from (a down 76*m) to (b down 76*m)
+    +Sw from (a down 84*m) to (b down 84*m)
+    ve := +Enclosure([v_h], typ[], inset: 0pt)
+    ie := +Enclosure([i_h], typ[], inset: 0pt)
+    v_enc_name = ve.name
+    i_enc_name = ie.name
+end
+assert(near(ng.anchor(all_scene, "r_named", "center"), (3*m, 0pt)))
+assert(ng.anchor(all_scene, "cp_named", "+").x < ng.anchor(all_scene, "cp_named", "-").x)
+assert(ng.anchor(all_scene, "d_named", "A").x < ng.anchor(all_scene, "d_named", "K").x)
+// `V from a to b`: `+` faces `a` (left), `-` faces `b` (right); `"left"` label sits centered ABOVE circle (+y), not on leads.
+assert(ng.anchor(all_scene, "v_src", "+").x < ng.anchor(all_scene, "v_src", "-").x)
+assert(ng.anchor(all_scene, v_enc_name, "north").y > -44*m+1.5*m)
+assert(abs(ng.anchor(all_scene, v_enc_name, "center").x-5*m) < 0.2pt)
+assert(abs(ng.anchor(all_scene, v_enc_name, "south").y-(-44*m-m)) < 0.2pt)
+// `I from a to b`: `in` faces `a` (left), `out` faces `b` (right); `"left"` label sits centered ABOVE circle (+y), not on leads.
+assert(ng.anchor(all_scene, "i_src", "in").x < ng.anchor(all_scene, "i_src", "out").x)
+assert(ng.anchor(all_scene, i_enc_name, "north").y > -52*m+1.5*m)
+assert(abs(ng.anchor(all_scene, i_enc_name, "center").x-5*m) < 0.2pt)
+assert(abs(ng.anchor(all_scene, i_enc_name, "south").y-(-52*m-m)) < 0.2pt)
+
+// Zero-length bipole leads (span == resistor native 4M port distance) must not produce 24pt self-loops,
+// and IEC S00016 pole dots (`*`) still paint centered at both endpoints.
+tight_scene := ng.Scene()
+c.schematic(tight_scene, style: ink) do
+    +R from origin to (origin right 4*m) poles "*-*"
+end
+tb := bounds(tight_scene.picture)
+assert(abs((tb[1].x-tb[0].x)-(4*m+m/2)) < 0.2pt)
+assert((tb[1].y-tb[0].y) < 2*m)
+
+// Generic `bipole _ from _ to _`, `enclose ... containing ...`, and `poles` replacement / style override.
+extra_scene := ng.Scene()
+c.schematic(extra_scene, style: ink) do
+    g_res := +bipole c.resistor from origin to (origin right 10*m) called "gen_r"
+    +enclose [g_res] containing typ[Box] called "gen_enc"
+end
+assert(near(ng.anchor(extra_scene, "gen_r", "center"), (5*m, 0pt)))
+assert(ng.anchor(extra_scene, "gen_enc", "east").x > 7*m)
+// Custom `style:` passed to `c.poles` or a custom-styled `Bipole` combined with `_ poles _`
+// inside `c.schematic` keeps its own style (dot diameter 2*(m/2) = m, total span 4*m + m = 5*m).
+big_style := c.Style(stroke: ink.stroke, unit_length: 2*ink.unit_length)
+big_pole_scene := ng.Scene()
+c.schematic(big_pole_scene, style: ink) do
+    +c.poles(c.bipole(c.resistor, origin, origin right 4*m, style: ink), "*-*", style: big_style)
+end
+bb := bounds(big_pole_scene.picture)
+assert(abs((bb[1].x-bb[0].x)-5*m) < 0.2pt)
+custom_bipole_scene := ng.Scene()
+c.schematic(custom_bipole_scene, style: ink) do
+    +c.bipole(c.resistor, origin, origin right 8*m, style: big_style) poles "*-*"
+end
+cb := bounds(custom_bipole_scene.picture)
+// `big_style` resistor span is 8*m and its S00016 pole diameter is m -> total span 9*m.
+assert(abs((cb[1].x-cb[0].x)-9*m) < 0.2pt)
+// Replacing pole marks on an Edge must not accumulate duplicate marks, and preserves default head on ng.Edge.
+e_twice := c.poles(c.poles(c.wire(ng.grid(0, 0), ng.grid(1, 0)), "*-*"), "-o")
+assert(len(e_twice.marks) == 1 and e_twice.marks[0].kind == "pole_open")
+e_head := c.poles(ng.Edge(ng.grid(0, 0), ng.grid(1, 0)), "*-")
+assert(len(e_head.marks) == 2 and e_head.marks[0].kind == "head" and e_head.marks[1].kind == "pole_dot")
+
 // Pole dots (`*`) are centered on endpoints with IEC S00016 diameter M/2 (radius M/4),
-// not shifted backward onto the wire shaft.
+// and open poles (`o`) match IEC S00017 (`c.terminal`) centerline diameter M/2 (outer M/2 + thickness).
 pole_scene := ng.Scene()
 c.schematic(pole_scene, style: ink) do
     +wire from origin to (origin right 8*m) poles "*-*"
 end
 pb := bounds(pole_scene.picture)
-// Centered M/2 dots extend by radius M/4 past both x = 0 and x = 8*m (total span 8*m + m/2).
 assert(abs((pb[1].x-pb[0].x)-(8*m+m/2)) < 0.15pt)
 assert(abs((pb[1].y-pb[0].y)-m/2) < 0.15pt)
+open_pole_scene := ng.Scene()
+c.schematic(open_pole_scene, style: ink) do
+    +wire from origin to (origin right 8*m) poles "o-o"
+end
+ob := bounds(open_pole_scene.picture)
+assert(abs((ob[1].x-ob[0].x)-(8*m+m/2+ink.thickness)) < 0.15pt)
+assert(abs((ob[1].y-ob[0].y)-(m/2+ink.thickness)) < 0.15pt)
 
 print("schematic checks passed")

@@ -35,20 +35,27 @@ fn snap_time(curve:path, outline:path, from_start:bool) -> float
     selected
 end
 
+fn is_exact_endpoint(coordinate:any, objects:layout.Geometry) -> bool
+    if coordinate.kind == "relative" or coordinate.kind == "ortho" then return true end
+    if coordinate.kind == "named" then
+        target := layout.find(objects, coordinate.name)
+        return target.kind == "edge" or coordinate.anchor != "center" or not target.source.snap
+    end
+    if coordinate.kind == "part" then return not layout.find(objects, coordinate.name).source.snap end
+    false
+end
+
 fn snapped(curve:path, coordinate:any, objects:layout.Geometry, from_start:bool) -> Snap
     endpoint:float := 0
     if not from_start then endpoint = float(len(curve)) end
+    if is_exact_endpoint(coordinate, objects) then return Snap(endpoint) end
     if coordinate.kind == "named" then
         target := layout.find(objects, coordinate.name)
-        if target.kind == "edge" or coordinate.anchor != "center" or not target.source.snap then return Snap(endpoint) end
         return Snap(snap_time(curve, target.snapping, from_start), target:)
     end
     if coordinate.kind == "part" then
-        if not layout.find(objects, coordinate.name).source.snap then return Snap(endpoint) end
         return Snap(snap_time(curve, layout.part_snapping(objects, coordinate.name, coordinate.label), from_start))
     end
-    // Relative and orthogonal endpoints keep their exact positions even near other nodes.
-    if coordinate.kind == "relative" or coordinate.kind == "ortho" then return Snap(endpoint) end
     // Grid, between and absolute endpoints snap to nearby nodes. Highest
     // numeric snap priority wins; snap: false disables a node.
     selected := Snap(endpoint)
@@ -111,8 +118,7 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
     last = defocused(last, item.last, objects, start_center)
     points := [first]
     points += [layout.resolve(v, objects, cells, axes) for v in item.via]
-    corner:string := item.corner
-    assert(corner == "none" or corner == "horizontal" or corner == "vertical", "corner must be none, horizontal or vertical")
+    corner := model.normalize_corner(item.corner)
     if corner == "horizontal" then points += (last.x, first.y) end
     if corner == "vertical" then points += (first.x, last.y) end
     points += last
@@ -124,7 +130,18 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
     assert(routing == "line" or routing == "poly" or routing == "arc" or routing == "smooth", "unknown edge routing: " + routing)
     curve := path(first, last)
     bend:angle := item.bend
-    if len(clean) == 1 then
+    explicit := item.curve
+    if explicit != none then
+        curve = explicit
+    elseif len(clean) == 1 then
+        assert(item.loop_size >= 0pt, "edge loop_size must be nonnegative")
+        if item.loop_size == 0pt then
+            assert(not item.snap or (is_exact_endpoint(item.first, objects) and is_exact_endpoint(item.last, objects)), "zero-length edge requires exact endpoints or snap: false")
+            assert(item.shift == 0pt, "zero-length edge cannot be shifted")
+            dodge:list := item.dodge
+            assert(len(dodge) == 2 and dodge[0] == 0pt and dodge[1] == 0pt, "dodge leaves no visible connector")
+            return ResolvedEdge(name: item.name, first: item.first, last: item.last, source: item, curve: path(first, first), source_index:)
+        end
         loop_dir:angle := item.loop_angle
         radius:length := item.loop_size
         curve = curves.arc(first+(cos(loop_dir), sin(loop_dir))*radius, radius, loop_dir+180deg, 360deg)
@@ -135,7 +152,6 @@ fn route(item:model.Edge, source_index:int, objects:layout.Geometry) -> Resolved
     else
         curve = curves.rounded_route(clean, item.corner_radius)
     end
-    curve = item.curve ?? curve
     curve = curves.parallel_route(curve, item.shift)
     start_target:layout.ResolvedNode? := none
     end_target:layout.ResolvedNode? := none

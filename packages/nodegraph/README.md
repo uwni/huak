@@ -36,9 +36,18 @@ The canvas covers every drawn object; the `margin` option (default `0pt`)
 adds whitespace on every side. A `floating` node takes no grid cell, but a
 visible one is still drawn in full and sizes the canvas. Hidden objects keep
 their layout box; hidden floating items and the debug overlay never size the
-canvas. Grid,
-`between` and absolute edge endpoints snap to the outline of the node they
-reach; `relative` endpoints and ports are exact anchors.
+canvas. Grid, `between` and absolute edge endpoints snap to the outline of the node they
+reach; `relative`, orthogonal projection (`|-`, `-|`, `vh`, `hv`), and port
+endpoints keep their exact positions.
+
+Inside `drawing`, directional shifts (`p up d`, `down`, `left`, `right`) and
+orthogonal projections (`a |- b` for `(a.x, b.y)`, `a -| b` for `(b.x, a.y)`)
+compose deferred coordinates. `Node` supports anchor-pinned placement
+(`anchor:` / `anchored`), two-point orientation (`orient: [from, to]`), and
+upright external labels (`label`, `label_side`, `label_sep`, `label_offset`,
+also available on `Enclosure`). `Edge.corner` (and `corner` mixfix) accepts
+`"|-"`, `"-|"`, `"vertical"`, `"horizontal"`, or `"none"`; `turned` and
+`mirrored` rotate or reflect a node or enclosure.
 
 ### Named anchors and ports
 

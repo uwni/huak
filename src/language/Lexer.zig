@@ -31,6 +31,10 @@ pub const Kind = enum {
     percent,
     caret,
     ampersand,
+    pipe,
+    at,
+    dollar,
+    backslash,
     assign,
     declare,
     arrow,
@@ -87,7 +91,15 @@ pub const keywords = std.StaticStringMap(Kind).initComptime(.{
 
 pub fn isOperator(kind: Kind) bool {
     return switch (kind) {
-        .plus, .minus, .star, .slash, .percent, .caret, .ampersand, .arrow, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .coalesce, .straight_join, .smooth_join => true,
+        .plus, .minus, .star, .slash, .percent, .caret, .ampersand, .pipe, .at, .dollar, .backslash, .arrow, .equal, .not_equal, .less, .less_equal, .greater, .greater_equal, .coalesce, .straight_join, .smooth_join => true,
+        else => false,
+    };
+}
+
+/// Whether `byte` can begin a token for which `isOperator` is true.
+pub fn isOperatorStart(byte: u8) bool {
+    return switch (byte) {
+        '+', '-', '*', '/', '%', '^', '&', '|', '@', '$', '\\', '=', '!', '<', '>', '?', '~' => true,
         else => false,
     };
 }
@@ -169,6 +181,10 @@ pub fn next(self: *Lexer) error{LanguageError}!Token {
             '+' => return self.token(if (self.take('=')) .plus_assign else .plus, start),
             '-' => return self.token(if (self.take('>')) .arrow else if (self.take('-')) .straight_join else .minus, start),
             '&' => return self.token(.ampersand, start),
+            '|' => return self.token(.pipe, start),
+            '@' => return self.token(.at, start),
+            '$' => return self.token(.dollar, start),
+            '\\' => return self.token(.backslash, start),
             '*' => return self.token(.star, start),
             '%' => return self.token(.percent, start),
             '^' => return self.token(.caret, start),
@@ -382,4 +398,36 @@ test "typ members are found by lookahead without consuming tokens" {
     for (0..2) |_| _ = try scanner.next();
     try std.testing.expectEqual(Kind.kw_typ, (try scanner.next()).kind);
     try std.testing.expect(!scanner.startsMember("module") and scanner.startsBlock('['));
+}
+
+test "atomic symbol operator tokens lex individually without gluing neighbors" {
+    var diagnostic: ?source_info.Diagnostic = null;
+    var lexer: Lexer = .{ .source = "a|-b a-|b a@b a$b a\\b", .diagnostic = &diagnostic };
+    const expected = [_]Kind{
+        .identifier, .pipe,       .minus,      .identifier,
+        .identifier, .minus,      .pipe,       .identifier,
+        .identifier, .at,         .identifier, .identifier,
+        .dollar,     .identifier, .identifier, .backslash,
+        .identifier, .eof,
+    };
+    for (expected) |kind| try std.testing.expectEqual(kind, (try lexer.next()).kind);
+}
+
+test "isOperatorStart matches every byte that starts an operator token" {
+    for (0..128) |byte_usize| {
+        const byte: u8 = @intCast(byte_usize);
+        if (byte == '~' or byte == '!') {
+            try std.testing.expect(isOperatorStart(byte));
+            continue;
+        }
+        const buf = [_]u8{byte};
+        var diagnostic: ?source_info.Diagnostic = null;
+        var lexer: Lexer = .{ .source = &buf, .diagnostic = &diagnostic };
+        const tok = lexer.next() catch {
+            try std.testing.expect(!isOperatorStart(byte));
+            continue;
+        };
+        const expected = isOperator(tok.kind) or tok.kind == .assign or tok.kind == .question;
+        try std.testing.expectEqual(expected, isOperatorStart(byte));
+    }
 }

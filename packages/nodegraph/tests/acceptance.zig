@@ -117,6 +117,7 @@ pub fn main(init: std.process.Init) !void {
         .{ "axes", "geometry([],axes: [(1,0),(1,0)])", "orthogonal unit vectors" },
         .{ "size", "geometry([Node(typ[A], grid(0,0), name: \"a\", width: -1pt)])", "dimensions must be positive" },
         .{ "singular-node", "geometry([Node(typ[],grid(0,0),name: \"a\",transform: transform.scale(1,0))])", "SingularTransform" },
+        .{ "singular-node-x", "geometry([Node(typ[],grid(0,0),name: \"a\",transform: transform.scale(0,1))])", "SingularTransform" },
         .{ "singular-enclosure", "a:=Node(typ[],grid(0,0),name: \"a\"); geometry([a,Enclosure([a],typ[],name: \"g\",transform: transform.scale(0))])", "SingularTransform" },
         .{ "huge-grid", "geometry([Node(typ[A], grid(0,0), name: \"a\"),Node(typ[B], grid(5000,0), name: \"b\")])", "exceeds 4096" },
         .{ "dodge", "geometry([Edge(absolute((0pt,0pt)), absolute((10pt,0pt)), dodge: [6pt,6pt])])", "dodge leaves no visible connector" },
@@ -142,6 +143,19 @@ pub fn main(init: std.process.Init) !void {
         .{ "bridge-radius", "diagram([Edge(absolute((0pt,0pt)), absolute((40pt,0pt)), bridge: true, bridge_radius: 0pt)])", "bridge_radius must be positive" },
         .{ "bridge-side", "diagram([Edge(absolute((0pt,0pt)), absolute((40pt,0pt)), bridge: true, bridge_side: \"north\")])", "bridge_side must be auto, left, right, up or down" },
         .{ "junction-radius", "diagram([junction(grid(0,0), name: \"j\", radius: 0pt)])", "node radius must be positive" },
+        .{ "node-anchor-unknown", "geometry([Node(typ[A], absolute((0pt,0pt)), name: \"a\", anchor: \"bogus\")])", "unknown node anchor: bogus" },
+        .{ "node-orient-length", "geometry([Node(typ[A], absolute((0pt,0pt)), name: \"a\", orient: [absolute((0pt,0pt))])])", "node orient requires two coordinates" },
+        .{ "node-orient-same", "geometry([Node(typ[A], absolute((0pt,0pt)), name: \"a\", orient: [absolute((1pt,1pt)), absolute((1pt,1pt))])])", "node orient endpoints must be distinct" },
+        .{ "node-orient-cycle", "geometry([Node(typ[A], absolute((0pt,0pt)), name: \"a\", orient: [named(\"a\"), absolute((10pt,0pt))])])", "cyclic or unknown node" },
+        .{ "node-label-side", "diagram([Node(typ[], absolute((0pt,0pt)), name: \"a\", width: 10pt, height: 10pt, label: typ[x], label_side: \"diagonal\")])", "unknown label_side: diagonal" },
+        .{ "edge-corner-bad", "geometry([Edge(absolute((0pt,0pt)), absolute((10pt,10pt)), corner: \"diag\")])", "corner must be" },
+        .{ "mirrored-axis-bad", "mirrored(Node(typ[A], grid(0,0), name: \"a\"), \"z\")", "mirrored axis must be" },
+        .{ "edge-loop-negative", "geometry([Edge(absolute((0pt,0pt)), absolute((0pt,0pt)), loop_size: -1pt)])", "edge loop_size must be nonnegative" },
+        .{ "edge-zero-snap", "geometry([Node(typ[A], absolute((0pt,0pt)), name: \"a\"), Edge(named(\"a\"), named(\"a\"), loop_size: 0pt, marks: [])])", "zero-length edge requires exact endpoints or snap: false" },
+        .{ "edge-zero-shift", "geometry([Edge(absolute((0pt,0pt)), absolute((0pt,0pt)), loop_size: 0pt, snap: false, shift: 4pt, marks: [])])", "zero-length edge cannot be shifted" },
+        .{ "edge-zero-marks", "diagram([Edge(absolute((0pt,0pt)), absolute((0pt,0pt)), loop_size: 0pt, snap: false)])", "zero-length edge cannot carry marks" },
+        .{ "edge-zero-crossing", "diagram([Edge(absolute((0pt,0pt)), absolute((0pt,0pt)), loop_size: 0pt, snap: false, marks: [], crossing: true)])", "zero-length edge cannot cut crossing clearance" },
+        .{ "edge-zero-decoration", "diagram([Edge(absolute((0pt,0pt)), absolute((0pt,0pt)), loop_size: 0pt, snap: false, marks: [], decoration: \"wave\")])", "zero-length edge cannot be decorated" },
     };
     for (negative_cases) |case| {
         const file = try check.write(try check.fmt("{s}.huak", .{case[0]}), try check.fmt("import paint.rgb\nimport math.*\nimport \"../../../nodegraph.huak\".*\n{s}\n", .{case[1]}));

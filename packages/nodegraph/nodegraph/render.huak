@@ -119,11 +119,11 @@ export fn node_object(item:layout.ResolvedNode) -> PaintedObject
         shapes.text_center(result, item.body, item.body_offset)
         ext_center := layout.external_label_center(item)
         if ext_center != none then
+            lbl:text := node.label
             wrapped := picture()
             append(wrapped, result, item.placement)
-            shapes.text_center(wrapped, item.source.label ?? typ[], ext_center)
+            shapes.text_center(wrapped, lbl, ext_center)
             result = wrapped
-            solid = none
         else
             object.transform(result, item.placement)
             if content == none and item.body.width == 0pt and item.body.height == 0pt then solid = shell.solid end
@@ -280,6 +280,13 @@ export fn edge_object(item:edges.ResolvedEdge, under:list = [], collect_strands:
         descriptions = [model.Mark(edge.tail ?? "none", position: 0, reverse: true), model.Mark(edge.head ?? "head")]
     end
     ends := marks.ends(descriptions, ink, width, edge.mark_size ?? (7*width))
+    if arclength(curve) == 0pt then
+        assert(ends.tip == none and ends.toe == none and len(ends.along) == 0, "zero-length edge cannot carry marks")
+        assert(edge.label == none, "zero-length edge cannot carry a route label")
+        assert(edge.decoration == "none", "zero-length edge cannot be decorated")
+        assert(not edge.crossing, "zero-length edge cannot cut crossing clearance")
+        return PaintedObject(content: picture(), clearance: clearance, layer: edge.layer, off_canvas: edge.floating and edge.hidden)
+    end
     strands:list := edge.extrude
     dash:list := edge.dash
     phase:length := edge.phase

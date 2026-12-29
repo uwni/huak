@@ -204,3 +204,80 @@ test "mixfix declarations reject ambiguous templates and unparenthesized nested 
         try std.testing.expect(std.mem.find(u8, diagnostic.?.text(), case.message) != null);
     }
 }
+
+test "compound symbolic mixfix matches longest declared operator in scope without breaking unary signs" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostic: ?source.Diagnostic = null;
+    var parser = try Parser.init(arena.allocator(),
+        \\mixfix(bar) _ | _ in path
+        \\mixfix(pipe) _ |> _ in path
+        \\mixfix(pipe2) _ |>> _ in path
+        \\mixfix(vh) _ |- _ in path
+        \\mixfix(hv) _ -| _ in path
+        \\mixfix(bi) _ <-> _ in path
+        \\mixfix(at_op) _ @ _ in path
+        \\mixfix(star_bar) _ *| _ in path
+        \\mixfix(clamp) |- _ -| _ in unary
+        \\mixfix(split) split _ | _ in unary
+        \\mixfix(tag) tag |> _ in unary
+        \\mixfix(tag_bar) tag_bar | _ in unary
+        \\mixfix(pref_pipe) |> _ in unary
+        \\a := p |- q
+        \\b := p -| q
+        \\c := x | y
+        \\d := x |> y
+        \\e := x |>> y
+        \\f := u <-> v
+        \\g := s @ t
+        \\h := |- x - 1 -| y
+        \\k := split x |> y | z
+        \\m := tag |> 1
+        \\n := p + q *| r
+        \\o := tag_bar |> 1
+        \\q_omitted := split x
+        \\|> y
+        \\unspaced := 2*-3 + (x<-1)
+        \\sub := p - q
+        \\neg := -5
+    , .{}, &diagnostic);
+    const script = try parser.parse();
+    try std.testing.expectEqualStrings("|", script.statements[0].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("|>", script.statements[1].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("|>>", script.statements[2].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("|-", script.statements[3].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("-|", script.statements[4].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("<->", script.statements[5].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("@", script.statements[6].value.mixfix_binding.form.head);
+    try std.testing.expectEqualStrings("-|", script.statements[8].value.mixfix_binding.form.parts[1].?);
+    try std.testing.expectEqualStrings("vh", script.statements[13].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("hv", script.statements[14].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("bar", script.statements[15].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("pipe", script.statements[16].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("pipe2", script.statements[17].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("bi", script.statements[18].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("at_op", script.statements[19].value.assignment.value.value.mixfix_call.operator.name);
+    const clamped = script.statements[20].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("clamp", clamped.operator.name);
+    try std.testing.expect(clamped.args[0].value == .binary and clamped.args[0].value.binary.op == .subtract);
+    try std.testing.expectEqualStrings("y", clamped.args[1].value.name);
+    const split_call = script.statements[21].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("split", split_call.operator.name);
+    try std.testing.expectEqualStrings("pipe", split_call.args[0].value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("z", split_call.args[1].value.name);
+    try std.testing.expectEqualStrings("tag", script.statements[22].value.assignment.value.value.mixfix_call.operator.name);
+    try std.testing.expectEqualStrings("star_bar", script.statements[23].value.assignment.value.value.mixfix_call.operator.name);
+    // `tag_bar |> 1` must not split `|>` into `|` for `tag_bar | _`; it parses as `pipe(tag_bar, 1)`.
+    const piped_tag = script.statements[24].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("pipe", piped_tag.operator.name);
+    try std.testing.expectEqualStrings("tag_bar", piped_tag.args[0].value.name);
+    // Optional trailing clause `| _` in `split` must not split prefix `|>` on the next line.
+    const omitted_split = script.statements[25].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("split", omitted_split.operator.name);
+    try std.testing.expectEqual(@as(usize, 1), omitted_split.args.len);
+    const next_prefix = script.statements[26].value.expression.value.mixfix_call;
+    try std.testing.expectEqualStrings("pref_pipe", next_prefix.operator.name);
+    try std.testing.expect(script.statements[27].value.assignment.value.value == .binary);
+    try std.testing.expect(script.statements[28].value.assignment.value.value == .binary and script.statements[28].value.assignment.value.value.binary.op == .subtract);
+    try std.testing.expect(script.statements[29].value.assignment.value.value == .unary and script.statements[29].value.assignment.value.value.unary.op == .negate);
+}

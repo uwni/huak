@@ -51,6 +51,10 @@ pub const Token = struct {
     param_semicolon: bool = false,
     comprehension_clause: bool = false,
     function_type_kw: bool = false,
+    /// True when this operator token is glued to the preceding/following operator
+    /// token as part of a compound symbolic `mixfix` operator (e.g. `|>`, `<->`).
+    glued_left: bool = false,
+    glued_right: bool = false,
 };
 
 pub fn horizontal(byte: u8) bool {
@@ -158,11 +162,49 @@ pub fn analyze(
     defer ast_roles.deinit(allocator);
     var conditional_starts: std.AutoHashMapUnmanaged(usize, void) = .{};
     defer conditional_starts.deinit(allocator);
-    try collectAstRoles(allocator, script, &ast_roles, &conditional_starts);
+    var compound_spans: std.ArrayList(source.Span) = .empty;
+    defer compound_spans.deinit(allocator);
+    try collectAstRoles(allocator, script, &ast_roles, &conditional_starts, &compound_spans);
 
+    markGluedOperators(tokens.items, compound_spans.items);
     try pairAndClassify(allocator, tokens.items, &ast_roles);
     try markAndResolveLayouts(allocator, input, tokens.items, &conditional_starts);
     return tokens.toOwnedSlice(allocator);
+}
+
+fn markGluedOperators(tokens: []Token, spans: []source.Span) void {
+    if (spans.len == 0 or tokens.len < 2) return;
+    // Collected `mixfix_call` argument gaps and `mixfix_binding` template ranges
+    // are pairwise disjoint, so sorting by `.start` permits a single linear scan.
+    std.mem.sort(source.Span, spans, {}, struct {
+        fn lessThan(_: void, a: source.Span, b: source.Span) bool {
+            return a.start < b.start;
+        }
+    }.lessThan);
+    var span_idx: usize = 0;
+    for (0..tokens.len - 1) |i| {
+        const left = tokens[i];
+        const right = tokens[i + 1];
+        if (left.span.end != right.span.start) continue;
+        const left_kind = left.kind orelse continue;
+        const right_kind = right.kind orelse continue;
+        if (!Lexer.isOperator(left_kind) or !Lexer.isOperator(right_kind)) continue;
+        while (span_idx < spans.len and spans[span_idx].end <= left.span.start) span_idx += 1;
+        if (span_idx == spans.len) break;
+        const span = spans[span_idx];
+        if (left.span.start >= span.start and right.span.end <= span.end) {
+            tokens[i].glued_right = true;
+            tokens[i + 1].glued_left = true;
+        }
+    }
+}
+
+fn hasSymbolicWord(form: ast.MixfixForm) bool {
+    if (form.head.len > 0 and Lexer.isOperatorStart(form.head[0])) return true;
+    for (form.parts) |part| {
+        if (part) |word| if (word.len > 0 and Lexer.isOperatorStart(word[0])) return true;
+    }
+    return false;
 }
 
 fn tokenize(
@@ -193,12 +235,14 @@ fn collectAstRoles(
     script: ast.Script,
     roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
     conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
+    compound_spans: *std.ArrayList(source.Span),
 ) !void {
     const Collector = struct {
         pub const walk_annotations = true;
         allocator: std.mem.Allocator,
         roles: *std.AutoHashMapUnmanaged(usize, DelimiterRole),
         conditional_starts: *std.AutoHashMapUnmanaged(usize, void),
+        compound_spans: *std.ArrayList(source.Span),
 
         pub fn enter(self: *@This(), node: ast_walk.Node) !bool {
             switch (node) {
@@ -211,11 +255,25 @@ fn collectAstRoles(
                     .list => try self.roles.put(self.allocator, expr.span.end, .list),
                     .comprehension => try self.roles.put(self.allocator, expr.span.end, .comprehension),
                     .conditional => try self.conditional_starts.put(self.allocator, expr.span.start, {}),
+                    .mixfix_call => |mixed| if (hasSymbolicWord(mixed.form.*)) {
+                        var cursor = expr.span.start;
+                        for (mixed.args) |arg| {
+                            if (cursor < arg.span.start) {
+                                try self.compound_spans.append(self.allocator, .{ .start = cursor, .end = arg.span.start });
+                            }
+                            cursor = arg.span.end;
+                        }
+                    },
                     else => {},
                 },
                 .statement => |stmt| switch (stmt.value) {
                     .imported => |imp| if (imp.form == .selected) {
                         try self.roles.put(self.allocator, stmt.span.end, .import_list);
+                    },
+                    .mixfix_binding => |binding| if (hasSymbolicWord(binding.form)) {
+                        if (binding.target.span.end < binding.form.group.span.start) {
+                            try self.compound_spans.append(self.allocator, .{ .start = binding.target.span.end, .end = binding.form.group.span.start });
+                        }
                     },
                     else => {},
                 },
@@ -223,7 +281,7 @@ fn collectAstRoles(
             return true;
         }
     };
-    var collector: Collector = .{ .allocator = allocator, .roles = roles, .conditional_starts = conditional_starts };
+    var collector: Collector = .{ .allocator = allocator, .roles = roles, .conditional_starts = conditional_starts, .compound_spans = compound_spans };
     try ast_walk.walkStatements(&collector, script.statements);
 }
 

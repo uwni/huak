@@ -3,7 +3,7 @@
 import geometry.{arc, rectangle}
 import object.{append, fill}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "../core.huak".{Style, dot, modulus, terminals, trace}
+import "../core.huak".{Style, dot, modulus, pole_radius, terminals, trace}
 import "grid.huak".symbol
 
 /// `S00001`. A straight 12M conductor between `A` and `B`. Use `wire` for
@@ -18,7 +18,7 @@ end
 
 // S00016. The single contact coordinate is also the dot centre.
 fn junction_dot(art:picture, style:Style)
-    dot(art, (0pt, 0pt), modulus(style)/4, style)
+    dot(art, (0pt, 0pt), pole_radius(style), style)
 end
 
 /// `S00016`. The filled dot joins conductors at a common point `P`. An
@@ -62,7 +62,7 @@ fn junction(double:bool, at:any, dotted:bool, style:Style) -> Node
     pins += [branch(art, dx, -2*m, "S", style)]
     if dotted then junction_dot(art, style) end
     ref := if double then (if dotted then "S00022" else "S00021" end)
-           else (if dotted then "S00020" else "S00019" end) end
+    else (if dotted then "S00020" else "S00019" end) end
     symbol(at, (2*reach, 4*m), pins, style, content: art, grid_reference: ref)
 end
 

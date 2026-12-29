@@ -437,9 +437,9 @@ export expand_block drawing(target:Scene)
 end
 
 mixfix(diagram) diagram of _ in unary
-export coord_shift, coord_ortho, entity, attributes
+export coord_shift, coord_ortho, entity, attributes, insertion
 export GridCoordinate, AbsoluteCoordinate, NamedCoordinate, RelativeCoordinate, BetweenCoordinate, OrthoCoordinate, AutomaticCoordinate, PartCoordinate
 export Anchor, Node, junction, Enclosure, Edge, Mark
 export Rect, Circle, Pill, Ellipse, Diamond, Parallelogram, Trapezium, Triangle, House, Chevron, Hexagon, Octagon, Cylinder, Brace, Bracket, Paren
-export grid, absolute, named, relative, polar, between, ortho, vh, hv, automatic, shift, shift_up, shift_down, shift_left, shift_right, linear_anchors, port, part
+export grid, absolute, named, relative, polar, between, vh, hv, automatic, shift, shift_up, shift_down, shift_left, shift_right, linear_anchors, port, part
 export hide, called, shaped, anchored, turned, mirrored, labeled, on_side, cornered, marked, bent, routed_via, arrows, shape_outline, ellipse_shape, stretched_glyph, text_center

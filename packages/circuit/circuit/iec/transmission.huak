@@ -5,7 +5,7 @@ import geometry.{arc, circle, rectangle}
 import object.{append, fill}
 import transform.{compose, rotate, transformed, translate}
 import "@uwni/nodegraph".{Anchor, Node, grid}
-import "../core.huak".{Style, arrow, legend, modulus, terminals, trace, with_leads}
+import "../core.huak".{Style, arrow, legend, modulus, pole_radius, terminals, trace, with_leads}
 import "../parts.huak".{hatched_rod, winding}
 import "grid.huak".symbol
 import "connections.huak".{socket_end, plug_end}
@@ -140,8 +140,7 @@ end
 /// default d.picture
 /// ```
 export fn terminal(at:any = grid(0, 0); style:Style = Style()) -> Node
-    m := modulus(style)
-    r := 0.25*m
+    r := pole_radius(style)
     pins := [
         Anchor("A", (-r, 0pt), port: true),
         Anchor("B", (r, 0pt), port: true),

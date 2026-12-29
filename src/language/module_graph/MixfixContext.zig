@@ -242,3 +242,31 @@ test "whole function data bindings shadow outer namespaces during prefix parsing
         try std.testing.expect(expression.value.binary.left.value == .member);
     }
 }
+
+test "exported compound symbolic mixfix resolves across modules without leaking private operators" {
+    const Resolver = struct {
+        fn resolve(_: *anyopaque, _: std.mem.Allocator, _: []const u8, path: []const u8) !ModuleGraph.ResolvedSource {
+            if (!std.mem.eql(u8, path, "ops")) return error.UnknownModule;
+            return .{ .name = "ops.huak", .source =
+            \\mixfix(vh) _ |- _ in path
+            \\export fn vh(a:int,b:int)->int return a+b end
+            \\mixfix(hidden) _ -| _ in path
+            \\fn hidden(a:int,b:int)->int return a-b end
+            };
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var context: u8 = 0;
+    var diagnostic: ?source.Diagnostic = null;
+    const memory = arena.allocator();
+    const resolver: ModuleGraph.ImportResolver = .{ .ptr = &context, .vtable = &.{ .resolve = Resolver.resolve } };
+    var graph = ModuleGraph.init(memory, memory, .{}, resolver, &diagnostic);
+    try graph.root("root.huak", "import \"ops\".vh\nx:=1 |- 2\n");
+    const call = graph.units.items[0].script.statements[1].value.assignment.value.value.mixfix_call;
+    try std.testing.expectEqualStrings("vh", call.operator.name);
+    try std.testing.expectEqual(@as(usize, 2), call.args.len);
+
+    var private_graph = ModuleGraph.init(memory, memory, .{}, resolver, &diagnostic);
+    try std.testing.expectError(error.LanguageError, private_graph.root("private.huak", "import \"ops\".vh\nx:=1 -| 2\n"));
+}

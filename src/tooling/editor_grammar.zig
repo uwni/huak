@@ -227,7 +227,7 @@ fn longestFirst(_: void, a: []const u8, b: []const u8) bool {
 test "operators are the lexer's, longest first" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    try std.testing.expectEqualStrings("!=|\\+=|--|->|:=|<=|==|>=|\\?\\?|~~|%|&|\\*|\\+|-|/|<|=|>|\\^", try operators(arena.allocator()));
+    try std.testing.expectEqualStrings("!=|\\+=|--|->|:=|<=|==|>=|\\?\\?|~~|\\$|%|&|\\*|\\+|-|/|<|=|>|@|\\\\|\\^|\\|", try operators(arena.allocator()));
 }
 
 test "a rewrite replaces only the made strings" {

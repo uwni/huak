@@ -200,12 +200,13 @@ const Renderer = struct {
     }
 
     fn emitInlineGap(self: *Renderer, left: Token, right: Token, raw: []const u8) !void {
-        if (right.kind == .comma or
+        if (left.glued_right or
+            right.kind == .comma or
             right.kind == .colon or
             right.kind == .question or
             right.param_semicolon or
             ((left.kind == .comma or left.value_colon) and closesDelimiter(right.kind))) return;
-        if (needsSpaceAfter(left) or spaced(right.kind)) {
+        if (needsSpaceAfter(left) or spacedToken(right)) {
             try self.line_buf.append(self.allocator, ' ');
         } else {
             try self.line_buf.appendSlice(self.allocator, raw);
@@ -288,6 +289,13 @@ fn spaced(kind: ?Lexer.Kind) bool {
     };
 }
 
+fn spacedToken(token: Token) bool {
+    // Tokens participating in a glued compound symbolic operator (e.g. `|>`, `<->`)
+    // preserve raw spacing symmetrically on both sides instead of adopting comparison spacing.
+    if (token.glued_left or token.glued_right) return false;
+    return spaced(token.kind);
+}
+
 fn needsSpaceAfter(token: Token) bool {
-    return token.value_colon or token.param_semicolon or token.kind == .comma or spaced(token.kind);
+    return token.value_colon or token.param_semicolon or token.kind == .comma or spacedToken(token);
 }

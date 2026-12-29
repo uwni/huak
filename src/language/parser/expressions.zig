@@ -19,10 +19,7 @@ pub fn expression(self: *Parser, minimum: u8) anyerror!*ast.Expr {
     var left = try prefix(self);
     while (true) {
         if (self.mixfix_boundary) |boundary| if (self.lexer.nesting == boundary.nesting) {
-            const word = self.text(self.current);
-            if (for (boundary.words) |stop| {
-                if (std.mem.eql(u8, word, stop)) break true;
-            } else false) break;
+            if (try operators.atBoundary(self, boundary.words)) break;
         };
         if (self.current.kind == .identifier or self.current.kind == .kw_in) {
             if (units.unitNamed(self.text(self.current))) |unit| {
@@ -66,7 +63,7 @@ pub fn expression(self: *Parser, minimum: u8) anyerror!*ast.Expr {
         }
         if (self.current.kind == .identifier and minimum == 0) {
             const operator = try operators.operatorName(self);
-            const forms = try operators.mixfixName(self, self.current, operator, true, false) orelse unresolved: {
+            const forms = try operators.mixfixName(self, null, operator, true, false) orelse unresolved: {
                 if (self.options.mixfix != null) return self.fail(operator.span, "no matching mixfix declaration for '{s}'", .{operator.name});
                 // Standalone syntax parsing can leave word operators for the precedence pass.
                 const word = try self.allocator.alloc(MixfixLookup.Binding, 1);
@@ -77,12 +74,14 @@ pub fn expression(self: *Parser, minimum: u8) anyerror!*ast.Expr {
             continue;
         }
         if (Lexer.isOperator(self.current.kind)) {
-            const token = self.current;
-            const name: ast.OperatorName = .{ .name = self.text(token), .span = token.span };
-            if (try operators.mixfixName(self, token, name, true, true)) |forms| {
+            // Check declared symbolic mixfix before builtin binary operators even
+            // when `minimum != 0` so a compound operator starting with a tighter
+            // token (e.g. `*|` inside `a + b *| c`) breaks out instead of splitting.
+            if (try operators.matchSymbolicMixfix(self, true)) |matched| {
                 if (minimum != 0) break;
-                try self.advance();
-                left = try operators.mixfixCall(self, name, forms, left);
+                self.lexer = matched.lexer;
+                self.current = matched.next;
+                left = try operators.mixfixCall(self, matched.name, matched.forms, left);
                 continue;
             }
         }
@@ -150,9 +149,12 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
     const token = self.current;
     const literal = self.text(token);
     if (Lexer.isOperator(token.kind)) {
+        if (try operators.matchSymbolicMixfix(self, false)) |matched| {
+            self.lexer = matched.lexer;
+            self.current = matched.next;
+            return operators.mixfixCall(self, matched.name, matched.forms, null);
+        }
         try self.advance();
-        const name: ast.OperatorName = .{ .name = literal, .span = token.span };
-        if (try operators.mixfixName(self, self.current, name, false, true)) |form| return operators.mixfixCall(self, name, form, null);
         if (token.kind != .plus and token.kind != .minus) return self.fail(token.span, "operator '{s}' has no prefix mixfix declaration", .{literal});
         const operand = try expression(self, precedence.builtinLevel(.unary));
         return self.createExpr(.join(token.span, operand.span), .{ .unary = .{ .op = if (token.kind == .plus) .positive else .negate, .operand = operand } });
@@ -199,7 +201,7 @@ pub fn prefix(self: *Parser) anyerror!*ast.Expr {
                     self.current = current;
                     return calls.expansion(self, head, definition);
                 };
-                if (try operators.mixfixName(self, current, head, false, false)) |form| {
+                if (try operators.mixfixName(self, .{ .lexer = lexer, .current = current }, head, false, false)) |form| {
                     self.lexer = lexer;
                     self.current = current;
                     return operators.mixfixCall(self, head, form, null);

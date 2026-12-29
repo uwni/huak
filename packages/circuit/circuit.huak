@@ -46,19 +46,20 @@ export import "circuit/components.huak".*
 export import "circuit/schematic.huak".{Bipole, bipole, poles, at_pos}
 
 import "@uwni/nodegraph".{Scene, finish}
-import "circuit/schematic.huak" as _sch
 
-/// Declarative schematic block reusing Nodegraph's `mixfix` rules (`vh`, `hv`,
+/// Declarative schematic block reusing Nodegraph's `mixfix` rules (`|-`, `-|`,
 /// `up`, `down`, `left`, `right`, `junction at`, `enclose ... containing`,
-/// `anchored`, `mirrored`, `turned`, `corner`, `via`, `filled`, `stroked`) and
-/// adding CircuiTikZ-style bipole paths (`R from a to b`, `C from a to b`, ...),
-/// exact `wire from a to b`, and `poles "*-*"` endpoint markers.
+/// `anchored`, `mirrored`, `turned`, `corner`, `via`) and adding
+/// CircuiTikZ-style bipole paths (`R from a to b`, `C from a to b`, ...),
+/// exact `wire from a to b`, `pos` placement along a bipole span, `called`,
+/// and `poles "*-*"` endpoint markers.
 export expand_block schematic(target:Scene; style:Style? = none)
     import "@uwni/nodegraph".{
         coord_shift,
         coord_ortho,
         entity,
         attributes,
+        insertion,
         Node,
         Edge,
         Enclosure,
@@ -70,7 +71,6 @@ export expand_block schematic(target:Scene; style:Style? = none)
         relative,
         polar,
         between,
-        ortho,
         vh,
         hv,
         automatic,
@@ -82,7 +82,6 @@ export expand_block schematic(target:Scene; style:Style? = none)
         port,
         part,
         hide,
-        called,
         shaped,
         anchored,
         turned,
@@ -96,12 +95,11 @@ export expand_block schematic(target:Scene; style:Style? = none)
     import "circuit/core.huak".{Style as _Style, wire as _wire}
     import "circuit/components.huak" as _dev
     import "circuit/schematic.huak" as _s
-    import "circuit/schematic.huak".{schematic_insert, at_pos}
     _style := style ?? _Style()
     origin := absolute((0pt, 0pt))
     _add := _s.insert_item.with(target)
     _route := _wire.with(snap: false, style: _style)
-    _pole := _s.poles.with(style: _style)
+    _pole := _s.default_poles.with(default_style: _style)
     _bipole := _s.bipole.with(style: _style)
 
     // Pre-styled constructors returning ordinary Nodegraph `Node`s.
@@ -115,19 +113,19 @@ export expand_block schematic(target:Scene; style:Style? = none)
     connection_point := _dev.connection_point.with(style: _style)
 
     // Pre-styled bipole path forms.
-    _bR := _s.R.with(style: _style)
-    _bC := _s.C.with(style: _style)
-    _bCp := _s.Cp.with(style: _style)
-    _bL := _s.L.with(style: _style)
-    _bD := _s.D.with(style: _style)
-    _bZ := _s.Z.with(style: _style)
-    _bLED := _s.LED.with(style: _style)
-    _bV := _s.V.with(style: _style)
-    _bI := _s.I.with(style: _style)
-    _bBat := _s.Bat.with(style: _style)
-    _bFuse := _s.Fuse.with(style: _style)
-    _bLamp := _s.Lamp.with(style: _style)
-    _bSw := _s.Sw.with(style: _style)
+    _bR := _s.bipole.with(_dev.resistor, style: _style)
+    _bC := _s.bipole.with(_dev.capacitor, style: _style)
+    _bCp := _s.bipole.with(_dev.polarized_capacitor, ports: ["+", "-"], style: _style)
+    _bL := _s.bipole.with(_dev.inductor, style: _style)
+    _bD := _s.bipole.with(_dev.diode, ports: ["A", "K"], style: _style)
+    _bZ := _s.bipole.with(_dev.zener, ports: ["A", "K"], style: _style)
+    _bLED := _s.bipole.with(_dev.led, ports: ["A", "K"], style: _style)
+    _bV := _s.bipole.with(_dev.voltage_source, ports: ["+", "-"], base_rotation: 90deg, style: _style)
+    _bI := _s.bipole.with(_dev.current_source, ports: ["in", "out"], base_rotation: -90deg, style: _style)
+    _bBat := _s.bipole.with(_dev.battery, ports: ["+", "-"], style: _style)
+    _bFuse := _s.bipole.with(_dev.fuse, style: _style)
+    _bLamp := _s.bipole.with(_dev.lamp, style: _style)
+    _bSw := _s.bipole.with(_dev.switch, style: _style)
 
     mixfix(_route) wire from _ to _ in entity
     mixfix(_bipole) bipole _ from _ to _ in entity
@@ -145,12 +143,16 @@ export expand_block schematic(target:Scene; style:Style? = none)
     mixfix(_bLamp) Lamp from _ to _ in entity
     mixfix(_bSw) Sw from _ to _ in entity
 
-    mixfix(_s.label_item) _ labeled _ in attributes
-    mixfix(_s.side_item) _ on _ in attributes
+    called := _s.call_item
+    labeled := _s.label_item
+    on_side := _s.side_item
+    mixfix(called) _ called _ in attributes
+    mixfix(labeled) _ labeled _ in attributes
+    mixfix(on_side) _ on _ in attributes
     mixfix(_pole) _ poles _ in attributes
-    mixfix(at_pos) _ at_pos _ in attributes
+    mixfix(_s.at_pos) _ pos _ in attributes
 
-    mixfix(_add) + _ in schematic_insert
+    mixfix(_add) + _ in insertion
     ...
     finish(target)
 end

@@ -61,7 +61,8 @@ export struct BetweenCoordinate
 end
 
 /// An orthogonal intersection taking the x coordinate of `x_origin` and the y
-/// coordinate of `y_origin`. Construct with `ortho`, `vh` or `hv`.
+/// coordinate of `y_origin`. Construct with `vh`, `hv`, or the `|-` and `-|`
+/// operators.
 export struct OrthoCoordinate
     /// Coordinate supplying the horizontal position.
     x_origin:any
@@ -181,13 +182,13 @@ export struct Node(
     extrude:list = [0pt]
     /// Local affine map shared by artwork and anchors.
     transform:transform = scale(1)
-    /// Optional anchor name (named anchor, compass point, or `"outward"`) placed at `position`.
+    /// Optional anchor name (named anchor or compass point) placed at `position`.
     anchor:string? = none
     /// Optional pair `[from, to]` of coordinates orienting the node's local +x axis along `from -> to`.
     orient:list = []
     /// Optional upright external label placed outside or beside the node.
     label:text? = none
-    /// Placement side for `label`: compass (`"north"`, `"south"`, `"east"`, `"west"`, `"n"`, `"s"`, `"e"`, `"w"`), corner (`"ne"`, `"nw"`, `"se"`, `"sw"`), or local axis (`"left"`, `"right"`).
+    /// Placement side for `label`: any compass name (`"north"`, `"south"`, `"east"`, `"west"`, `"n"`, `"s"`, `"e"`, `"w"`, `"above"`, `"below"`, `"up"`, `"down"`, `"ne"`, `"nw"`, `"se"`, `"sw"`, `"north_east"`, `"north-east"`, ..., `"center"`) or local axis (`"left"`, `"right"`).
     label_side:string = "north"
     /// Clearance between the node outline and its external `label`.
     label_sep:length = 4pt
@@ -291,7 +292,7 @@ export struct Enclosure(
     transform:transform = scale(1)
     /// Optional upright external label placed outside the enclosure.
     label:text? = none
-    /// Placement side for `label` (`"north"`, `"south"`, `"east"`, `"west"`, etc.).
+    /// Placement side for `label`: any compass name (`"north"`, `"south"`, `"east"`, `"west"`, `"n"`, `"s"`, `"e"`, `"w"`, `"above"`, `"below"`, `"up"`, `"down"`, `"ne"`, `"nw"`, `"se"`, `"sw"`, `"north_east"`, `"north-east"`, ..., `"center"`) or local axis (`"left"`, `"right"`).
     label_side:string = "south"
     /// Clearance between the enclosure outline and its external `label`.
     label_sep:length = 6pt
@@ -394,7 +395,7 @@ export struct Edge(
     loop_angle:angle = 90deg
     /// Radius of a self-loop.
     loop_size:length = 24pt
-    /// Insert a `"horizontal"` or `"vertical"` first leg.
+    /// Insert a `"horizontal"` (`"-|"`), `"vertical"` (`"|-"`) or `"none"` first leg.
     corner:string = "none"
     /// Rounding radius at corners.
     corner_radius:length = 0pt
@@ -666,70 +667,66 @@ export fn between(first:any, last:any, position:float = 0.5) -> BetweenCoordinat
     BetweenCoordinate(first: endpoint(first), last: endpoint(last), position: position)
 end
 
-/// Combine the x coordinate of `x_origin` with the y coordinate of `y_origin`.
-export fn ortho(x_origin:any, y_origin:any) -> OrthoCoordinate
-    OrthoCoordinate(x_origin: endpoint(x_origin), y_origin: endpoint(y_origin))
-end
-
 /// Orthogonal projection `(first.x, last.y)`: move vertically from `first` to the height of `last`.
 export fn vh(first:any, last:any) -> OrthoCoordinate
-    ortho(first, last)
+    OrthoCoordinate(x_origin: endpoint(first), y_origin: endpoint(last))
 end
 
 /// Orthogonal projection `(last.x, first.y)`: move horizontally from `first` to the column of `last`.
 export fn hv(first:any, last:any) -> OrthoCoordinate
-    ortho(last, first)
+    OrthoCoordinate(x_origin: endpoint(last), y_origin: endpoint(first))
 end
+
+shift_directions := {
+    "u": (0, 1),
+    "up": (0, 1),
+    "north": (0, 1),
+    "t": (0, 1),
+    "top": (0, 1),
+    "d": (0, -1),
+    "down": (0, -1),
+    "south": (0, -1),
+    "b": (0, -1),
+    "bottom": (0, -1),
+    "l": (-1, 0),
+    "left": (-1, 0),
+    "west": (-1, 0),
+    "w": (-1, 0),
+    "r": (1, 0),
+    "right": (1, 0),
+    "east": (1, 0),
+    "e": (1, 0),
+    "ur": (1, 1),
+    "ru": (1, 1),
+    "ne": (1, 1),
+    "en": (1, 1),
+    "northeast": (1, 1),
+    "north-east": (1, 1),
+    "ul": (-1, 1),
+    "lu": (-1, 1),
+    "nw": (-1, 1),
+    "wn": (-1, 1),
+    "northwest": (-1, 1),
+    "north-west": (-1, 1),
+    "dr": (1, -1),
+    "rd": (1, -1),
+    "se": (1, -1),
+    "es": (1, -1),
+    "southeast": (1, -1),
+    "south-east": (1, -1),
+    "dl": (-1, -1),
+    "ld": (-1, -1),
+    "sw": (-1, -1),
+    "ws": (-1, -1),
+    "southwest": (-1, -1),
+    "south-west": (-1, -1),
+}
 
 /// Move in a named direction such as `"up"`, `"left"` or `"ne"`. A diagonal moves
 /// by `distance` along each axis.
 export fn shift(origin:any, direction:string, distance:length = 6pt) -> RelativeCoordinate
-    directions := {
-        "u": (0, 1),
-        "up": (0, 1),
-        "north": (0, 1),
-        "t": (0, 1),
-        "top": (0, 1),
-        "d": (0, -1),
-        "down": (0, -1),
-        "south": (0, -1),
-        "b": (0, -1),
-        "bottom": (0, -1),
-        "l": (-1, 0),
-        "left": (-1, 0),
-        "west": (-1, 0),
-        "w": (-1, 0),
-        "r": (1, 0),
-        "right": (1, 0),
-        "east": (1, 0),
-        "e": (1, 0),
-        "ur": (1, 1),
-        "ru": (1, 1),
-        "ne": (1, 1),
-        "en": (1, 1),
-        "northeast": (1, 1),
-        "north-east": (1, 1),
-        "ul": (-1, 1),
-        "lu": (-1, 1),
-        "nw": (-1, 1),
-        "wn": (-1, 1),
-        "northwest": (-1, 1),
-        "north-west": (-1, 1),
-        "dr": (1, -1),
-        "rd": (1, -1),
-        "se": (1, -1),
-        "es": (1, -1),
-        "southeast": (1, -1),
-        "south-east": (1, -1),
-        "dl": (-1, -1),
-        "ld": (-1, -1),
-        "sw": (-1, -1),
-        "ws": (-1, -1),
-        "southwest": (-1, -1),
-        "south-west": (-1, -1),
-    }
-    assert(dict_contains(directions, direction), "unknown direction shorthand: " + direction)
-    delta:vec2 := directions[direction]
+    assert(dict_contains(shift_directions, direction), "unknown direction shorthand: " + direction)
+    delta:vec2 := shift_directions[direction]
     relative(origin, (delta.x*distance, delta.y*distance))
 end
 
@@ -768,8 +765,9 @@ export fn shaped(item:any, shape:any) -> any
     result
 end
 
-/// Copy an edge with text on its route. Change `label_side` to switch sides or
-/// use `label_tangent` to follow the route.
+/// Copy a node, enclosure, or edge with an external or route label. Change
+/// `label_side` to switch sides, or use `label_tangent` on an edge to follow
+/// its route.
 ///
 /// ```example
 /// import "@self/nodegraph" as ng
@@ -800,7 +798,7 @@ export fn on_side(item:any, side:string) -> any
     result
 end
 
-/// Pin a node by a named anchor, compass point, or `"outward"`.
+/// Pin a node by a named anchor or compass point.
 export fn anchored(item:Node, name:string) -> Node
     result := copy(item)
     result.anchor = name
@@ -827,23 +825,30 @@ export fn mirrored(item:any, axis:string) -> any
     result
 end
 
-/// Set orthogonal L-routing on an edge (`"vh"`/`"vertical"`, `"hv"`/`"horizontal"`, or `"none"`).
+/// Normalize a corner routing mode (`"|-"`, `"-|"`, `"vertical"`, `"horizontal"`, or `"none"`)
+/// to `"vertical"`, `"horizontal"`, or `"none"`.
+export fn normalize_corner(mode:string) -> string
+    if mode == "|-" or mode == "vertical" then return "vertical" end
+    if mode == "-|" or mode == "horizontal" then return "horizontal" end
+    assert(mode == "none", "corner must be '|-', '-|', 'vertical', 'horizontal', or 'none'")
+    "none"
+end
+
+/// Set orthogonal L-routing on an edge (`"|-"`, `"-|"`, `"vertical"`, `"horizontal"`, or `"none"`).
 export fn cornered(item:Edge, mode:string) -> Edge
     result := copy(item)
-    if mode == "vh" or mode == "vertical" then result.corner = "vertical"
-    elseif mode == "hv" or mode == "horizontal" then result.corner = "horizontal"
-    else
-        assert(mode == "none", "corner must be 'vh', 'hv', 'vertical', 'horizontal', or 'none'")
-        result.corner = "none"
-    end
+    result.corner = normalize_corner(mode)
     result
 end
 
-/// Directional shift helpers for coordinate mixfix.
-export fn shift_up(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "up", distance); end
-export fn shift_down(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "down", distance); end
-export fn shift_left(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "left", distance); end
-export fn shift_right(origin:any, distance:length) -> RelativeCoordinate; shift(origin, "right", distance); end
+/// Shift a coordinate upward by `distance`.
+export fn shift_up(origin:any, distance:length) -> RelativeCoordinate; relative(origin, (0pt, distance)); end
+/// Shift a coordinate downward by `distance`.
+export fn shift_down(origin:any, distance:length) -> RelativeCoordinate; relative(origin, (0pt, -distance)); end
+/// Shift a coordinate left by `distance`.
+export fn shift_left(origin:any, distance:length) -> RelativeCoordinate; relative(origin, (-distance, 0pt)); end
+/// Shift a coordinate right by `distance`.
+export fn shift_right(origin:any, distance:length) -> RelativeCoordinate; relative(origin, (distance, 0pt)); end
 
 /// Copy an edge with a new mark list. Use `arrows` for common combinations or a
 /// list of `Mark` objects for custom spacing.
@@ -921,15 +926,15 @@ precedence coord_shift
     above path
     associativity left
 end
-/// Orthogonal projections `vh` and `hv` bind looser than shifts and tighter than diagram entities.
+/// Orthogonal projections `|-` and `-|` bind looser than shifts and tighter than diagram entities.
 precedence coord_ortho
     below coord_shift
     above path
     associativity left
 end
 /// Attribute forms associate to the left. Apply `shaped`, `called`, `anchored`,
-/// `mirrored`, `turned`, `labeled`, `on`, `corner`, `filled`, `stroked`, `marked`,
-/// `bent`, or `via` before insertion.
+/// `mirrored`, `turned`, `labeled`, `on`, `corner`, `marked`, `bent`, or `via`
+/// before insertion.
 precedence attributes
     below logical_or
     associativity left
@@ -946,8 +951,8 @@ mixfix(shift_up) _ up _ in coord_shift
 mixfix(shift_down) _ down _ in coord_shift
 mixfix(shift_left) _ left _ in coord_shift
 mixfix(shift_right) _ right _ in coord_shift
-mixfix(vh) _ vh _ in coord_ortho
-mixfix(hv) _ hv _ in coord_ortho
+mixfix(vh) _ |- _ in coord_ortho
+mixfix(hv) _ -| _ in coord_ortho
 
 mixfix(Node) node _ at _ in entity
 mixfix(junction) junction at _ in entity

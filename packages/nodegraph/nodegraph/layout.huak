@@ -27,6 +27,7 @@ export struct ResolvedNode
     size:vec2
     local_outline:path
     outline:path
+    axis:vec2 = (1, 0)
     anchors:dict = {}
     kind:string = "node"
 end
@@ -175,6 +176,22 @@ export fn known(nodes:Geometry, name:string) -> bool
     dict_contains(nodes.by_name, name)
 end
 
+fn linear_part(xform:transform) -> transform
+    compose(xform, translate(-apply(xform, (0pt, 0pt))))
+end
+
+fn outline_anchor(curve:path, origin:vec2, direction:vec2) -> vec2
+    box := bounds(curve)
+    reach := 2*norm(box[1]-box[0])
+    hits := intersections(path(origin, origin+unit(direction)*reach), curve)
+    assert(len(hits) > 0, "anchor ray misses node outline")
+    best:vec2 := hits[0]
+    for i in 1:len(hits)-1 do
+        if norm(hits[i]-origin) > norm(best-origin) then best = hits[i] end
+    end
+    best
+end
+
 export fn anchor(nodes:Geometry, name:string, key:string = "center"; require_port:bool = false) -> vec2
     item := find(nodes, name)
     if item.kind == "edge" then
@@ -194,17 +211,7 @@ export fn anchor(nodes:Geometry, name:string, key:string = "center"; require_por
     assert(not require_port, "node "+name+" has no port named "+key)
     center:vec2 := item.center
     if key == "center" then return center end
-    direction := shapes.compass_direction(key)
-    curve:path := item.snapping
-    box := bounds(curve)
-    reach := 2*norm(box[1]-box[0])
-    hits := intersections(path(center, center+unit(direction)*reach), curve)
-    assert(len(hits) > 0, "anchor ray misses node outline")
-    best:vec2 := hits[0]
-    for i in 1:len(hits)-1 do
-        if norm(hits[i]-center) > norm(best-center) then best = hits[i] end
-    end
-    best
+    outline_anchor(item.snapping, center, shapes.compass_direction(key))
 end
 
 // A part keeps the anchor Typst reports in the body's own coordinates.
@@ -267,34 +274,18 @@ export fn external_label_center(item:ResolvedNode) -> vec2?
     side:string := item.source.label_side
     sep:length := item.source.label_sep
     off:vec2 := item.source.label_offset
-    box := bounds(item.outline)
-    cx := (box[0].x+box[1].x)/2
-    cy := (box[0].y+box[1].y)/2
-    w := box[1].x-box[0].x
-    h := box[1].y-box[0].y
-    if side == "north" or side == "n" or side == "above" or side == "up" then
-        return (cx, box[1].y+sep+lbl.height/2)+off
-    elseif side == "south" or side == "s" or side == "below" or side == "down" then
-        return (cx, box[0].y-sep-lbl.height/2)+off
-    elseif side == "east" or side == "e" then
-        return (box[1].x+sep+lbl.width/2, cy)+off
-    elseif side == "west" or side == "w" then
-        return (box[0].x-sep-lbl.width/2, cy)+off
-    elseif side == "ne" then
-        return (cx+0.35*w, cy+0.45*h)+off
-    elseif side == "nw" then
-        return (cx-0.35*w, cy+0.45*h)+off
-    elseif side == "se" then
-        return (cx+0.35*w, cy-0.45*h)+off
-    elseif side == "sw" then
-        return (cx-0.35*w, cy-0.45*h)+off
-    elseif side == "left" or side == "right" then
-        up_vec := apply(item.placement, (0pt, 1pt))-item.center
-        assert(norm(up_vec) > 0pt, "degenerate node placement for left/right label")
-        dir := if side == "left" then unit(up_vec) else -unit(up_vec) end
-        half_body := norm(apply(item.placement, (0pt, item.size.y/2))-item.center)
+    compass := shapes.label_compass(side)
+    if compass != none then
+        dir:vec2 := compass
+        if dir.x == 0 and dir.y == 0 then return item.center+off end
+        hit := outline_anchor(item.outline, item.center, dir)
+        return hit+unit(dir)*sep+(dir.x*lbl.width/2, dir.y*lbl.height/2)+off
+    end
+    if side == "left" or side == "right" then
+        dir := if side == "left" then (-item.axis.y, item.axis.x) else (item.axis.y, -item.axis.x) end
+        hit := outline_anchor(item.outline, item.center, dir)
         half_lbl := abs(dir.x)*lbl.width/2+abs(dir.y)*lbl.height/2
-        return item.center+dir*(half_body+sep+half_lbl)+off
+        return hit+dir*(sep+half_lbl)+off
     end
     panic("unknown label_side: "+side)
     item.center
@@ -350,63 +341,36 @@ export fn resolve(coordinate:any, nodes:Geometry, cells:list, axes:list) -> vec2
     (0pt, 0pt)
 end
 
-fn outward_direction(coordinate:any, point:vec2, nodes:Geometry) -> vec2
-    kind:string := coordinate.kind
-    if kind == "relative" then
-        delta:vec2 := coordinate.delta
-        if norm(delta) > 0pt then return unit(delta) end
-    elseif kind == "named" then
-        origin:vec2 := find(nodes, coordinate.name).center
-        diff := point-origin
-        if norm(diff) > 0pt then return unit(diff) end
-    end
-    (0, 0)
-end
-
-fn anchor_offset(item:any, local:path, xform:transform, position:vec2, nodes:Geometry) -> vec2
+fn anchor_offset(item:any, local_snap:path, xform:transform) -> vec2
     key_opt:string? := item.anchor
     if key_opt == none then return (0pt, 0pt) end
     key:string := key_opt
     if key == "center" then return apply(xform, (0pt, 0pt)) end
-    if key == "outward" then
-        dir := outward_direction(item.position, position, nodes)
-        if norm(dir) == 0 then return (0pt, 0pt) end
-        linear := compose(xform, translate(-apply(xform, (0pt, 0pt))))
-        box := bounds(transformed(local, linear))
-        half := (box[1]-box[0])/2
-        return -dir*(abs(dir.x)*half.x+abs(dir.y)*half.y)
-    end
     for entry in item.anchors do
         a:model.Anchor := entry
         if a.name == key then return apply(xform, a.point) end
     end
-    direction := shapes.compass_direction(key)
-    linear := compose(xform, translate(-apply(xform, (0pt, 0pt))))
-    curve := transformed(local, linear)
-    box := bounds(curve)
-    reach := 2*norm(box[1]-box[0])
-    hits := intersections(path((0pt, 0pt), unit(direction)*reach), curve)
-    assert(len(hits) > 0, "anchor ray misses node outline")
-    best:vec2 := hits[0]
-    for i in 1:len(hits)-1 do
-        if norm(hits[i]) > norm(best) then best = hits[i] end
-    end
-    best+apply(xform, (0pt, 0pt))
+    curve := transformed(local_snap, linear_part(xform))
+    outline_anchor(curve, (0pt, 0pt), shapes.compass_direction(key))+apply(xform, (0pt, 0pt))
 end
 
-export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt); xform:transform? = none, nodes:Geometry? = none) -> ResolvedNode
+fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0pt, 0pt); xform:transform? = none, axis:vec2? = none) -> ResolvedNode
     local := local_outline(item, size)
+    outset:length := item.outset
+    local_snapping := snapping_outline(local, outset)
     effective := xform ?? item.transform
+    // Validate invertibility before applying `effective` to anchors or axes so
+    // any singular node transform consistently reports `SingularTransform`.
+    _ := inverse(effective)
     origin := position
     if item.kind == "node" and item.anchor != none then
-        origin = position-anchor_offset(item, local, effective, position, nodes ?? Geometry(objects: [], by_name: {}))
+        origin = position-anchor_offset(item, local_snapping, effective)
     end
     placement := compose(effective, translate(origin))
     outline := transformed(local, placement)
-    outset:length := item.outset
-    local_snapping := snapping_outline(local, outset)
     snapping := outline
     if outset != 0pt then snapping = transformed(local_snapping, placement) end
+    resolved_axis := axis ?? unit(apply(linear_part(effective), (1pt, 0pt)))
     result := ResolvedNode(
         name: item.name,
         placement:,
@@ -421,6 +385,7 @@ export fn resolve_node(item:any, position:vec2, size:vec2, body_offset:vec2 = (0
         size:,
         local_outline: local,
         outline:,
+        axis: resolved_axis,
     )
     // Local points share the outline's placement, independent of its shape
     // and snapping margin. Exposing an anchor never moves it.
@@ -513,6 +478,7 @@ fn place_nodes(items:list, result:Geometry) -> bool
                 orient_ready := len(orient) == 0 or (ready(orient[0], result) and ready(orient[1], result))
                 if ready(item.position, result) and orient_ready then
                     xform:transform := item.transform
+                    axis:vec2? := none
                     if len(orient) == 2 then
                         p0 := resolve(orient[0], result, cells, axes)
                         p1 := resolve(orient[1], result, cells, axes)
@@ -520,10 +486,11 @@ fn place_nodes(items:list, result:Geometry) -> bool
                         // Trial cells can coincide with an absolute endpoint.
                         // Keep the base transform until the grid is fitted.
                         if norm(dir) > 0pt then
+                            axis = unit(dir)
                             xform = compose(xform, rotate(atan2(dir.y, dir.x)))
                         else distinct = false end
                     end
-                    resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item), xform:, nodes: result)
+                    resolved := resolve_node(item, resolve(item.position, result, cells, axes), node_size(item), xform:, axis:)
                     result.objects += [resolved]
                     result.by_name[resolved.name] = resolved
                 else waiting += [item] end
@@ -535,7 +502,7 @@ fn place_nodes(items:list, result:Geometry) -> bool
                 if complete then
                     // Fit around the members in the enclosure's local axes.
                     // Its translation offsets the fitted frame exactly once.
-                    axes_transform := compose(enc.transform, translate(-apply(enc.transform, (0pt, 0pt))))
+                    axes_transform := linear_part(enc.transform)
                     local := inverse(axes_transform)
                     first := member_bounds(find(result, members[0]), local)
                     low:vec2 := first[0]

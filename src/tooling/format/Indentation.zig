@@ -123,31 +123,17 @@ pub fn advance(self: *Indentation, allocator: std.mem.Allocator, line_tokens: []
 }
 
 fn continues(kind: ?Lexer.Kind, previous: ?Lexer.Kind, inside_delim: bool) bool {
+    const k = kind orelse return false;
     // In the validated grammar, star after dot ends a wildcard import;
     // unlike multiplication it does not require a following operand.
-    if (kind == .star and previous == .dot) return false;
-    return switch (kind orelse return false) {
-        .ampersand,
+    if (k == .star and previous == .dot) return false;
+    if (Lexer.isOperator(k)) return true;
+    return switch (k) {
         .assign,
-        .caret,
-        .coalesce,
         .declare,
-        .equal,
-        .greater,
-        .greater_equal,
         .kw_and,
         .kw_or,
-        .less,
-        .less_equal,
-        .minus,
-        .not_equal,
-        .percent,
-        .plus,
         .plus_assign,
-        .slash,
-        .smooth_join,
-        .star,
-        .straight_join,
         => true,
         .comma => !inside_delim,
         else => false,

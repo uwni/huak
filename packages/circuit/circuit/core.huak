@@ -88,6 +88,11 @@ export fn modulus(style:Style) -> length
     10*unit(style)
 end
 
+// IEC 60617 S00016 (connection point) and S00017 (terminal) both have radius M/4 (diameter M/2).
+export fn pole_radius(style:Style) -> length
+    modulus(style)/4
+end
+
 // Drawing step preserving traditional 1/90 in = 127/90 * 0.25 mm proportions.
 export fn schematic_step(style:Style) -> length
     unit(style)*(127/90)
@@ -225,9 +230,11 @@ export fn bus_mark(style:Style = Style(); position:float = 0.5) -> Mark
     Mark("iec_bus", position:, draw: tips.rays.with(count: 2, length: norm((0.5*m, m)), phase: atan2(2, 1)), bend: false)
 end
 
-/// Connect two terminals or coordinates. `via` lists corners in travel order. A
-/// plain wire has no marks. If the signal direction needs clarification, put
-/// `flow` on an interior segment with `flow_pos`.
+/// Connect two terminals or coordinates. `via` lists corners in travel order,
+/// and `corner` adds an orthogonal leg (`"|-"`, `"-|"`, `"vertical"`,
+/// `"horizontal"`, or `"none"`). A plain wire has no marks; set `flow` and
+/// `flow_pos` for an interior direction mark, `bridge` to hop over lower wires,
+/// or `snap: false` to keep exact endpoints.
 ///
 /// ```example
 /// import "@self/circuit" as c
@@ -249,7 +256,7 @@ export fn wire(first:any, last:any; via:list = [], corner:string = "none", flow:
     if flow != none then
         marks = [flow_mark(flow, style, position: flow_pos)]
     end
-    Edge(first, last, marks:, via:, corner:, bridge:, snap:, stroke: style.stroke, thickness: style.thickness, cap: "round", join: "round")
+    Edge(first, last, marks:, via:, corner:, bridge:, snap:, loop_size: 0pt, stroke: style.stroke, thickness: style.thickness, cap: "round", join: "round")
 end
 
 export fn symbol(at:any, size:vec2, anchors:list, style:Style; outline:path? = none, content:object? = none) -> Node

@@ -74,6 +74,10 @@ pub fn main(init: std.process.Init) !void {
         .{ "c.amplifier(width: 10pt)", "amplifier dimensions too small" },
         .{ "ng.geometry([ng.called(c.ic(typ[], left: [\"P\"], top: [\"P\"]), \"ic\")])", "duplicate anchor: P" },
         .{ "ng.geometry([ng.called(c.npn(), \"q\"), c.wire(ng.port(ng.named(\"q\"), \"bar\"), ng.grid(1, 0))])", "is not a port" },
+        .{ "c.poles(c.wire(ng.grid(0, 0), ng.grid(1, 0)), \"x-x\")", "invalid poles specification: x-x" },
+        .{ "c.poles(c.resistor(), \"*-\")", "poles requires a wire Edge or Bipole" },
+        .{ "c.at_pos(c.bipole(c.resistor, ng.grid(0, 0), ng.grid(1, 0)), 1.0)", "bipole position must lie in (0, 1)" },
+        .{ "c.bipole(c.resistor, ng.grid(0, 0), ng.grid(1, 0), ports: [\"A\"])", "bipole requires exactly two port names" },
     }) |case| {
         const input = try a.print("import \"@uwni/circuit\" as c\nimport \"@uwni/nodegraph\" as ng\n{s}\n", .{case[0]});
         try cwd.writeFile(io, .{ .sub_path = "target/acceptance/invalid.huak", .data = input });

@@ -28,7 +28,7 @@ mirror_gap := 10*m
 stage_gap := 8*m
 rail_drop := 9*m
 
-// Visual style for the five color-coded functional stage enclosures.
+// Visual style for the color-coded functional stage enclosures (seven enclosures across five stage groups).
 fn stage_frame(members:list, bg:color, border:color) -> ng.Enclosure
     ng.Enclosure(
         members,
@@ -48,7 +48,7 @@ end
 
 d := ng.Scene(margin: 14pt)
 c.schematic(d, style: ink) do
-    // ── 1. Input differential stage (Q1–Q7, R1–R3) ─────────────────────────
+    // 1. Input differential stage (Q1–Q7, R1–R3)
     q1 := +npn(origin) labeled typ[$Q_1$] on "nw"
     q3 := +pnp(q1.port("E") down lead) anchored "E" mirrored "x" labeled typ[$Q_3$] on "ne"
     q5 := +npn(q3.port("C") down 4*lead) anchored "C" mirrored "x" labeled typ[$Q_5$] on "ne"
@@ -62,12 +62,12 @@ c.schematic(d, style: ink) do
     // Shared emitter-resistor span so all bottom degeneration resistors align on one row.
     vee := q5.port("E") down rail_drop
     res_top := q5.port("E") down lead
-    +wire from q5.port("E") to (q5.port("E") vh res_top)
-    +wire from q7.port("E") to (q7.port("E") vh res_top)
-    +wire from q6.port("E") to (q6.port("E") vh res_top)
-    r1 := +R from (q5.port("E") vh res_top) to (q5.port("E") vh vee) labeled typ[#huak.theme.val[1 kΩ]] on "right"
-    r2 := +R from (q7.port("E") vh res_top) to (q7.port("E") vh vee) labeled typ[#huak.theme.val[50 kΩ]] poles "-*"
-    r3 := +R from (q6.port("E") vh res_top) to (q6.port("E") vh vee) labeled typ[#huak.theme.val[1 kΩ]] poles "-*"
+    +wire from q5.port("E") to q5.port("E") |- res_top
+    +wire from q7.port("E") to q7.port("E") |- res_top
+    +wire from q6.port("E") to q6.port("E") |- res_top
+    r1 := +R from q5.port("E") |- res_top to q5.port("E") |- vee labeled typ[#huak.theme.val[1 kΩ]] on "right"
+    r2 := +R from q7.port("E") |- res_top to q7.port("E") |- vee labeled typ[#huak.theme.val[50 kΩ]] poles "-*"
+    r3 := +R from q6.port("E") |- res_top to q6.port("E") |- vee labeled typ[#huak.theme.val[1 kΩ]] poles "-*"
 
     // Input and offset-null terminals (IEC S00017).
     t_in_p := +c.terminal(q1.port("B") left 2*lead, style: open_style) labeled typ[#huak.theme.pin[Non-inverting ($+$)]] on "w"
@@ -76,8 +76,8 @@ c.schematic(d, style: ink) do
     +wire from q2.port("B") to t_in_n.port("A")
 
     j_off1 := between(q5.port("E"), res_top)
-    j_off2 := between(q6.port("E"), q6.port("E") vh res_top)
-    t_off1 := +c.terminal(j_off1 hv t_in_p, style: open_style) labeled typ[#huak.theme.pin[Offset null]] on "w"
+    j_off2 := between(q6.port("E"), q6.port("E") |- res_top)
+    t_off1 := +c.terminal(j_off1 -| t_in_p, style: open_style) labeled typ[#huak.theme.pin[Offset null]] on "w"
     t_off2 := +c.terminal(j_off2 right 3*lead, style: open_style) labeled typ[#huak.theme.pin[Offset null]] on "e"
     +wire from t_off1.port("B") to j_off1 poles "-*"
     +wire from j_off2 to t_off2.port("A") poles "*-"
@@ -87,115 +87,115 @@ c.schematic(d, style: ink) do
     +wire from q2.port("E") to q4.port("E")
     +wire from q3.port("C") to q5.port("C")
     +wire from q4.port("C") to q6.port("C")
-    +wire from (q3.port("C") vh q7.port("B")) to q7.port("B") poles "*-"
+    +wire from q3.port("C") |- q7.port("B") to q7.port("B") poles "*-"
     +wire from q5.port("B") to q6.port("B")
-    +connection_point(q5.port("B") hv q7.port("E"))
+    +connection_point(q5.port("B") -| q7.port("E"))
 
-    // ── 2. Current mirrors & master bias reference (Q8–Q13, R4–R5) ─────────
+    // 2. Current mirrors & master bias reference (Q8–Q13, R4–R5)
     q8 := +pnp(q2.port("C") up 2*lead) anchored "C" mirrored "x" labeled typ[$Q_8$] on "ne"
     vcc := q8.port("E") up lead
     q9 := +pnp(q8.port("B") right mirror_gap) anchored "B" labeled typ[$Q_9$] on "nw"
 
-    q10 := +npn(q9.port("C") vh q5.port("C")) anchored "C" mirrored "x" labeled typ[$Q_(10)$] on "ne"
+    q10 := +npn(q9.port("C") |- q5.port("C")) anchored "C" mirrored "x" labeled typ[$Q_(10)$] on "ne"
     q11 := +npn(q10.port("B") right 3*lead) anchored "B" labeled typ[$Q_(11)$] on "sw"
-    +wire from q10.port("E") to (q10.port("E") vh res_top)
-    r4 := +R from (q10.port("E") vh res_top) to (q10.port("E") vh vee) labeled typ[#huak.theme.val[5 kΩ]] poles "-*"
+    +wire from q10.port("E") to q10.port("E") |- res_top
+    r4 := +R from q10.port("E") |- res_top to q10.port("E") |- vee labeled typ[#huak.theme.val[5 kΩ]] poles "-*"
 
-    q12 := +pnp(q11.port("C") vh q8.port("C")) anchored "C" mirrored "x" labeled typ[$Q_(12)$] on "ne"
+    q12 := +pnp(q11.port("C") |- q8.port("C")) anchored "C" mirrored "x" labeled typ[$Q_(12)$] on "ne"
     q13 := +pnp(q12.port("B") right mirror_gap) anchored "B" labeled typ[$Q_(13)$] on "nw"
-    r5 := +R from q12.port("C") to q11.port("C") labeled typ[#huak.theme.val[39 kΩ]]
+    +R from q12.port("C") to q11.port("C") labeled typ[#huak.theme.val[39 kΩ]]
 
     // Top-left mirror, collector bus, common-base bias loop, Widlar mirror, and Q12/Q13 mirror.
     col12 := q2.port("C") up m
-    +wire from q1.port("C") to col12 corner "vh" poles "-*"
+    +wire from q1.port("C") to col12 corner "|-" poles "-*"
     +wire from q2.port("C") to q8.port("C")
     +wire from q8.port("B") to q9.port("B")
     d8 := +connection_point(q8.port("C") down m)
-    +wire from between(q8.port("B"), q9.port("B"), 0.25) to d8.port("P") corner "vh" poles "*-"
+    +wire from between(q8.port("B"), q9.port("B"), 0.25) to d8.port("P") corner "|-" poles "*-"
 
     +wire from q9.port("C") to q10.port("C")
     +wire from q3.port("B") to q4.port("B")
-    +wire from between(q3.port("B"), q4.port("B"), 0.75) to (q9.port("C") vh (q3.port("B") down 3*m)) corner "vh" poles "*-*"
+    +wire from between(q3.port("B"), q4.port("B"), 0.75) to q9.port("C") |- q3.port("B") down 3*m corner "|-" poles "*-*"
 
     +wire from q10.port("B") to q11.port("B")
     d11 := +connection_point(q11.port("C") up m)
-    +wire from between(q10.port("B"), q11.port("B")) to d11.port("P") corner "vh" poles "*-"
+    +wire from between(q10.port("B"), q11.port("B")) to d11.port("P") corner "|-" poles "*-"
 
     +wire from q12.port("B") to q13.port("B")
     d12 := +connection_point(q12.port("C") down m)
-    +wire from between(q12.port("B"), q13.port("B"), 0.25) to d12.port("P") corner "vh" poles "*-"
+    +wire from between(q12.port("B"), q13.port("B"), 0.25) to d12.port("P") corner "|-" poles "*-"
 
-    // ── 3. Class-A voltage gain stage & Miller compensation (Q15, Q19, Q22, C1, R6–R7) ──
-    q15 := +npn((q13.port("C") right stage_gap + 2*lead) vh q7.port("B")) anchored "B" labeled typ[$Q_(15)$] on "nw"
-    q19 := +npn((q15.port("E") right 2*lead) vh q5.port("B")) anchored "B" labeled typ[$Q_(19)$] on "nw"
-    q22 := +npn((q15.port("B") left 2*lead) vh (q19.port("E") up m)) anchored "C" mirrored "x" labeled typ[$Q_(22)$] on "se"
+    // 3. Class-A voltage gain stage & Miller compensation (Q15, Q19, Q22, C1, R6–R7)
+    q15 := +npn(q13.port("C") right stage_gap + 2*lead |- q7.port("B")) anchored "B" labeled typ[$Q_(15)$] on "nw"
+    q19 := +npn(q15.port("E") right 2*lead |- q5.port("B")) anchored "B" labeled typ[$Q_(19)$] on "nw"
+    q22 := +npn(q15.port("B") left 2*lead |- q19.port("E") up m) anchored "C" mirrored "x" labeled typ[$Q_(22)$] on "se"
 
-    +wire from q15.port("E") to (q15.port("E") vh res_top)
-    +wire from q19.port("E") to (q19.port("E") vh res_top)
-    r6 := +R from (q15.port("E") vh res_top) to (q15.port("E") vh vee) labeled typ[#huak.theme.val[50 kΩ]] poles "-*"
-    r7 := +R from (q19.port("E") vh res_top) to (q19.port("E") vh vee) labeled typ[#huak.theme.val[50 Ω]] poles "-*"
+    +wire from q15.port("E") to q15.port("E") |- res_top
+    +wire from q19.port("E") to q19.port("E") |- res_top
+    r6 := +R from q15.port("E") |- res_top to q15.port("E") |- vee labeled typ[#huak.theme.val[50 kΩ]] poles "-*"
+    r7 := +R from q19.port("E") |- res_top to q19.port("E") |- vee labeled typ[#huak.theme.val[50 Ω]] poles "-*"
 
     c1_y := q3.port("E") up m
-    c1 := +C from (q15.port("C") vh c1_y) to (q19.port("C") vh c1_y) labeled typ[#huak.theme.val[30 pF]]
+    c1 := +C from q15.port("C") |- c1_y to q19.port("C") |- c1_y labeled typ[#huak.theme.val[30 pF]]
 
     // Stage-1 output into Darlington gain stage, Q22 limiter, and Miller capacitor.
-    s1_in := q22.port("C") vh q15.port("B")
-    +wire from (q4.port("C") vh q15.port("B")) to q15.port("B") poles "*-"
+    s1_in := q22.port("C") |- q15.port("B")
+    +wire from q4.port("C") |- q15.port("B") to q15.port("B") poles "*-"
     +wire from s1_in to q22.port("C") poles "*-"
-    +wire from s1_in to (q15.port("C") vh c1_y) corner "vh"
-    +wire from (q15.port("E") vh q19.port("B")) to q19.port("B") poles "*-"
-    +wire from q22.port("B") to (q19.port("E") vh q22.port("B")) poles "-*"
-    +wire from (q19.port("C") vh c1_y) to q19.port("C")
+    +wire from s1_in to q15.port("C") |- c1_y corner "|-"
+    +wire from q15.port("E") |- q19.port("B") to q19.port("B") poles "*-"
+    +wire from q22.port("B") to q19.port("E") |- q22.port("B") poles "-*"
+    +wire from q19.port("C") |- c1_y to q19.port("C")
 
-    // ── 4. V_BE multiplier / level shifter (Q16, R8–R9) ────────────────────
+    // 4. V_BE multiplier / level shifter (Q16, R8–R9)
     drive_hi := q2.port("B")
     drive_lo := q19.port("C") up 3*m
     div_x := q19.port("C") right stage_gap + lead
 
-    q16 := +npn((div_x right pair) vh q3.port("B")) anchored "B" labeled typ[$Q_(16)$] on "e"
-    r8 := +R from (div_x vh drive_hi) to (div_x vh q16.port("B")) labeled typ[#huak.theme.val[7.5 kΩ]] poles "*-*"
-    r9 := +R from (div_x vh q16.port("B")) to (div_x vh drive_lo) labeled typ[#huak.theme.val[4.5 kΩ]] poles "-*"
-    +wire from (div_x vh q16.port("B")) to q16.port("B")
+    q16 := +npn(div_x right pair |- q3.port("B")) anchored "B" labeled typ[$Q_(16)$] on "e"
+    r8 := +R from div_x |- drive_hi to div_x |- q16.port("B") labeled typ[#huak.theme.val[7.5 kΩ]] poles "*-*"
+    r9 := +R from div_x |- q16.port("B") to div_x |- drive_lo labeled typ[#huak.theme.val[4.5 kΩ]] poles "-*"
+    +wire from div_x |- q16.port("B") to q16.port("B")
 
-    // ── 5. Class-AB push-pull output stage & current limiter (Q14, Q17, Q20, R10–R11) ──
-    q17 := +npn((q16.port("C") right stage_gap) vh (q3.port("E") up lead)) anchored "C" mirrored "x" labeled typ[$Q_(17)$] on "ne"
-    q14 := +npn((q17.port("B") right 2*lead) vh drive_hi) anchored "B" labeled typ[$Q_(14)$] on "nw"
-    q20 := +pnp(q14.port("E") vh (q22.port("B") up lead)) anchored "E" labeled typ[$Q_(20)$] on "nw"
+    // 5. Class-AB push-pull output stage & current limiter (Q14, Q17, Q20, R10–R11)
+    q17 := +npn(q16.port("C") right stage_gap |- q3.port("E") up lead) anchored "C" mirrored "x" labeled typ[$Q_(17)$] on "ne"
+    q14 := +npn(q17.port("B") right 2*lead |- drive_hi) anchored "B" labeled typ[$Q_(14)$] on "nw"
+    q20 := +pnp(q14.port("E") |- q22.port("B") up lead) anchored "E" labeled typ[$Q_(20)$] on "nw"
 
-    j_q14_e := q14.port("E") vh q17.port("B")
+    j_q14_e := q14.port("E") |- q17.port("B")
     out_node := between(j_q14_e, q20.port("E"))
     r10 := +R from j_q14_e to out_node labeled typ[#huak.theme.val[25 Ω]] poles "*-*"
     r11 := +R from out_node to q20.port("E") labeled typ[#huak.theme.val[50 Ω]]
 
     +wire from q14.port("E") to j_q14_e
     +wire from q17.port("B") to j_q14_e
-    +wire from q17.port("E") to out_node corner "vh"
+    +wire from q17.port("E") to out_node corner "|-"
     t_out := +c.terminal(out_node right 3*lead, style: open_style) labeled typ[#huak.theme.pin[Output]] on "e"
     +wire from out_node to t_out.port("A")
 
     // Inter-stage drive buses across the V_BE multiplier.
-    +wire from q13.port("C") to q14.port("B") corner "vh"
-    +wire from q16.port("C") to (q16.port("C") vh drive_hi) poles "-*"
-    +wire from q17.port("C") to (q17.port("C") vh drive_hi) poles "-*"
-    +wire from (q19.port("C") vh drive_lo) to (q16.port("E") vh drive_lo) poles "*-*"
-    +wire from q16.port("E") to q20.port("B") corner "vh"
+    +wire from q13.port("C") to q14.port("B") corner "|-"
+    +wire from q16.port("C") to q16.port("C") |- drive_hi poles "-*"
+    +wire from q17.port("C") to q17.port("C") |- drive_hi poles "-*"
+    +wire from q19.port("C") |- drive_lo to q16.port("E") |- drive_lo poles "*-*"
+    +wire from q16.port("E") to q20.port("B") corner "|-"
 
-    // ── 6. Supply rails (V+ and V-) ────────────────────────────────────────
-    t_vp := +c.terminal(t_out vh vcc, style: open_style) labeled typ[#huak.theme.pin[$V^+$]] on "e"
-    t_vn := +c.terminal(t_out vh vee, style: open_style) labeled typ[#huak.theme.pin[$V^-$]] on "e"
+    // 6. Supply rails (V+ and V-)
+    t_vp := +c.terminal(t_out |- vcc, style: open_style) labeled typ[#huak.theme.pin[$V^+$]] on "e"
+    t_vn := +c.terminal(t_out |- vee, style: open_style) labeled typ[#huak.theme.pin[$V^-$]] on "e"
 
-    +wire from (q7.port("C") vh vcc) to t_vp.port("A")
-    +wire from q7.port("C") to (q7.port("C") vh vcc)
+    +wire from q7.port("C") |- vcc to t_vp.port("A")
+    +wire from q7.port("C") to q7.port("C") |- vcc
     for p in [q8.port("E"), q9.port("E"), q12.port("E"), q13.port("E"), q15.port("C"), q14.port("C")] do
-        +wire from p to (p vh vcc) poles "-*"
+        +wire from p to p |- vcc poles "-*"
     end
 
-    +wire from (q5.port("E") vh vee) to t_vn.port("A")
+    +wire from q5.port("E") |- vee to t_vn.port("A")
     for p in [q11.port("E"), q22.port("E"), q20.port("C")] do
-        +wire from p to (p vh vee) poles "-*"
+        +wire from p to p |- vee poles "-*"
     end
 
-    // ── 7. Functional stage enclosures and captions ────────────────────────
+    // 7. Functional stage enclosures and captions
     b_in := +stage_frame([q1, q2, q3, q4, q5, q6, q7, r1, r2, r3], rgb(0.92, 0.955, 0.985), rgb(0.35, 0.58, 0.78))
     b_mir_l := +stage_frame([q8, q9, d8], rgb(0.99, 0.935, 0.94), rgb(0.78, 0.38, 0.43))
     b_widlar := +stage_frame([q10, q11, r4, d11], rgb(0.99, 0.935, 0.94), rgb(0.78, 0.38, 0.43))
@@ -207,15 +207,15 @@ c.schematic(d, style: ink) do
     // Stage captions aligned cleanly to the top and bottom supply baselines.
     top_cap := vcc up lead
     bot_cap := vee down lead
-    +node typ[#huak.theme.stage("#8E2D38")[Current mirror]] at b_mir_l vh top_cap shaped none
-    +node typ[#huak.theme.stage("#8E2D38")[Current mirror]] at b_mir_r vh top_cap shaped none
-    +node typ[#huak.theme.stage("#245580")[Input differential stage]] at b_in vh bot_cap shaped none
-    +node typ[#huak.theme.stage("#8E2D38")[Widlar mirror & bias]] at b_widlar vh bot_cap shaped none
-    +node typ[#huak.theme.stage("#6D2E6F")[Class-A gain stage]] at b_gain vh bot_cap shaped none
-    +node typ[#huak.theme.stage("#22643A")[$V_"BE"$ multiplier]] at b_vbe vh (drive_lo down lead) shaped none
-    +node typ[#huak.theme.stage("#1B5F6B")[Class-AB output stage]] at b_out vh bot_cap shaped none
+    +node typ[#huak.theme.stage("#8E2D38")[Current mirror]] at b_mir_l |- top_cap shaped none
+    +node typ[#huak.theme.stage("#8E2D38")[Current mirror]] at b_mir_r |- top_cap shaped none
+    +node typ[#huak.theme.stage("#245580")[Input differential stage]] at b_in |- bot_cap shaped none
+    +node typ[#huak.theme.stage("#8E2D38")[Widlar mirror & bias]] at b_widlar |- bot_cap shaped none
+    +node typ[#huak.theme.stage("#6D2E6F")[Class-A gain stage]] at b_gain |- bot_cap shaped none
+    +node typ[#huak.theme.stage("#22643A")[$V_"BE"$ multiplier]] at b_vbe |- drive_lo down lead shaped none
+    +node typ[#huak.theme.stage("#1B5F6B")[Class-AB output stage]] at b_out |- bot_cap shaped none
 
-    +node typ[#huak.theme.title[μA741 Operational Amplifier — Internal Schematic]] at between(q1, t_vp) vh (vcc up 2*lead) shaped none
+    +node typ[#huak.theme.title[μA741 Operational Amplifier — Internal Schematic]] at between(q1, t_vp) |- vcc up 2*lead shaped none
 end
 
 export opamp741 := d.picture

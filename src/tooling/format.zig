@@ -208,6 +208,47 @@ test "formatter preserves doc comments, multiline documented positional fields, 
     try expectFormat(input, expected, .{});
 }
 
+test "formatter keeps compound symbolic mixfix operators intact while spacing comparisons" {
+    const input =
+        \\fn op(a:int,b:int)->int; a+b; end
+        \\fn tag(a:int)->int; a; end
+        \\mixfix(op) _ |> _ in path
+        \\mixfix(op) _ <-> _ in path
+        \\mixfix(op) _ |- _ in path
+        \\mixfix(op) _ -| _ in path
+        \\mixfix(op) |- _ -| _ in unary
+        \\mixfix(tag) tag |> _ in unary
+        \\x:=1 |> 2 <-> 3
+        \\u:=1|>2<->3
+        \\y:=4 |- 5 -| 6
+        \\w:=tag |> 1
+        \\v:=|- 1 -| 2
+        \\m:=1 <->
+        \\2
+        \\z:=x<=-1
+    ;
+    const expected =
+        \\fn op(a:int, b:int)->int; a+b; end
+        \\fn tag(a:int)->int; a; end
+        \\mixfix(op) _ |> _ in path
+        \\mixfix(op) _ <-> _ in path
+        \\mixfix(op) _ |- _ in path
+        \\mixfix(op) _ -| _ in path
+        \\mixfix(op) |- _ -| _ in unary
+        \\mixfix(tag) tag |> _ in unary
+        \\x := 1 |> 2 <-> 3
+        \\u := 1|>2<->3
+        \\y := 4 |- 5 -| 6
+        \\w := tag |> 1
+        \\v := |- 1 -| 2
+        \\m := 1 <->
+        \\    2
+        \\z := x <= -1
+        \\
+    ;
+    try expectFormat(input, expected, .{});
+}
+
 test {
     _ = @import("tests/format/layout.zig");
 }
